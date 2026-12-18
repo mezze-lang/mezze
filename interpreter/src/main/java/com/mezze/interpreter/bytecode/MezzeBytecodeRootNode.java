@@ -859,6 +859,93 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /**
+     * `polyglot::eval_helper` with the helper remembered AT THE CALL SITE.
+     *
+     * <p>A provider's verb asks for its guest-side helper on every call —
+     * `mezze-python`'s `attr` is `execute { on = eval_helper { ctx = it, source =
+     * "lambda o, n: getattr(o, n)" }, … }` — and `PolyglotNatives.evalHelper` answers
+     * from a table keyed by the SOURCE STRING: a boundary, an argument record, two
+     * fields read by name, the per-context state and a `ConcurrentHashMap.get`.
+     * MEASURED 2026-12-18 on `bench/cases/polyglot_python`: a read with the helper
+     * hoisted out of the loop and the name still boxed per call is 75 ns; the same
+     * read asking for the helper each time was ~100 ns more before the handler
+     * install was taken out of it, and ~40 ns of that was this lookup.
+     *
+     * <p>The source is a literal, so a call site only ever asks for ONE helper per
+     * guest context. This remembers it for the SHARED-context case (a language whose
+     * provider declared `shared_context`, e.g. python): there the helper is one object
+     * for the whole Mezze context. Three things are checked, each because being wrong
+     * about it hands a guest object to the wrong place:
+     * <ul>
+     *   <li>the SAME source object — a site whose source is computed never matches;</li>
+     *   <li>the SAME Mezze context — bytecode nodes can be shared between contexts in
+     *       one engine, and a helper belongs to the context that made it. Held weakly,
+     *       so a closed context is not kept alive by a call site;</li>
+     *   <li>an untagged, unerrored receiver of the SAME language — an inner-context
+     *       receiver has its own helper table and takes the general path.</li>
+     * </ul>
+     * Everything else, including the first call, goes to {@code evalHelper} unchanged,
+     * so what a helper IS and when it is created are still decided in one place.
+     */
+    @Operation
+    public static final class InlineForeignEvalHelper {
+        @Specialization(guards = {
+            "source == cachedSource",
+            "cachedHelper != null",
+            "ambient(handle, cachedLang)",
+            "sameContext(node, cachedCtx)"
+        }, limit = "2", excludeForUncached = true)
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign handle, String source,
+                @Bind Node node,
+                @Cached("source") String cachedSource,
+                @Cached("handle.getSourceLanguage()") String cachedLang,
+                @Cached("contextRef(node)") java.lang.ref.WeakReference<com.mezze.interpreter.runtime.MezzeContext> cachedCtx,
+                @Cached("ambientHelperOrNull(handle, source, node)") com.mezze.interpreter.values.MezzeForeign cachedHelper) {
+            return cachedHelper;
+        }
+
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object handle, Object source, @Bind Node node) {
+            return evalHelperGeneric(handle, source, node);
+        }
+
+        static boolean ambient(com.mezze.interpreter.values.MezzeForeign handle, String lang) {
+            return !handle.isErrored()
+                && handle.getInnerContextId() == null
+                && !(handle.getDelegate() instanceof Long)
+                && lang.equals(handle.getSourceLanguage());
+        }
+
+        static boolean sameContext(Node node, java.lang.ref.WeakReference<com.mezze.interpreter.runtime.MezzeContext> ref) {
+            return ref.get() == com.mezze.interpreter.runtime.MezzeContext.get(node);
+        }
+
+        static java.lang.ref.WeakReference<com.mezze.interpreter.runtime.MezzeContext> contextRef(Node node) {
+            return new java.lang.ref.WeakReference<>(com.mezze.interpreter.runtime.MezzeContext.get(node));
+        }
+
+        /** The helper, when this receiver is one whose helper is the ambient context's;
+         *  null sends the site to the general path for good. */
+        @TruffleBoundary
+        static com.mezze.interpreter.values.MezzeForeign ambientHelperOrNull(
+                com.mezze.interpreter.values.MezzeForeign handle, String source, Node node) {
+            if (handle.isErrored() || handle.getInnerContextId() != null || handle.getDelegate() instanceof Long) return null;
+            if (!com.mezze.interpreter.runtime.MezzePolyglotSupport.isSharedContext(handle.getSourceLanguage())) return null;
+            Object made = evalHelperGeneric(handle, source, node);
+            return made instanceof com.mezze.interpreter.values.MezzeForeign f && !f.isErrored() ? f : null;
+        }
+
+        private static final String[] HELPER_FIELDS = { "val", "source" };
+
+        @TruffleBoundary
+        static Object evalHelperGeneric(Object handle, Object source, Node node) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.evalHelper(
+                MezzeRecord.fromFields(HELPER_FIELDS, new Object[] { handle, source }), node);
+        }
+    }
+
 
     @Operation
     /**

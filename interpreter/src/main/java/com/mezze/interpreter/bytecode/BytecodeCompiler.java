@@ -4026,6 +4026,25 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::eval_helper → InlineForeignEvalHelper (`val`, `source`, by NAME):
+                    // the helper is remembered at the call site instead of looked up by
+                    // its source string on every call.
+                    if (mr.getFields().size() == 2
+                            && "__native_polyglot_eval_helper".equals(recName)) {
+                        NodeIR ehOn = null, ehSrc = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) ehOn = fld.getValue();
+                            else if ("source".equals(fld.getName())) ehSrc = fld.getValue();
+                        }
+                        if (ehOn != null && ehSrc != null) {
+                            recordFusedEmit("inline-foreign-eval-helper:" + recName);
+                            b.beginInlineForeignEvalHelper();
+                            emitNode(ehOn, b, argCount, localMap);
+                            emitNode(ehSrc, b, argCount, localMap);
+                            b.endInlineForeignEvalHelper();
+                            return;
+                        }
+                    }
                     // polyglot::check → InlineForeignCheck. One field, `val`, matched by
                     // NAME like the others (core.mz forwards `{ on }` as `{ val = … }`,
                     // so position is not the contract).

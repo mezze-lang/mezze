@@ -8866,3 +8866,10 @@ race is sensitive to exactly that.
 
 **NOT ESTABLISHED:** the cause. Whether the test or the runtime is wrong, and what state
 the continuation tests leave behind that makes it likelier.
+
+**A SECOND VARIANT, same day (full interpreter gate on the eval_helper call-site cache
+tree):** `mapper ran 3 times for a stop after 4 with a window of 2; expected 4..32`. So
+the count is not always zero — it is sometimes merely SHORT. That fits "the files the
+tasks wrote are counted before all of them are visible" better than "the early return
+unwinds the state they wrote into", which predicted zero or everything. Still one test,
+still intermittent (the gate before and after it on nearby trees was 0 failures).

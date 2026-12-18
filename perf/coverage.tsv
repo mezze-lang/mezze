@@ -1676,3 +1676,9 @@ polyglot	py_check_verb	3000	1e7	1	polyglot_python:2	2026-12-18
 polyglot	py_SHARED_attr_read	93000	1e7	1	polyglot_python:3	2026-12-18
 polyglot	py_SHARED_method_invoke	169000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_check_handler_installed_once	3000	1e7	1	polyglot_python:8	2026-12-18
+# eval_helper remembered at the call site (InlineForeignEvalHelper), 2026-12-18. Before, same
+# day and same launcher lineage: read 93, invoke 169. Identity row 7 unchanged (1 / 0).
+polyglot	py_SHARED_attr_read	80000	1e7	1	polyglot_python:3	2026-12-18
+polyglot	py_SHARED_method_invoke	144000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_SHARED_hoisted	46000	1e7	1	polyglot_python:5	2026-12-18
+polyglot	py_half_hoisted_name_boxed_per_call	72000	1e7	1	polyglot_python:6	2026-12-18

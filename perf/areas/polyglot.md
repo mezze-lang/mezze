@@ -883,3 +883,24 @@ What is left of a 93 ns read, from the earlier decomposition: the helper lambda 
 up by SOURCE STRING on every call (~40 ns), the attribute name boxed per call (28 ns),
 and the 47 ns hoisted core against the host's 16–25. Mechanism and conditions:
 `perf/areas/effects.md`.
+
+## The helper lambda is remembered at the call site (2026-12-18)
+
+`InlineForeignEvalHelper`: a provider verb's `Polyglot.eval_helper { ctx, source }` no
+longer looks its helper up by source string on every call. attr read **93 → 80 ns**,
+method invoke **169 → 144**; row 7 (python `is`: two helper results identical, two plain
+evals distinct) is unchanged.
+
+The gain is 13 ns, not the ~40 I had attributed to the lookup: that estimate was
+row 3 minus row 6 taken BEFORE the handler installs were removed, and most of it was
+install cost on the helper's own operation. Recorded so the 40 is not quoted again.
+
+Where an 80 ns read stands now, from the rows of the same job:
+
+| piece | ns |
+|---|---|
+| hoisted core (row 5), against the host's 16–25 | 46 |
+| boxing the attribute NAME per call (row 6 − row 5) | 26 |
+| the helper, now (row 3 − row 6) | 8 |
+
+Next: the name boxing, then the core.
