@@ -139,6 +139,13 @@ class ProvenanceDiagnosticsTest {
         assertTrue(told.contains("4:15-4:15 - `greet` is Int here: this `let` hides the function `greet` declared at line 1"), told.toString())
     }
 
+    @Test
+    fun `an operator on a side no impl fits labels the binding that made that side`() {
+        val told = one("let x = True\nlet y = x + 1")
+        assertTrue(told[0].startsWith("V0402 @2:9-2:9 Cannot use '+' on Bool"), told[0])
+        assertTrue(told.contains("1:9-1:12 - `x` is Bool here"), told.toString())
+    }
+
     // ---- blame: the place to change ----------------------------------------------
 
     @Test
