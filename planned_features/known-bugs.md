@@ -8738,3 +8738,49 @@ a fusable source, that is a language decision and the eager spelling needs a def
 way to force. Either way the stub must stop returning `true` unconditionally.
 
 Probe kept at the reproduction above; it needs no build (`mez dev --no-watch`).
+
+## `IterCursorTest`: "mapper ran 0 times" — an intermittent race in the async early-return path (2026-12-18, OPEN)
+
+`fold_concurrent_ordered does bounded work for a bounded consumer` fails intermittently:
+
+    mapper ran 0 times for a stop after 4 with a window of 2; expected 4..32
+
+The test maps `write_text` over the naturals with `max_in_flight = 2` under
+`perform MemoryDisk in perform MemoryFileSystem in perform LoomAsync`, stops the fold with
+`EarlyReturn` once four results have been folded, then counts the marker files. ZERO files
+after FOUR results were delivered means writes the fold already consumed were not visible
+to the `FileSystem.list` that follows. A count read merely racing task completion would
+more often show a partial count; "0" suggests the early return unwinds state the tasks
+wrote into, or that the spawned tasks saw a different `MemoryDisk`.
+
+**REPRODUCTION (no full suite needed):**
+
+    MEZZE_TEST_FORKS=1 ./gradlew :interpreter:test \
+        --tests 'com.mezze.interpreter.continuation.*' --tests '*IterCursorTest*'
+
+fails about once in 17 runs. Alone, or with the whole `stdlib` test package in one fork
+(2 025 tests), it has never failed. So it needs the continuation tests to have run first
+in the same JVM, and even then it is a race, not a deterministic leak: the identical
+command failed and then passed back to back. A leave-one-out bisection inside the package
+"found" five necessary classes; with a failure rate that low those verdicts were noise
+and are withdrawn.
+
+**Full-suite history, 2026-12-18** (every failure is this one test):
+
+| tree | outcome |
+|---|---|
+| before the `let`-in-loop change | pass (6+ runs) |
+| `let`-in-loop change | FAIL, pass |
+| + ParamScalarizer generalisation | FAIL, FAIL, FAIL (single fork), FAIL, pass |
+| same tree, generalisation switched off | pass, pass, pass |
+
+4 of 5 against 0 of 3 looks like the generalisation's doing and was treated that way: the
+commit was held and the question run down. It is NOT established, for three reasons. The
+failure occurred before the generalisation existed. A trace of every plan the pass makes
+showed ZERO rewritten functions in this test's program and ZERO across the reproducing
+package — it does not touch any code this test runs. And the split is about a 7% event by
+chance. What the generalisation does change is what OTHER tests in the same JVM do, and a
+race is sensitive to exactly that.
+
+**NOT ESTABLISHED:** the cause. Whether the test or the runtime is wrong, and what state
+the continuation tests leave behind that makes it likelier.

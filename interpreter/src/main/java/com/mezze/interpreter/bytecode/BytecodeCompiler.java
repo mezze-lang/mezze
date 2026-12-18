@@ -1682,21 +1682,50 @@ public final class BytecodeCompiler {
                 boolean emittedDirect = false;
                 NodeIR body = ir.getBody();
 
+                // THE FUSED LOOP RUNS ONLY ON INTS, AND MUST CHECK THAT IT HAS THEM.
+                //
+                // `FusedLongTailLoop*` is one `long` specialization and nothing else,
+                // and the matchers above it look at the SHAPE of the loop, never at
+                // what its parameters hold. They cannot: the slots of an un-annotated
+                // numeric loop — the case the tier exists for — are untyped. So a
+                // parameter that is merely carried, or that is the base case's result,
+                // could be anything, and this loop
+                //
+                //     go = { st } -> if st.i <= 0 then st.label
+                //                    else go { st = { i = st.i - 1, label = st.label } }
+                //
+                // (which ParamScalarizer turns into two plain parameters) reached the
+                // fused node with a Str and died with a HOST exception:
+                // UnsupportedSpecializationException … [Integer, Long, String, …].
+                // Found 2026-12-18 by a value test for a carried string field.
+                //
+                // So the fused loop is emitted under a guard: `AllLongs(arguments)`
+                // decides at loop ENTRY, once, and the other branch is the ordinary
+                // loop below. A loop of ints pays one check per call of the loop.
+                boolean guardedFuse = false;
                 if (!fusedTailDeclined() && body instanceof IfIR ifBody) {
-                    if (paramCount == 1) {
-                        emittedDirect = tryEmitFusedLongTailLoop1P(
-                                ifBody, ir, captureCount,
-                                b, argCount, localMap);
-                    } else if (paramCount == 2) {
-                        emittedDirect = tryEmitFusedLongTailLoop(
-                                ifBody, ir, paramCount, captureCount,
-                                b, argCount, localMap);
-                    } else if (paramCount == 3) {
-                        emittedDirect = tryEmitFusedLongTailLoop3P(
-                                ifBody, ir, captureCount,
-                                b, argCount, localMap);
+                    boolean wouldFuse;
+                    this.fltlDryRun = true;
+                    try {
+                        wouldFuse = emitFusedTail(ifBody, ir, paramCount, captureCount, b, argCount, localMap);
+                    } finally {
+                        this.fltlDryRun = false;
+                    }
+                    if (wouldFuse) {
+                        b.beginConditional();
+                        b.beginAllLongs();
+                        for (int i = 0; i < paramCount; i++) b.emitLoadArgument(captureCount + i);
+                        b.endAllLongs();
+                        emittedDirect = emitFusedTail(ifBody, ir, paramCount, captureCount, b, argCount, localMap);
+                        guardedFuse = true;
+                        // The else branch: everything the general loop emits, as ONE value.
+                        b.beginBlock();
                     }
                 }
+                final boolean fusedTaken = emittedDirect;
+                // From here `emittedDirect` means "a general loop form has been emitted",
+                // which is false again: the guard's other branch still needs one.
+                emittedDirect = false;
                 // WHY THIS DIAGNOSTIC EXISTS. The three self-tail tiers all
                 // refuse SILENTLY — a declined function simply compiles the
                 // slow way, with no diagnostic anywhere. That is how a 48x
@@ -1709,7 +1738,7 @@ public final class BytecodeCompiler {
                 if (System.getenv("MEZZE_TRACE_SELFTAIL") != null) {
                     System.err.println("[selftail] " + ir.getName()
                             + " params=" + paramCount
-                            + " tier=" + (emittedDirect ? "FUSED"
+                            + " tier=" + (fusedTaken ? "FUSED"
                                     : fusedTailDeclined() ? "not-fused(declined: AOT or MEZZE_NO_FUSED_TAIL)"
                                     : "not-fused"));
                 }
@@ -1727,7 +1756,7 @@ public final class BytecodeCompiler {
                 // allocating per iteration. Which tier that is cannot be read
                 // off the source, so it goes on the seam the fused chains
                 // already use.
-                if (emittedDirect) recordFusedEmit("fused-tail:" + ir.getName());
+                if (fusedTaken) recordFusedEmit("fused-tail:" + ir.getName());
                 // ── Try direct-while optimization ──
                 // When body = IfIR(cond, base, selfTailCall), emit a
                 // tight While loop using the source condition directly
@@ -1930,6 +1959,11 @@ public final class BytecodeCompiler {
                     b.endWhile();
 
                     b.emitLoadLocal(stlResult);
+                }
+
+                if (guardedFuse) {
+                    b.endBlock();          // the general loop, as the guard's else branch
+                    b.endConditional();
                 }
 
                 // Clean up context.
@@ -10433,10 +10467,27 @@ public final class BytecodeCompiler {
         return "<unnamed " + ir.getHash() + ">";
     }
 
+    /**
+     * When set, the fused-tail emitters do all their matching and then return without
+     * emitting — so the caller can learn that a loop WOULD fuse before it opens the
+     * guarding conditional. A Bytecode DSL builder cannot be rolled back.
+     */
+    private boolean fltlDryRun = false;
+
     private static void fltlRefuse(String where) {
         if (System.getenv("MEZZE_TRACE_SELFTAIL") != null) {
             System.err.println("[selftail]   tier-1 declined at " + where);
         }
+    }
+
+    /** The fused tail tier for this arity, or false when the arity has none. */
+    private boolean emitFusedTail(IfIR ifBody, FunctionIR ir, int paramCount, int captureCount,
+                                  MezzeBytecodeRootNodeGen.Builder b, int argCount,
+                                  BytecodeLocal[] localMap) {
+        if (paramCount == 1) return tryEmitFusedLongTailLoop1P(ifBody, ir, captureCount, b, argCount, localMap);
+        if (paramCount == 2) return tryEmitFusedLongTailLoop(ifBody, ir, paramCount, captureCount, b, argCount, localMap);
+        if (paramCount == 3) return tryEmitFusedLongTailLoop3P(ifBody, ir, captureCount, b, argCount, localMap);
+        return false;
     }
 
     private boolean tryEmitFusedLongTailLoop(
@@ -10558,6 +10609,7 @@ public final class BytecodeCompiler {
                 resultIdx,
                 rhsIsOther[0], rhsIsOther[1]);
 
+        if (fltlDryRun) return true;   // matched; the caller emits it under a guard
         b.beginFusedLongTailLoop(config);
         // p0Init
         b.emitLoadArgument(captureCount);
@@ -10701,6 +10753,7 @@ public final class BytecodeCompiler {
                 resultIdx,
                 rhsSrc[0], rhsSrc[1], rhsSrc[2]);
 
+        if (fltlDryRun) return true;   // matched; the caller emits it under a guard
         b.beginFusedLongTailLoop3P(config);
         b.emitLoadArgument(captureCount);          // p0Init
         b.emitLoadArgument(captureCount + 1);      // p1Init
@@ -10820,6 +10873,7 @@ public final class BytecodeCompiler {
         // All checks passed — emit FusedLongTailLoop1P.
         int config = MezzeBytecodeRootNode.fltl1pPack(condCmpOp, p0Op, resultIsParam);
 
+        if (fltlDryRun) return true;   // matched; the caller emits it under a guard
         b.beginFusedLongTailLoop1P(config);
         // p0Init
         b.emitLoadArgument(captureCount);

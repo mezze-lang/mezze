@@ -466,3 +466,28 @@ Field ORDER is not an obstacle: a probe showed literals keep their written order
 equality ignores order, and the result of spreading a record PARAMETER already prints in a
 canonical order rather than the source's — because this pass, where it applies, already
 rebuilds the record.
+
+## Carried spread: DONE for local loops (2026-12-18)
+
+`ParamScalarizer` now expands a record parameter IN PLACE among other parameters and
+accepts a LIVE spread, taking the field set from the call sites. `recsplit` row 13
+(local lambda): **3 199 → 431 ps, 7.4x**, equal to the explicit update and to the plain
+three-Int control; the occasional ~9 000 ps pass disappeared with the record.
+
+Guards kept or added: local lambdas only; no locals in the function; one record parameter
+per function; every non-self call site passes a literal with the same field names; a
+spread of the parameter only as the argument of its own self call; record-ABI indirect
+calls only for a lone parameter. `Plan` gained `paramIndex`/`paramCount`, persisted by
+`FinalPrograms` (scheme `final-program-5`).
+
+Tests: `ParamScalarizationTest` 11 (shape — including the replaced live-spread test, a
+record first so later parameters renumber, disagreeing call sites, a spread that
+escapes), `RecordParamLoopTest` 9 (values).
+
+**A crash found on the way, fixed:** the fused long tail loops assumed every parameter was
+an Int and never checked; a carried Str reached `FusedLongTailLoop` and threw a host
+`UnsupportedSpecializationException`. The ORIGINAL single-record shape crashed the same
+way. They now run under `AllLongs(arguments)`, evaluated once per call of the loop.
+
+Still open: TOP-LEVEL loop functions (row 5, 3 277 ps) — refused because a top-level
+declaration may be called from outside the program.

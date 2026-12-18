@@ -2,6 +2,9 @@ package com.mezze.language.typechecker
 
 import com.mezze.language.parser.MezzeParser
 import com.mezze.language.truffleir.CallDirectIR
+import com.mezze.language.truffleir.CallIndirectScalarIR
+import com.mezze.language.truffleir.InlineBinaryOpIR
+import com.mezze.language.truffleir.ReadLocalIR
 import com.mezze.language.truffleir.FunctionIR
 import com.mezze.language.truffleir.IfIR
 import com.mezze.language.truffleir.MakeRecordIR
@@ -146,9 +149,13 @@ class ParamScalarizationTest {
     }
 
     @Test
-    fun `a parameter SPREAD with a field left over is refused`() {
-        // `acc` is not given beside the spread, so the spread is the only thing
-        // that could supply it. Expanding would lose it.
+    fun `a parameter SPREAD with a field left over is expanded, the field carried by its parameter`() {
+        // REPLACES "…with a field left over is refused" (2026-12-18). That test pinned
+        // the refusal on the reasoning that `acc`, not given beside the spread, could
+        // only come from the spread, "so expanding would lose it". It is not lost: by
+        // the same whole-program induction that closes the row, the spread supplies
+        // exactly the value the parameter already holds, and after expansion that
+        // value is a parameter of its own. The self call must pass it THROUGH.
         val src = """
             let main = { n } -> do
               let go = { st } ->
@@ -158,8 +165,140 @@ class ParamScalarizationTest {
         """
         val fns = loopFns(src)
         assertTrue(fns.isNotEmpty(), "no loop body found")
-        assertTrue(fns.all { it.paramNames == listOf("st") },
-            "a live spread was expanded away: " + fns.map { it.paramNames })
+        assertTrue(fns.all { it.paramNames == listOf("st__i", "st__acc") },
+            "a live spread was not expanded: " + fns.map { it.paramNames })
+        for (fn in fns) {
+            var spreads = 0; var records = 0
+            count(fn.body) { node ->
+                if (node is MakeRecordIR) { records++; spreads += node.fields.count { it.name == "__spread__" } }
+            }
+            assertTrue(spreads == 0, "a spread survived: $spreads")
+            // The carried field: the self call's SECOND argument is the parameter that
+            // holds `acc`, read as it stands. `st__acc` is the second expanded slot.
+            val body = fn.body as IfIR
+            val call = (body.elseBr as? CallDirectIR) ?: (body.thenBr as CallDirectIR)
+            assertTrue(call.args.size == 2, "the self call carries ${call.args.size} args, not 2")
+            val carried = call.args[1]
+            assertTrue(carried is ReadLocalIR && carried.slot == fn.captureSlots.size + 1,
+                "the un-overridden field is not passed through from its own parameter: $carried")
+        }
+    }
+
+    // ==================== a record BESIDE other parameters (2026-12-18) ====================
+
+    private val besideOthers = """
+        let main = { n } -> do
+          let go = { i, acc, r } ->
+            if i <= 0 then acc + r.a
+            else go { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+          go { i = n, acc = 0, r = { a = 0, b = 7 } }
+    """
+
+    private fun fnsWith(src: String, param: String) = userFns(src).filter { fn -> fn.paramNames.any { it.startsWith(param) } && fn.name == "lambda" && fn.paramNames.size > 1 }
+
+    @Test
+    fun `a record carried beside other parameters is expanded in place`() {
+        // `bench/cases/recsplit` row 13: 3 199 ps an iteration against 427 for the same
+        // update written field by field. The pass took only a function whose SINGLE
+        // parameter was the record.
+        val fns = fnsWith(besideOthers, "r")
+        assertTrue(fns.isNotEmpty(), "no loop body found: " + userFns(besideOthers).map { it.name to it.paramNames })
+        assertTrue(fns.all { it.paramNames == listOf("i", "acc", "r__a", "r__b") },
+            "the record parameter was not expanded in place: " + fns.map { it.paramNames })
+        for (fn in fns) {
+            var records = 0; var fieldReads = 0
+            count(fn.body) { node ->
+                if (node is MakeRecordIR && node.fields.any { it.name == "__spread__" || it.name == "a" || it.name == "b" }) records++
+                if (node is ReadFieldIR && node.fieldName in setOf("a", "b")) fieldReads++
+            }
+            assertTrue(records == 0, "the carried record is still built: $records")
+            assertTrue(fieldReads == 0, "a field read of the record survived: $fieldReads")
+            val body = fn.body as IfIR
+            val call = (body.elseBr as? CallDirectIR) ?: (body.thenBr as CallDirectIR)
+            assertTrue(call.args.size == 4, "the self call carries ${call.args.size} args, not 4")
+            // `b` is never written: it must arrive as the parameter that holds it, the
+            // FOURTH slot after the captures.
+            val b = call.args[3]
+            assertTrue(b is ReadLocalIR && b.slot == fn.captureSlots.size + 3, "`b` is not passed through: $b")
+        }
+    }
+
+    @Test
+    fun `the caller passes the record's fields positionally, beside the others`() {
+        val main = userFns(besideOthers).filter { it.paramNames == listOf("n") }
+        assertTrue(main.isNotEmpty(), "no caller found")
+        for (fn in main) {
+            var seen = 0
+            count(fn.body) { node ->
+                if (node is CallIndirectScalarIR) {
+                    seen++
+                    assertTrue(node.args.size == 4, "the outer call carries ${node.args.size} args, not 4")
+                    assertTrue(node.argFieldNames == listOf("i", "acc", "r__a", "r__b"),
+                        "the outer call's names were not spliced: ${node.argFieldNames}")
+                    assertTrue(node.args.none { it is MakeRecordIR }, "the outer call still builds the record")
+                }
+            }
+            assertTrue(seen > 0, "the outer call is no longer a scalar indirect call")
+        }
+    }
+
+    @Test
+    fun `a parameter AFTER the record keeps its meaning`() {
+        // The record is the FIRST of three parameters here, so the two after it move
+        // up by one slot. A wrong renumbering would read `r__b` where `acc` was meant.
+        val src = """
+            let main = { n } -> do
+              let go = { r, i, acc } ->
+                if i <= 0 then acc + r.a
+                else go { r = { ...r, a = i }, i = i - 1, acc = acc + r.a }
+              go { r = { a = 0, b = 7 }, i = n, acc = 0 }
+        """
+        val fns = fnsWith(src, "r")
+        assertTrue(fns.isNotEmpty(), "no loop body found")
+        assertTrue(fns.all { it.paramNames == listOf("r__a", "r__b", "i", "acc") },
+            "not expanded in place: " + fns.map { it.paramNames })
+        for (fn in fns) {
+            val base = fn.captureSlots.size
+            val body = fn.body as IfIR
+            val cond = body.cond as InlineBinaryOpIR
+            val read = cond.left
+            assertTrue(read is ReadLocalIR && read.slot == base + 2, "`i` is read from the wrong slot: $read")
+        }
+    }
+
+    @Test
+    fun `call sites that disagree about the fields refuse`() {
+        // Two outer calls with different field sets: no single set to expand into.
+        val src = """
+            let main = { n } -> do
+              let go = { i, r } ->
+                if i <= 0 then r.a
+                else go { i = i - 1, r = { ...r, a = i } }
+              go { i = n, r = { a = 0, b = 7 } } + go { i = n, r = { a = 0, b = 7, c = 1 } }
+        """
+        val fns = fnsWith(src, "r")
+        if (fns.isNotEmpty()) {
+            assertTrue(fns.all { it.paramNames == listOf("i", "r") },
+                "expanded although the call sites disagree: " + fns.map { it.paramNames })
+        }
+    }
+
+    @Test
+    fun `a spread of the parameter anywhere but its own self call refuses`() {
+        // The spread is RETURNED here — a bare use of the whole record that no
+        // parameter can stand in for.
+        val src = """
+            let main = { n } -> do
+              let go = { i, r } ->
+                if i <= 0 then { ...r, a = 99 }
+                else go { i = i - 1, r = { a = i, b = r.b } }
+              go { i = n, r = { a = 0, b = 7 } }
+        """
+        val fns = fnsWith(src, "r")
+        if (fns.isNotEmpty()) {
+            assertTrue(fns.all { it.paramNames == listOf("i", "r") },
+                "expanded although the record escapes through a spread: " + fns.map { it.paramNames })
+        }
     }
 
     @Test

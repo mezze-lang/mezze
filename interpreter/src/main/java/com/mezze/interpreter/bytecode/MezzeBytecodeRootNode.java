@@ -4875,6 +4875,25 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     }
 
     /**
+     * True iff every value is a boxed `long`. The entry guard for the fused tail loops,
+     * which are one `long` specialization each and have no way to run on anything else:
+     * a parameter that a loop merely carries can be a Str, a record, a Float, and the
+     * matcher that chose the fused form looked only at the loop's shape. Evaluated once
+     * per call of the loop, never per iteration.
+     */
+    @Operation
+    public static final class AllLongs {
+        @Specialization
+        @com.oracle.truffle.api.nodes.ExplodeLoop
+        public static boolean doIt(@Variadic Object[] values) {
+            for (int i = 0; i < values.length; i++) {
+                if (!(values[i] instanceof Long)) return false;
+            }
+            return true;
+        }
+    }
+
+    /**
      * Fused two-parameter long tail-loop — compiles the common pattern:
      * <pre>
      *   let f = { p0, p1 } ->

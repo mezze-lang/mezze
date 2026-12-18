@@ -44,7 +44,9 @@ import java.io.DataOutputStream
  * packed closure differs (`LoweredUnits.verify`, `NativeBuildPath`).
  */
 object FinalPrograms {
-    private const val SCHEME = "final-program-4"
+    // 5: a ParamScalarizer plan gained the parameter's index and the function's parameter
+    // count (a record carried beside other parameters is expanded in place).
+    private const val SCHEME = "final-program-5"
 
     /** Set by a build that packs an app: only it keeps and reads final IR. */
     @Volatile
@@ -214,7 +216,8 @@ object FinalPrograms {
                 val plans = HashMap<Int, ParamScalarizer.Plan>().also { m ->
                     repeat(d.readInt()) {
                         val h = HashCodec.read(d, scratch); val p = d.readUTF(); val fields = List(d.readInt()) { d.readUTF() }
-                        m[n.of(h)] = ParamScalarizer.Plan(h, p, fields)
+                        val paramIndex = d.readInt(); val paramCount = d.readInt()
+                        m[n.of(h)] = ParamScalarizer.Plan(h, p, fields, paramIndex, paramCount)
                     }
                 }
                 val user = IntArray(count); val digests = arrayOfNulls<ByteArray>(count)
@@ -272,7 +275,7 @@ object FinalPrograms {
                 hashes(f.wrappers); hashes(f.refolded); hashes(f.hofs); hashes(closureHofs)
                 d.writeInt(f.shaped.size); for ((h, m) in f.shaped.entries.sortedBy { it.key.hex }) { HashCodec.write(d, h); hashes(m) }
                 d.writeInt(f.plans.size)
-                for ((h, p) in f.plans.entries.sortedBy { it.key.hex }) { HashCodec.write(d, h); d.writeUTF(p.paramName); d.writeInt(p.fields.size); for (x in p.fields) d.writeUTF(x) }
+                for ((h, p) in f.plans.entries.sortedBy { it.key.hex }) { HashCodec.write(d, h); d.writeUTF(p.paramName); d.writeInt(p.fields.size); for (x in p.fields) d.writeUTF(x); d.writeInt(p.paramIndex); d.writeInt(p.paramCount) }
                 return out.toByteArray()
             }
         }

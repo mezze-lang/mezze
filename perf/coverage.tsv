@@ -1619,3 +1619,12 @@ records	arity_control_3_params	446	2e8	1	recsplit:6	2026-12-18
 # `{ ...r, a = i }` is 7.5x `{ a = i, b = r.b }`, and it is NOT about where the loop is
 # declared (row 13, a local lambda, is the same). Third timed pass of both spread rows is
 # ~9 000 (recompilation), as before.
+# ParamScalarizer GENERALISED 2026-12-18: a record carried BESIDE other parameters, and a
+# LIVE spread ({ ...r, a = i } leaving b to the spread). Bounded, capped, 2e8, sums equal.
+records	carried_spread_update_LOCAL_lambda_scalarised	431	2e8	1	recsplit:13	2026-12-18
+records	carried_spread_update_toplevel_unchanged	3277	2e8	1	recsplit:5	2026-12-18
+# local-lambda spread 3 199 -> 431 ps (7.4x), equal to the explicit update (427) and the
+# 3-Int control (421). The ~9 000 ps third pass is gone with it. Top-level functions are
+# still refused by the pass (something outside the program may call them): 3 277.
+# FUSED-LOOP GUARD: the fused long tail loops now sit under AllLongs(arguments), checked
+# once per call of the loop. Trivial counter: 210-217 ps, unchanged.
