@@ -826,6 +826,56 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     }
 
     /**
+     * `polyglot::execute` when the arguments are written as a LITERAL list —
+     * `execute { on = f, args = [a, b] }` — which is how a provider calls its helpers.
+     *
+     * <p>{@link InlineForeignExecute} takes the arguments as one value, so the literal
+     * was first BUILT as a Mezze sequence (the wrapper, its storage and an array) and
+     * then copied into the `Object[]` the guest call needs. MEASURED 2026-12-18 on the
+     * steady-state pass of `bench/cases/polyglot_python` row 3: `MezzeSeq.<init>` 14%
+     * of a 30 ns attribute read, with the sequence's storage the largest allocation of
+     * the pass. Here the elements arrive as the operation's own variadic operands —
+     * one array, which is the array the guest is called with.
+     *
+     * <p>Same contract as the sequence form, element for element
+     * ({@code PolyglotNatives.marshalArgsOrErrored}): a foreign is passed as its
+     * delegate, anything else as itself, and the FIRST errored foreign short-circuits
+     * the call and is the result. Same restriction too: only an untagged receiver gets
+     * the cached library — see the note in {@link InlineForeignExecute} on why a
+     * message with arguments to an inner-context proxy must stay behind a boundary.
+     */
+    @Operation
+    public static final class InlineForeignExecuteArgs {
+        @Specialization(guards = {"!f.isErrored()", "f.getInnerContextId() == null"}, limit = "3")
+        public static Object doCached(
+                com.mezze.interpreter.values.MezzeForeign f,
+                @Variadic Object[] args,
+                @CachedLibrary("f.getDelegate()") InteropLibrary lib) {
+            com.mezze.interpreter.values.MezzeForeign bad = null;
+            for (int i = 0; i < args.length; i++) {
+                if (args[i] instanceof com.mezze.interpreter.values.MezzeForeign a) {
+                    if (a.isErrored() && bad == null) bad = a;
+                    args[i] = a.getDelegate();
+                }
+            }
+            if (bad != null) return bad;
+            try {
+                return new com.mezze.interpreter.values.MezzeForeign(
+                        lib.execute(f.getDelegate(), args), f.getSourceLanguage());
+            } catch (Throwable t) {
+                return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeFailure(f, t);
+            }
+        }
+
+        /** Everything else: hand the elements to the general path as the array form it
+         *  already accepts (a boundary — it reaches the inner-context table). */
+        @Specialization(replaces = "doCached")
+        public static Object doGeneric(Object f, @Variadic Object[] args) {
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.executeGeneric(f, args);
+        }
+    }
+
+    /**
      * polyglot::check, inlined. `check` sends the guest NO message — it reads our own
      * MezzeForeign's errored flag and returns ok(empty) — yet it measured ~146 ns a
      * call, which is the WRAPPER and not the work. That matters out of proportion to

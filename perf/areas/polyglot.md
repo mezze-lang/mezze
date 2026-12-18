@@ -1006,3 +1006,40 @@ rows) measured an interpreter start-up over a 2e6 window.
 interop gap by far (python is 1.9x). JS runs in an INNER context (the provider does not
 declare `shared_context`), and the earlier finding stands until re-checked: a message
 with an argument through an inner-context proxy does not partially evaluate.
+
+## A python attribute read is at the host: 16 ns (2026-12-18, evening)
+
+`InlineForeignExecuteArgs`: when `Polyglot.execute`'s `args` is written as a literal
+list, its elements are the operation's own operands — one array, the array the guest is
+called with. Before, the literal was built as a Mezze sequence (wrapper, storage, array)
+and then copied.
+
+| row, pass 3 | before | after | host Java |
+|---|---|---|---|
+| attr read | 30 ns | **16 / 17** | 16 |
+| hoisted | 36 | **26** | 25 |
+| method invoke | 58 | 59 | 28 |
+
+The steady-state profile had put `MezzeSeq.<init>` at 14% of the read and I expected a
+few nanoseconds; it was 13. The profile had 34 samples, and the sequence's cost was
+spread over its storage, its array and the copy — the exclusive-frame share undercounted
+it. Identity row unchanged (1 / 0); interpreter gate green; native blocklist analysis
+clean through `[6/8]`.
+
+**The python attribute read, start to finish:** 190 ns yesterday (single pass) →
+16 ns, against the host's 16. In order: the trampoline argument fixes, no handler
+install for a buried perform, the helper remembered at the call site, the name boxed
+inline, the bench timed at steady state, and the literal argument list.
+
+**Method invoke is the one left**, 59 against 28: the provider's `method` builds its
+arguments with `seq::concat { xs = [it, name], ys = args }`, so it is not a literal and
+still goes through a sequence. Either the provider passes a fixed prefix differently or
+the operation learns a "prefix + sequence" form.
+
+### Upstream checklist for `mezze-python`
+
+The vendored provider (`bench/vendor/mezze-python`) carries changes the published one
+does not yet have: `shared_context = true`; `eval_helper` for its helper lambdas;
+positional `*a` method arguments; `ints_array` / `floats_array`; the launcher `self`
+entry; `python.PythonPath` under `options_if_installed`. None of today's runtime work
+needs a provider change — it applies to the provider as already vendored.

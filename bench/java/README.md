@@ -65,7 +65,7 @@ kept below with their dates; several were pessimistic for the reason in the last
 | random draw, wide | 4 463 ps | 2 334 ps | 1.9x | was 15 942 this morning |
 | map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
 | function call | 623 ps | 208 ps | 3.0x | re-measured 2026-12-18, unchanged. The bare loop is 220: ~220 of the gap is the loop FORM (a loop with a call in it is not on the fused tier), ~184 the call |
-| python attribute read | 30 ns | 16 ns | 1.9x | was 190 ns yesterday |
+| python attribute read | 16 ns | 16 ns | **1.0x — at the host** | was 190 ns yesterday |
 | python method invoke | 58 ns | 28 ns | 2.1x | was 220 |
 | JVM host read / invoke | 3 / 29 ns | — | — | were reported as 105 / 166 — harness |
 | JS property read | 130 ns | 9.3 ns | **14x** | inner context by decision (JS contexts are single-threaded) |

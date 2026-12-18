@@ -258,6 +258,14 @@ public final class BytecodeCompiler {
      * they are covered; the precompiled stdlib snapshot needs checking
      * separately.
      */
+    /** Every element written out, none spread. */
+    private static boolean literalSeqOnly(MakeSeqIR lit) {
+        for (SeqElementIR el : lit.getElements()) {
+            if (!(el instanceof SeqElementIR.Regular)) return false;
+        }
+        return true;
+    }
+
     private static boolean fusedTailDeclined() {
         if (System.getenv("MEZZE_FORCE_FUSED_TAIL") != null) return false;
         if (System.getenv("MEZZE_NO_FUSED_TAIL") != null) return true;
@@ -4016,6 +4024,19 @@ public final class BytecodeCompiler {
                         for (FieldIR fld : mr.getFields()) {
                             if ("val".equals(fld.getName())) exOn = fld.getValue();
                             else if ("args".equals(fld.getName())) exArgs = fld.getValue();
+                        }
+                        // A LITERAL argument list with no spread: its elements become the
+                        // operation's own operands, so no Mezze sequence is built just to
+                        // be copied into the array the guest call takes.
+                        if (exOn != null && exArgs instanceof MakeSeqIR lit && literalSeqOnly(lit)) {
+                            recordFusedEmit("inline-foreign-execute-args:" + recName);
+                            b.beginInlineForeignExecuteArgs();
+                            emitNode(exOn, b, argCount, localMap);
+                            for (SeqElementIR el : lit.getElements()) {
+                                emitNode(((SeqElementIR.Regular) el).getNode(), b, argCount, localMap);
+                            }
+                            b.endInlineForeignExecuteArgs();
+                            return;
                         }
                         if (exOn != null && exArgs != null) {
                             recordFusedEmit("inline-foreign-execute:" + recName);
