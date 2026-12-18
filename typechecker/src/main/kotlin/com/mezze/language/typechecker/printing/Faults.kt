@@ -647,6 +647,7 @@ internal object Faults {
         loc,
         code = ErrorCode.T0206_METHOD_NOT_FOUND,
         hints = listOf("annotate the value, e.g. `{ xs: [Int] } -> xs.$method { … }`, or call `$method` on a value whose type is known"),
+        metadata = mapOf(com.mezze.language.typechecker.TypeChecker.TypeCheckError.SUBJECT_TYPE_UNKNOWN to true),
     )
 
     /** Whether a type as printed is a function's: `->` after its parameter record, not inside it. */

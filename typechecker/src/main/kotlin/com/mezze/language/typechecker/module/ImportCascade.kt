@@ -1,15 +1,14 @@
 package com.mezze.language.typechecker.module
 
 import com.mezze.language.parsedast.*
-import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.typechecker.TypeChecker
 
 /**
  * A name imported from a module where it failed to check is missing here, and that is reported once, at its
  * import (M0804). What USES it has no type to go on — `calc` calls the missing `twice`, so `calc { … }.to_str {}`
- * has a receiver of no known type — and the "could not be determined" errors that follow are that same mistake
- * again, in a file where nothing is wrong. This drops them: errors whose subject type is unknown (T0206, and any
- * flagged [TypeChecker.TypeCheckError.subjectTypeUnknown]) inside a declaration that reaches a missing name,
+ * has a receiver of no known type — and the errors about that unknown type that follow are that same mistake
+ * again, in a file where nothing is wrong. This drops them: errors whose subject type is unknown (every one
+ * the producer flags with [TypeChecker.TypeCheckError.subjectTypeUnknown]) inside a declaration that reaches a missing name,
  * directly or through other declarations of the module.
  */
 object ImportCascade {
@@ -24,7 +23,7 @@ object ImportCascade {
         if (tainted.isEmpty()) return errors
         return errors.filterNot { e ->
             val at = e.loc ?: return@filterNot false
-            (e.code == ErrorCode.T0206_METHOD_NOT_FOUND && e.message.contains("could not be determined") || e.subjectTypeUnknown) &&
+            e.subjectTypeUnknown &&
                 tainted.any { it.loc.file == at.file && it.loc.holds(at) }
         }
     }

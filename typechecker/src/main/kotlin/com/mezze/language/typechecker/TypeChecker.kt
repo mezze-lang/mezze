@@ -197,8 +197,11 @@ class TypeChecker(
          * to be made by testing the message for "could not be determined", so
          * rewording the generic diagnostic would have silently started discarding
          * the informative one instead.
+         *
+         * A fault raised as a [com.mezze.language.typechecker.TypeCheckError] says so in its metadata under
+         * [SUBJECT_TYPE_UNKNOWN], which every conversion to this class carries over.
          */
-        val subjectTypeUnknown: Boolean = false,
+        val subjectTypeUnknown: Boolean = metadata[SUBJECT_TYPE_UNKNOWN] == true,
         /**
          * Where this diagnostic was first reported (see [com.mezze.language.typechecker.module.ErrorOrigin]):
          * null for the checked module's own, set for one an import reported.
@@ -226,6 +229,11 @@ class TypeChecker(
          * A field added to either type now has exactly one conversion to update,
          * rather than a copy that silently drops whatever it has not heard of.
          */
+        companion object {
+            /** The metadata key a fault sets to `true` when it cannot name the type it is about: see [subjectTypeUnknown]. */
+            const val SUBJECT_TYPE_UNKNOWN = "subjectTypeUnknown"
+        }
+
         fun toException(additional: List<com.mezze.language.typechecker.TypeCheckError> = emptyList()): com.mezze.language.typechecker.TypeCheckError =
             com.mezze.language.typechecker.TypeCheckError(
                 message = message,
