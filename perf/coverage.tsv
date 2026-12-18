@@ -1578,3 +1578,11 @@ calls	self_rec_depth1024_recursion	2084000	2e6	1024	surface:37	2026-12-18
 # which was an UNCHECKED loop: exactness costs sign tracking + overflow-checked adds.
 # A first A/B showed "no difference" because the ON arm passed MEZZE_NO_ACCLOOP= (set,
 # empty) and the switch tested for presence; both arms were off. The switch now tests "1".
+# PROGRAM THREAD STACK 64 MB (built apps), 2026-12-18. Not a speed row: the depth ceiling.
+# Non-tail recursion used to overflow at ~450-480 frames (1 MB default stack). Now the
+# program runs on a dedicated 64 MB thread: depth 45 000 completes, and a never-ending
+# recursion still fails with the same clean "Stack overflow" in 1.4 s. 256 MB was tried
+# and rejected: depth 400 000, but runaway = 60 s and 3.3 GB with no error.
+# polyglot_jvm row 11 (REPAIRED chain x3, got=-14000000): 287 ns vs ~225 for chain x2,
+# so a real extra chain link is ~60 ns (the withdrawn error-path figure was 288).
+polyglot	jvm_chain3_repaired	287000	2e6	1	polyglot_jvm:11	2026-12-18

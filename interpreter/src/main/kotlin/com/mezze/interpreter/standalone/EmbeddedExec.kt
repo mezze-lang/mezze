@@ -68,15 +68,66 @@ object EmbeddedExec {
             // What the eager compile walks to, decoded while there is still time.
             if (!"0".equals(System.getenv("MEZZE_EAGER")) && !engineAhead.isDone) program.prefetchReachable(embedded.entryHash)
         }
-        executeWithTruffle(
-            program = program,
-            performers = embedded.performerRecords,
-            entryHash = embedded.entryHash,
-            args = args,
-            timing = timing,
-            t0 = t0,
-            engineAhead = engineAhead,
-        )
+        onProgramThread {
+            executeWithTruffle(
+                program = program,
+                performers = embedded.performerRecords,
+                entryHash = embedded.entryHash,
+                args = args,
+                timing = timing,
+                t0 = t0,
+                engineAhead = engineAhead,
+            )
+        }
+    }
+
+    /**
+     * Stack given to the thread the program runs on, when the user has not chosen one.
+     *
+     * WHY: a Mezze call that is not inlined occupies a Truffle frame of roughly 1.5-2 KB,
+     * so the JVM's default 1 MB thread stack held about 450 of them — `fib`, a tree walk
+     * or any ordinary non-tail recursion died with "Resource exhausted: Stack overflow"
+     * at a depth Java reaches eighteen times over untuned (bench/cases/surface row 37
+     * overflowed at depth 480; Java was fine at 8 192).
+     *
+     * WHY 64 MB AND NOT MORE. The first version used 256 MB, which reached depth 400 000
+     * — and turned a RUNAWAY recursion from an instant error into SIXTY SECONDS and
+     * 3.3 GB before the process died without a message, because unwinding a stack that
+     * deep is itself enormous. Measured, time for a never-terminating recursion to fail
+     * cleanly against the depth that still works:
+     *
+     *     stack     runaway fails in     depth reached
+     *      1 MB          instantly            ~450      (the old default)
+     *     16 MB            0.6 s            > 5 000
+     *     32 MB            0.9 s           > 20 000
+     *     64 MB            1.8 s           > 20 000
+     *    256 MB       60 s, no error      > 400 000
+     *
+     * It is address space, not memory — pages are committed as the stack grows — and only
+     * this one thread has it: raising `-Xss` would have given the same reservation to
+     * every platform thread the runtime starts.
+     */
+    private const val PROGRAM_STACK_BYTES = 64L * 1024 * 1024
+
+    /**
+     * Run [body] — context build, program, context close — on a thread with
+     * [PROGRAM_STACK_BYTES] of stack, and wait for it. Everything that used to happen on
+     * the JVM's main thread still happens on ONE thread, in the same order; only that
+     * thread's stack differs. A user who passed `-Xss` has made their own choice, and
+     * then the body simply runs where it always did.
+     */
+    private fun onProgramThread(body: () -> Unit) {
+        val userChoseStack = try {
+            java.lang.management.ManagementFactory.getRuntimeMXBean().inputArguments.any { it.startsWith("-Xss") || it.startsWith("-XX:ThreadStackSize") }
+        } catch (_: Throwable) { false }
+        if (userChoseStack) { body(); return }
+        var failure: Throwable? = null
+        val t = Thread(null, {
+            try { body() } catch (e: Throwable) { failure = e }
+        }, "mezze-main", PROGRAM_STACK_BYTES)
+        t.start()
+        t.join()
+        failure?.let { throw it }
     }
 
     /**

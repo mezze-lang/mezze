@@ -787,3 +787,22 @@ runs until its arithmetic overflows, like a hand-written tail call.
 
 Still recursion: two self-calls (`fib`), non-identity base, `*`, any term with a call,
 division, a capture, or more than one parameter.
+
+## The 450-frame ceiling is gone (2026-12-18)
+
+Flagged on 2026-12-15 and left; now fixed for built apps. The program (context build,
+run, close) executes on a dedicated thread with a 64 MB stack (`EmbeddedExec.
+onProgramThread`). A user's own `-Xss` is honoured instead.
+
+| stack | runaway recursion fails in | depth that works |
+|---|---|---|
+| 1 MB (old default) | instantly | ~450 |
+| 16 MB | 0.6 s | > 5 000 |
+| 32 MB | 0.9 s | > 20 000 |
+| **64 MB (chosen)** | **1.4–1.8 s** | **> 45 000** |
+| 256 MB (tried first) | 60 s, 3.3 GB, NO error message | > 400 000 |
+
+The 256 MB row is why the default is not larger: unwinding a stack that deep is itself
+enormous, and it turned a clean error into a minute-long silent death. Only this one
+thread gets the reservation, where raising `-Xss` would give it to every platform thread.
+Not changed: `mez dev` / RuntimeServer, and recursion depth inside spawned tasks.
