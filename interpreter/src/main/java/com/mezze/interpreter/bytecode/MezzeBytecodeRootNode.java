@@ -860,6 +860,40 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     }
 
     /**
+     * `polyglot::box_str` inline: a Mezze Str wrapped as a foreign value.
+     *
+     * <p>It sends the guest NO message — the native is `new MezzeForeign(str, lang)` —
+     * yet it was registered as a value op, so every call crossed a boundary, built an
+     * argument record, read two fields by name and went through the inner-context
+     * bracket to find out there was no context to enter. A provider boxes on its hot
+     * path: `mezze-python`'s `attr` boxes the attribute NAME on every read. MEASURED
+     * 2026-12-18, `bench/cases/polyglot_python`: row 6 (name boxed per call) minus
+     * row 5 (boxed once) = 26 ns of an 80 ns read.
+     *
+     * <p>A fresh foreign per call, exactly as before: nothing is cached, so the guest
+     * object's identity is what it was (the bench's comments warn that a boxed-string
+     * CACHE would change python `is`; this is not one).
+     */
+    @Operation
+    public static final class InlineForeignBoxStr {
+        @Specialization
+        public static Object doStr(String val, String lang) {
+            return new com.mezze.interpreter.values.MezzeForeign(val, lang);
+        }
+
+        private static final String[] BOX_FIELDS = { "val", "lang" };
+
+        /** Anything else takes the native as registered, for its own type error. */
+        @Specialization(replaces = "doStr")
+        @TruffleBoundary
+        public static Object doGeneric(Object val, Object lang) {
+            MezzeRecord r = MezzeRecord.fromFields(BOX_FIELDS, new Object[] { val, lang });
+            return com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.fromStr(
+                r, com.mezze.interpreter.nodes.builtin.polyglot.PolyglotNatives.getString(r, "lang"));
+        }
+    }
+
+    /**
      * `polyglot::eval_helper` with the helper remembered AT THE CALL SITE.
      *
      * <p>A provider's verb asks for its guest-side helper on every call —

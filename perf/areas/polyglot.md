@@ -904,3 +904,26 @@ Where an 80 ns read stands now, from the rows of the same job:
 | the helper, now (row 3 − row 6) | 8 |
 
 Next: the name boxing, then the core.
+
+## Boxing a string for the guest is inline; the provider's wrapper is now free (2026-12-18)
+
+`InlineForeignBoxStr`: `Polyglot.box_str` sends the guest nothing — it is
+`new MezzeForeign(str, lang)` — but was registered as a value op, so each call crossed a
+boundary, built an argument record and went through the inner-context bracket.
+
+| row | before | after | host Java |
+|---|---|---|---|
+| attr read (the provider's `o.attr{…}.int{}`) | 80 ns | **45** | 16 |
+| method invoke | 144 | **113** | 28 |
+| half-hoisted (name boxed per call) | 72 | 51 | — |
+| fully hoisted | 46 | 49 | 25 |
+
+**The read as a user writes it now costs what the hand-hoisted loop costs** (45 vs 49):
+the two buried performs, the helper lookup and the name boxing — 124 ns of this
+morning's 169 — are gone. A fresh foreign is still made per call, so python identity is
+unchanged (row 7: 1 / 0).
+
+The python attr read over the day: 190 (yesterday) → 169 → 93 → 80 → 45. Host: 16.
+
+What is left is the CORE, 45–49 ns against the host's 16–25, and method invoke at 113
+against 28 — its perform is not elided because the body calls `seq::concat`.

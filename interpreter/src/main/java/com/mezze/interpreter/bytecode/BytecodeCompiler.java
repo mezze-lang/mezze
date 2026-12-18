@@ -4026,6 +4026,24 @@ public final class BytecodeCompiler {
                             return;
                         }
                     }
+                    // polyglot::box_str → InlineForeignBoxStr (`val`, `lang`, by NAME): no
+                    // guest message, so no boundary and no argument record.
+                    if (mr.getFields().size() == 2
+                            && "__native_polyglot_box_str".equals(recName)) {
+                        NodeIR bsVal = null, bsLang = null;
+                        for (FieldIR fld : mr.getFields()) {
+                            if ("val".equals(fld.getName())) bsVal = fld.getValue();
+                            else if ("lang".equals(fld.getName())) bsLang = fld.getValue();
+                        }
+                        if (bsVal != null && bsLang != null) {
+                            recordFusedEmit("inline-foreign-box-str:" + recName);
+                            b.beginInlineForeignBoxStr();
+                            emitNode(bsVal, b, argCount, localMap);
+                            emitNode(bsLang, b, argCount, localMap);
+                            b.endInlineForeignBoxStr();
+                            return;
+                        }
+                    }
                     // polyglot::eval_helper → InlineForeignEvalHelper (`val`, `source`, by NAME):
                     // the helper is remembered at the call site instead of looked up by
                     // its source string on every call.

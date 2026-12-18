@@ -1682,3 +1682,8 @@ polyglot	py_SHARED_attr_read	80000	1e7	1	polyglot_python:3	2026-12-18
 polyglot	py_SHARED_method_invoke	144000	1e7	1	polyglot_python:4	2026-12-18
 polyglot	py_SHARED_hoisted	46000	1e7	1	polyglot_python:5	2026-12-18
 polyglot	py_half_hoisted_name_boxed_per_call	72000	1e7	1	polyglot_python:6	2026-12-18
+# box_str inline (InlineForeignBoxStr), 2026-12-18. Before, same day: read 80, invoke 144, row 6 72.
+polyglot	py_SHARED_attr_read	45000	1e7	1	polyglot_python:3	2026-12-18
+polyglot	py_SHARED_method_invoke	113000	1e7	1	polyglot_python:4	2026-12-18
+polyglot	py_SHARED_hoisted	49000	1e7	1	polyglot_python:5	2026-12-18
+polyglot	py_half_hoisted_name_boxed_per_call	51000	1e7	1	polyglot_python:6	2026-12-18
