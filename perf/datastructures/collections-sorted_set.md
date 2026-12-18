@@ -59,7 +59,7 @@
 
 `all`, `collect_list`, `collect_seq`, `difference`, `drop`, `equals`, `filter`, `filter_map`, `for_each`, `from_iter`, `from_list`, `from_set`, `head_set`, `intersect`, `is_empty`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `range`, `reduce`, `singleton`, `sum`, `sum_float`, `symmetric_difference`, `tail_set`, `take`, `to_list`, `to_seq`, `to_set`, `union`
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (3)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -68,3 +68,5 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `sorted_set::fold_elem` | 642 | collfold |
+| `sorted_set::fold_real` | 4 484 | collfold:33 |
+| `sorted_set::fold_real_small` | 4 273 | collfold:33 |

@@ -647,7 +647,8 @@ object ChainCanonicalizer {
             if (!isFoldLambdaEmittable(fLambda, allFunctions)) return null
             val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
             if (stages.isNotEmpty() && !isFoldLambdaInline(fLambda, allFunctions)) return null
-            val effectiveSource = promoteOpaqueSource(source, node.ownerKind, stages.isNotEmpty()) ?: return null
+            val effectiveSource = promoteOpaqueSource(source, node.ownerKind,
+                stages.isNotEmpty() || promotesBareFold(node.ownerKind)) ?: return null
             val candidate = FusedChainIR(effectiveSource, stages, SinkIR.Fold(initExpr, fLambda), node.src)
             return if (isEffectSafe(candidate, allFunctions)) candidate else null
         }
@@ -1525,7 +1526,8 @@ object ChainCanonicalizer {
             if (!isFoldLambdaEmittable(fLambda, allFunctions)) return null
             val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
             if (stages.isNotEmpty() && !isFoldLambdaInline(fLambda, allFunctions)) return null
-            val effectiveSource = promoteOpaqueSource(source, node.ownerKind, stages.isNotEmpty()) ?: return null
+            val effectiveSource = promoteOpaqueSource(source, node.ownerKind,
+                stages.isNotEmpty() || promotesBareFold(node.ownerKind)) ?: return null
             val candidate = FusedChainIR(effectiveSource, stages, SinkIR.Fold(initExpr, fLambda), node.src)
             return if (isEffectSafe(candidate, allFunctions)) candidate else null
         }
@@ -1858,6 +1860,41 @@ object ChainCanonicalizer {
         owner == CollectionKind.SORTED_SET
 
     /**
+     * A FOLD over a bare set, sorted set or deque is promoted even with no stages —
+     * the one exception to the "a copy with nothing to fuse is pure loss" rule below,
+     * and only for the FOLD sink.
+     *
+     * The native fold of these three calls the folder through an indirect call with
+     * the accumulator and the element boxed: ~11-13 ns an element. Copying the
+     * elements out (`to_seq` hands back raw longs for an Int collection) and running
+     * the compiled loop costs the copy, ~3.5 ns an element, and almost nothing else.
+     * MEASURED 2026-12-18, `bench/cases/collfold`, `init = 1` so the fold is real, one
+     * launcher, the two columns differing only in this rule, sums equal, ps/elem:
+     *
+     *                           native     promoted
+     *   set, 200 000            12 680      4 087     3.1x
+     *   sorted_set, 200 000     10 462      4 953     2.1x
+     *   deque, 200 000          11 263      3 130     3.6x
+     *   set max, 200 000        13 364      4 289     3.1x
+     *   set, 2 000              12 288      2 990     4.1x
+     *   sorted_set, 2 000        8 115      4 510     1.8x
+     *   deque, 2 000             9 199      1 982     4.6x
+     *
+     * (Java, `HashSet<Long>` folded through a lambda: 3 423.)
+     *
+     * WHY ONLY THE FOLD SINK, and why two earlier measurements said the opposite. With
+     * the rule lifted for EVERY sink, the `to_seq` call this promotion synthesises is
+     * itself a chain — a ToSeq sink over a bare set — and was promoted in turn:
+     * to_seq(to_seq(s)), emitted as a materialising loop that boxes each element into
+     * an ArrayList (782 MB of Long in the profile). The promoted fold then cost what
+     * the native one did, and an explicit `seq::fold { xs = set::to_seq { s } }` went
+     * from 4 031 to 22 132. That, not the trie walk, is what the "mixed" table further
+     * down measured.
+     */
+    private fun promotesBareFold(owner: CollectionKind?): Boolean =
+        owner == CollectionKind.SET || owner == CollectionKind.SORTED_SET || owner == CollectionKind.DEQUE
+
+    /**
      * Promote an Opaque source based on the native call's collection type.
      * Seq natives → RawSeq, list natives → RawList, set/sorted_set/deque →
      * synthesize a to_seq call → RawSeq, iter → reject (unknown concrete type).
@@ -1930,6 +1967,11 @@ object ChainCanonicalizer {
         //   sorted_set, 200 000    2 083 µs      2 519 µs     1.21x WORSE
         //   set, 2 000 elems       23.4 µs       14.6 µs      1.60x better
         //   sorted_set, 2 000      20.9 µs       18.5 µs      1.13x better
+        //
+        // SUPERSEDED THE SAME EVENING for the FOLD sink — see `promotesBareFold`: both
+        // tables above measured a promoted chain whose synthesised `to_seq` had itself
+        // been fused into a boxing loop. The paragraph below is kept as it was written;
+        // its conclusion ("bounded by the walk") is wrong for folds.
         //
         // Mixed, so this stays — but the reason is not the one first written here. The
         // copy does NOT box (`to_seq` hands out raw longs). With the loop nearly free,

@@ -74,7 +74,7 @@ kept below with their dates; several were pessimistic for the reason in the last
 | map with an `if`, then sum | 685 ps/elem | 328 | 2.1x | the scalar loop: ~190 ps is the sequence element read |
 | count with an `if` in the predicate | 752-963 ps/elem | 452 | ~2x | same |
 | fold, `acc + x`, list vs `LinkedList<Long>` | 1 235 ps/elem | 4 797 | **0.26x** | Mezze ahead |
-| fold, `acc + x`, set vs `HashSet<Long>` | 12 764 ps/elem | 3 423 | **3.7x** | a non-inlined call and two boxings per element; open |
+| fold, `acc + x`, set vs `HashSet<Long>` | 3 579 ps/elem | 3 423 | 1.05x | was 12 764: the native fold's indirect call and boxing per element; now a copy and a compiled loop. Sorted set 4 484, deque 3 201 |
 | function call | 623 ps | 208 ps | 3.0x | re-measured 2026-12-18, unchanged. The bare loop is 220: ~220 of the gap is the loop FORM (a loop with a call in it is not on the fused tier), ~184 the call |
 | python attribute read | 16 ns | 16 ns | **1.0x — at the host** | was 190 ns yesterday |
 | python method invoke | 32 ns | 28 ns | 1.1x | was 220 yesterday |

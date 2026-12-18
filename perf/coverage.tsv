@@ -1777,3 +1777,13 @@ seq	count_if_written_as_fold_tree	919	2e5	200000	collfold:28	2026-12-18
 # ANY TWO-PARAMETER FOLDER FUSES over a source with no stages, 2026-12-18. collfold k29, before 7 682.
 seq	fold_and_in_condition	822	2e5	200000	collfold:29	2026-12-18
 seq	fold_body_calls_helper_in_if	970	2e5	200000	collfold:30	2026-12-18
+# A FOLD OVER A BARE set / sorted_set / deque IS PROMOTED (copy, then the compiled loop), 2026-12-18.
+# collfold, init=1 so the fold is real, sums equal. Native before: set 12 680, sorted_set 10 462, deque 11 263,
+# set max 13 364 (200 000); 12 288 / 8 115 / 9 199 (2 000). Java HashSet<Long> fold through a lambda: 3 423.
+set	fold_real	3579	2e5	200000	collfold:11	2026-12-18
+sorted_set	fold_real	4484	2e5	200000	collfold:33	2026-12-18
+deque	fold_real	3201	2e5	200000	collfold:34	2026-12-18
+set	fold_max	4404	2e5	200000	collfold:35	2026-12-18
+set	fold_real_small	3319	2e3	2000	collfold:11	2026-12-18
+sorted_set	fold_real_small	4273	2e3	2000	collfold:33	2026-12-18
+deque	fold_real_small	1825	2e3	2000	collfold:34	2026-12-18

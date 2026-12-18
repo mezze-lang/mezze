@@ -97,7 +97,7 @@
 | `scan` | **UNMEASURED** | | | | |
 | `set` | — | | | | called in mutvsimmut, no number |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in allocsurface, asyncsurface, buffersurface, bytesurface, datetimesurface, ds_matrix, dsmore, fusegaps, iter_perf_compare, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, mutvsimmut, polyglot_array_read, qsort_pure, range_alloc_probe, seq_fold_compare, seq_fusion, seqsurface, surface, no number |
+| `size` | — | | | | called in allocsurface, asyncsurface, buffersurface, bytesurface, collfold, datetimesurface, ds_matrix, dsmore, fusegaps, iter_perf_compare, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, mutvsimmut, polyglot_array_read, qsort_pure, range_alloc_probe, seq_fold_compare, seq_fusion, seqsurface, surface, no number |
 | `slice` | — | | | | called in qsort_mut, qsort_native, qsort_pure, no number |
 | `sliding` | **UNMEASURED** | | | | |
 | `sort` | 1 272 217 | 1000 | 1 272 | 6.0x walk | seqsurface:20 |

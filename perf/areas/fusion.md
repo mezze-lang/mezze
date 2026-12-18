@@ -385,3 +385,28 @@ in the folder-with-locals change made earlier the same day.
   A let is merged only when the fold is the very next thing, and a formula folder has
   no effects to reorder against.
 - `&&` / `||` evaluate both sides everywhere today (asked of the user).
+
+## A fold over a bare set, sorted set or deque — the "walk-bound" conclusion was wrong (2026-12-18, evening)
+
+Earlier the same day this page recorded the set fold as bounded by the trie walk, on
+the strength of an experiment in which promoting the set (copy to a sequence, then the
+compiled loop) came out "mixed". **That experiment measured something else.** With the
+no-stages rule lifted for every sink, the `to_seq` call the promotion synthesises was
+itself picked up as a chain and promoted in turn — to_seq(to_seq(s)), emitted as a
+materialising loop that boxes each element into an ArrayList (782 MB of `Long` in the
+profile). What tipped it off: an explicit `seq::fold { xs = set::to_seq { s } }` ran at
+4 031 ps/elem against 12 356 for `set::fold`, and the copy alone at 3 489.
+
+Promotion is now applied for the FOLD sink only (`promotesBareFold`):
+
+| `collfold`, real fold, ps/elem | native | promoted | |
+|---|---|---|---|
+| set, 200 000 | 12 680 | **3 579** | Java `HashSet` 3 423 |
+| sorted set, 200 000 | 10 462 | **4 484** | |
+| deque, 200 000 | 11 263 | **3 201** | |
+| set max, 200 000 | 13 364 | **4 404** | |
+| set / sorted set / deque, 2 000 | 12 288 / 8 115 / 9 199 | **3 319 / 4 273 / 1 825** | |
+
+What is left IS the copy (~3.5 ns an element: one walk of the trie plus the array).
+Open: the other sinks over these three with a real callback (`any`, `all`, `count`,
+`find`, `reduce`) still use the native walk.

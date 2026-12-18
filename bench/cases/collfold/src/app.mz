@@ -271,6 +271,41 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "30 seq, fold call ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "30 seq, fold call ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "30 seq, fold call ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 31 then do
+    let s1 = set::from_seq { xs = base }
+    let f = {} -> seq::fold { xs = set::to_seq { s = s1 }, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "31 set->seq, fold ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 set->seq, fold ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 set->seq, fold ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 32 then do
+    let s1 = set::from_seq { xs = base }
+    let f = {} -> seq::size { xs = set::to_seq { s = s1 } }
+    thrice { f = f }
+    report { name = "32 set->seq only  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 set->seq only  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 set->seq only  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 33 then do
+    let ss1 = sorted_set::from_seq { xs = base }
+    let f = {} -> sorted_set::fold { s = ss1, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "33 sorted_set, i=1", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 sorted_set, i=1", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 sorted_set, i=1", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 34 then do
+    let d1 = deque::from_seq { xs = base }
+    let f = {} -> deque::fold { d = d1, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "34 deque, init=1  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 deque, init=1  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 deque, init=1  ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 35 then do
+    let s2 = set::from_seq { xs = base }
+    let f = {} -> set::fold { s = s2, init = 0, f = { acc, x } -> if x > acc then x else acc }
+    thrice { f = f }
+    report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }
