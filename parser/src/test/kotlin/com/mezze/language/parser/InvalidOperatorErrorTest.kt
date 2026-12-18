@@ -35,11 +35,11 @@ class InvalidOperatorErrorTest {
         }
         val msg = ex.message ?: ""
         assertTrue(
-            msg.contains("'++' is not a valid operator"),
+            msg.contains("Mezze has no `++`"),
             "expected the targeted '++' error, got: $msg"
         )
         assertTrue(
-            msg.contains("interpolation"),
+            msg.contains("write `\"hello world\"`"),
             "expected the suggestion to use string interpolation, got: $msg"
         )
     }
@@ -51,7 +51,7 @@ class InvalidOperatorErrorTest {
             parser.parseParsedModule(source)
         }
         assertTrue(
-            (ex.message ?: "").contains("'++' is not a valid operator"),
+            (ex.message ?: "").contains("Mezze has no `++`"),
             "expected the targeted '++' error, got: ${ex.message}"
         )
     }
@@ -67,11 +67,11 @@ class InvalidOperatorErrorTest {
         }
         val msg = ex.message ?: ""
         assertTrue(
-            msg.contains("'--' is not a valid operator"),
+            msg.contains("`--` does not start a comment"),
             "expected the targeted '--' error, got: $msg"
         )
         assertTrue(
-            msg.contains("Use '-' with two operands"),
+            msg.contains("`1 - -2`"),
             "expected the suggestion to use '-' with two operands, got: $msg"
         )
     }

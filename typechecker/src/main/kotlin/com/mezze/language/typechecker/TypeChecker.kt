@@ -986,6 +986,9 @@ class TypeChecker(
     ): List<TypeCheckWarning> {
         val warnings = ArrayList<TypeCheckWarning>()
         DeadCodeLinter.lint(parsedModule).mapTo(warnings) { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        com.mezze.language.parsedast.diagnostics.ForeignSyntax.interpolationWarnings(parsedModule).mapTo(warnings) {
+            TypeCheckWarning(message = it.message, loc = it.loc, code = com.mezze.language.parsedast.diagnostics.WarningCode.W0304_FOREIGN_INTERPOLATION, hints = it.hints)
+        }
         val abilityOps: Map<String, Set<String>> =
             ((importContext?.importedAbilities ?: emptyMap()).values + parsedModule.decls.filterIsInstance<ParsedAbilityDecl>())
                 .associate { decl -> decl.name to decl.operations.map { it.name }.toSet() }

@@ -139,7 +139,14 @@ internal fun fatArrowAt(at: TokenStream): Token? {
  * Where a match arm wanted its `->`, at [at]: a `=>`, or a pattern that was the word `case`
  * (`case 1 -> 2`), says what was meant. Null when neither.
  */
-internal fun armArrowMistake(at: TokenStream): ParseResult.Failure? {
+internal fun armArrowMistake(at: TokenStream, source: String? = null): ParseResult.Failure? {
+    // `Shipped(d) ->`: a constructor's fields matched by position, in parentheses.
+    val paren = at.current()
+    val ctor = if (at.position > 0) at.peek(-1) else null
+    if (source != null && paren?.type == TokenType.LPAREN && ctor?.type == TokenType.IDENTIFIER &&
+        ctor.text.first().isUpperCase() && ctor.line == paren.line) {
+        HabitSource(at.buffer.array, source).parenPattern(at.position - 1, at.position)?.let { return it.toFailure(null) }
+    }
     fatArrowAt(at)?.let {
         return failAt(
             it, "`=>` is not Mezze: an arm's pattern and its result are joined by `->`",
@@ -160,8 +167,16 @@ internal fun armArrowMistake(at: TokenStream): ParseResult.Failure? {
 }
 
 /** Where an `if` wanted its `then`, at [at]: a `=` there is a comparison written with one `=`. */
-internal fun ifConditionMistake(at: TokenStream): ParseResult.Failure? {
+internal fun ifConditionMistake(at: TokenStream, condition: String = "c", file: String? = null): ParseResult.Failure? {
     val t = at.current() ?: return null
+    if (t.type == TokenType.COLON) {
+        // `if c:` — Python's.
+        return Habit(
+            "Mezze's `if` takes `then`, not `:`",
+            listOf("write `if $condition then … else …`; `else` is required, as an `if` is an expression"),
+            t, fix = " then",
+        ).toFailure(file)
+    }
     if (t.type != TokenType.ASSIGN || fatArrowAt(at) != null) return null
     return failAt(
         t, "`=` does not compare: in a condition, equality is `==`",
@@ -213,6 +228,28 @@ internal fun unexpectedCharacter(text: String): Pair<String, List<String>> {
     }
 }
 
+/**
+ * What `return` returns, from the stream [at] at its first token: the rest of the line (to a
+ * trailing `;`), as written. Null when that is nothing, or not one whole expression (it opens
+ * a bracket it does not close).
+ */
+internal fun returnedText(at: TokenStream, source: String?): String? {
+    if (source == null) return null
+    val src = HabitSource(at.buffer.array, source)
+    val i = at.position
+    val t = src.tokens.getOrNull(i) ?: return null
+    if (src.isEnd(i) || t.type == TokenType.NEWLINE || t.type == TokenType.COMMENT) return null
+    var e = src.lineEnd(i)
+    while (e > i && src.isStray(e)) e--
+    var depth = 0
+    for (k in i..e) when (src.tokens[k].type) {
+        TokenType.LPAREN, TokenType.LBRACE, TokenType.LBRACKET -> depth++
+        TokenType.RPAREN, TokenType.RBRACE, TokenType.RBRACKET -> { depth--; if (depth < 0) return null }
+        else -> {}
+    }
+    return if (depth == 0) src.text(i, e) else null
+}
+
 /** What follows `not` / `return` in [stream], as source text for a hint: a name or a literal, else null. */
 internal fun simpleOperandText(stream: TokenStream): String? {
     val t = stream.current() ?: return null
@@ -245,7 +282,7 @@ internal fun foreignKeywordCall(
         )
         "return" -> notMezzeSyntax(
             com.mezze.language.parsedast.diagnostics.ForeignSyntax.RETURN_MESSAGE,
-            com.mezze.language.parsedast.diagnostics.ForeignSyntax.returnHint(arg),
+            com.mezze.language.parsedast.diagnostics.ForeignSyntax.returnHint(returnedText(operand, source) ?: arg),
             nameLoc, operand, source, file,
         )
         "fn", "def" -> notMezzeSyntax(
@@ -289,6 +326,29 @@ internal fun positionalField(atDot: TokenStream, source: String?, file: String?)
 internal fun tupleLiteral(atComma: TokenStream, source: String?, file: String?): ParseException? {
     val comma = atComma.current() ?: return null
     if (comma.type != TokenType.COMMA) return null
+    if (source != null) {
+        // `(a, b) -> a + b`: a lambda's parameters in parentheses.
+        val src = HabitSource(atComma.buffer.array, source)
+        var open = atComma.position - 1
+        var depth = 0
+        while (open >= 0) {
+            val ty = src.tokens[open].type
+            if (ty == TokenType.RPAREN) depth++
+            if (ty == TokenType.LPAREN) { if (depth == 0) break; depth-- }
+            open--
+        }
+        val close = if (open >= 0) src.matching(open) else -1
+        if (close > 0 && src.tokens[src.next(close)].type == TokenType.ARROW &&
+            src.commaParts(open + 1, close).all { r -> r.first == r.last && src.tokens[r.first].type == TokenType.IDENTIFIER }) {
+            val names = src.commaParts(open + 1, close).map { src.tokens[it.first].text }
+            val params = names.joinToString(", ", "{ ", " }")
+            return Habit(
+                "A lambda's parameters go in braces, not parentheses: `$params -> …`",
+                listOf("write `$params -> …`; a call then names them: `f { ${names.joinToString(", ") { "$it = …" }} }`"),
+                src.tokens[open], src.tokens[close], fix = params,
+            ).toException(source, file)
+        }
+    }
     return notMezzeSyntax(
         "Mezze has no tuples: group values in a record instead",
         "name each value — `{ first = a, second = b }` — and read one back by its name, `r.first`",

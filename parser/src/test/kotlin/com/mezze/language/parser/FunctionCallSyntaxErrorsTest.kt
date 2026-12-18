@@ -31,7 +31,7 @@ class FunctionCallSyntaxErrorsTest {
         """.trimIndent()
 
         val error = parseShouldFail(code)
-        assertTrue(error.contains("Function calls must use {} syntax, not ()"))
+        assertTrue(error.contains("by name, not in `( )`"))
         assertTrue(error.contains("decode"))
     }
 
@@ -43,7 +43,7 @@ class FunctionCallSyntaxErrorsTest {
         """.trimIndent()
 
         val error = parseShouldFail(code)
-        assertTrue(error.contains("Function calls must use {} syntax, not ()"))
+        assertTrue(error.contains("by name, not in `( )`"))
         assertTrue(error.contains("process"))
     }
 
@@ -58,7 +58,7 @@ class FunctionCallSyntaxErrorsTest {
         """.trimIndent()
 
         val error = parseShouldFail(code)
-        assertTrue(error.contains("Function calls must use {} syntax, not ()"))
+        assertTrue(error.contains("by name, not in `( )`"))
         assertTrue(error.contains("Parse.decode"))
     }
 
@@ -71,7 +71,7 @@ class FunctionCallSyntaxErrorsTest {
         """.trimIndent()
 
         val error = parseShouldFail(code)
-        assertTrue(error.contains("Function calls must use {} syntax, not ()"))
+        assertTrue(error.contains("by name, not in `( )`"))
     }
 
     @Test
@@ -82,7 +82,7 @@ class FunctionCallSyntaxErrorsTest {
         """.trimIndent()
 
         val error = parseShouldFail(code)
-        assertTrue(error.contains("use 'f { <field> = <value> }' with named arguments"))
+        assertTrue(error.contains("write `f { x = 10 }`"))
     }
 
     // ========== Tests for Newline Before { Behavior ==========

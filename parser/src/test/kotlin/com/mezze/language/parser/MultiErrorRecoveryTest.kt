@@ -31,7 +31,7 @@ class MultiErrorRecoveryTest {
     fun `two broken declarations give two errors and the good ones parse`() {
         val src = "let a = 1\n\nlet bad1 = if then else\n\nlet b = a + 1\n\nlet bad2 = (1 +)\n\nlet c = b\n"
         val r = recover(src)
-        assertEquals(listOf("3:15+4 UNCATEGORIZED", "7:15+1 UNCATEGORIZED"), spans(src), r.errors.map { it.errorMessage }.toString())
+        assertEquals(listOf("3:15+4 P0101", "7:15+1 P0101"), spans(src), r.errors.map { it.errorMessage }.toString())
         assertEquals(listOf("a", "b", "c"), names(r.module.decls))
     }
 
@@ -39,7 +39,7 @@ class MultiErrorRecoveryTest {
     fun `a broken declaration between good ones of every kind`() {
         val src = "use std::int\n\ntype P = { x: Int }\n\nlet f = { a: Int } -> a *\n\neffect E where { op: {} -> Int }\n\nlet g = 2\n"
         val r = recover(src)
-        assertEquals(listOf("5:25+1 UNCATEGORIZED"), spans(src))
+        assertEquals(listOf("5:25+1 P0101"), spans(src))
         assertEquals("Expected expression after '*' operator", r.errors.single().errorMessage)
         assertEquals(4, r.module.decls.size, names(r.module.decls).toString())
     }
@@ -92,7 +92,7 @@ class MultiErrorRecoveryTest {
     fun `a multi-line string is not cut when its declaration has no error`() {
         val src = "let doc = \"first\nlet this is text\n\"\n\nlet bad = = 1\n"
         val r = recover(src)
-        assertEquals(listOf("5:11+1 UNCATEGORIZED"), spans(src))
+        assertEquals(listOf("5:11+1 P0101"), spans(src))
         assertEquals(listOf("doc"), names(r.module.decls))
     }
 
@@ -100,14 +100,14 @@ class MultiErrorRecoveryTest {
     fun `an error in a do block points at the broken statement, not the one before`() {
         val src = "let f = { y: Int } -> do\n  let z = y * 2\n  let w = = 3\n  z\n\nlet g = 1\n"
         val r = recover(src)
-        assertEquals(listOf("3:11+1 UNCATEGORIZED"), spans(src), r.errors.map { it.errorMessage }.toString())
+        assertEquals(listOf("3:11+1 P0101"), spans(src), r.errors.map { it.errorMessage }.toString())
         assertEquals(listOf("g"), names(r.module.decls))
     }
 
     @Test
     fun `every broken statement of a do block is reported`() {
         val src = "let f = { y: Int } -> do\n  let a = = 1\n  let b = 2 +\n  let c = y\n  c\n\nlet g = 1\n"
-        assertEquals(listOf("2:11+1 UNCATEGORIZED", "3:13+1 UNCATEGORIZED"), spans(src))
+        assertEquals(listOf("2:11+1 P0101", "3:13+1 P0101"), spans(src))
     }
 
     @Test
@@ -115,9 +115,9 @@ class MultiErrorRecoveryTest {
         // After the broken result line nothing is left but a `let`: that the block now "ends
         // with a let" is the broken line's doing, not a second mistake.
         val src = "let f = { y: Int } -> do\n  let a = y\n  a +\n"
-        assertEquals(listOf("3:5+1 UNCATEGORIZED"), spans(src))
+        assertEquals(listOf("3:5+1 P0101"), spans(src))
         val src2 = "let f = { y: Int } -> do\n  let a = = y\n  let b = 1\n\nlet g = 2\n"
-        assertEquals(listOf("2:11+1 UNCATEGORIZED"), spans(src2))
+        assertEquals(listOf("2:11+1 P0101"), spans(src2))
     }
 
     @Test
@@ -150,7 +150,7 @@ class MultiErrorRecoveryTest {
         val lf = "let a = 1\nlet b = = 2\nlet c = 3\nlet d = [1,\n"
         val crlf = lf.replace("\n", "\r\n")
         assertEquals(spans(lf), spans(crlf))
-        assertEquals(listOf("2:9+1 UNCATEGORIZED", "4:9+1 P0140"), spans(crlf))
+        assertEquals(listOf("2:9+1 P0101", "4:9+1 P0140"), spans(crlf))
         assertEquals(listOf("a", "c"), names(recover(crlf).module.decls))
     }
 
@@ -191,10 +191,10 @@ class MultiErrorRecoveryTest {
     fun `an error inside a string interpolation is placed inside it`() {
         // Not at the string's opening quote ("Expected an expression, but got string").
         val r = recover("let s = \"a \$(1 +) b\"\n")
-        assertEquals(listOf("1:16+1 UNCATEGORIZED"), spans("let s = \"a \$(1 +) b\"\n"))
+        assertEquals(listOf("1:16+1 P0101"), spans("let s = \"a \$(1 +) b\"\n"))
         assertEquals("in string interpolation: Expected expression after '+' operator", r.errors.single().errorMessage)
         // Escapes before it and the string's earlier lines count as written.
-        assertEquals(listOf("2:14+1 UNCATEGORIZED"), spans("let s = \"line1\nl2 \\\"q\\\" \$(x +\n    * 2) b\"\n"))
+        assertEquals(listOf("2:14+1 P0101"), spans("let s = \"line1\nl2 \\\"q\\\" \$(x +\n    * 2) b\"\n"))
         // Its offset in the file is where it is, too.
         val e = recover("let s = \"a \$(1 +) b\"\n").errors.single()
         assertEquals(15, e.position)
@@ -244,29 +244,29 @@ class MultiErrorRecoveryTest {
     fun `lines after a multi-line interpolation keep their line numbers`() {
         // Each newline inside `$( … )` was counted twice: the error below was reported two lines too far down.
         val src = "let s = \"a \$(f {\n  x = 1\n}) b\"\n\nlet t = = 3\n"
-        assertEquals(listOf("5:9+1 UNCATEGORIZED"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
+        assertEquals(listOf("5:9+1 P0101"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
     }
 
     @Test
     fun `broken statements in a do inside a match arm are all reported, in every arm`() {
         val src = "let f = { y: Int } -> match y is\n  1 -> do\n    let a = = 1\n    let b = = 2\n    a\n  _ -> do\n    let c = = 3\n    c\n"
-        assertEquals(listOf("3:13+1 UNCATEGORIZED", "4:13+1 UNCATEGORIZED", "7:13+1 UNCATEGORIZED"), spans(src))
+        assertEquals(listOf("3:13+1 P0101", "4:13+1 P0101", "7:13+1 P0101"), spans(src))
     }
 
     @Test
     fun `broken statements after a nested block are reported too`() {
         // A lambda's `do` inside a `do`: the outer block's statements after it.
         val lambda = "let f = { y: Int } -> do\n  let g = { z: Int } -> do\n    let a = = 1\n    let b = = 2\n    a\n  let h = = 5\n  g { z = 1 }\n"
-        assertEquals(listOf("3:13+1 UNCATEGORIZED", "4:13+1 UNCATEGORIZED", "6:11+1 UNCATEGORIZED"), spans(lambda))
+        assertEquals(listOf("3:13+1 P0101", "4:13+1 P0101", "6:11+1 P0101"), spans(lambda))
         // A `match` inside a `do`: past its other arms, to the block's statements.
         val match = "let f = { y: Int } -> do\n  let a = 1\n  let g = match y is\n    1 -> do\n      let b = = 2\n      b\n    _ -> 2\n  let c = = 4\n  c\n"
-        assertEquals(listOf("5:15+1 UNCATEGORIZED", "8:11+1 UNCATEGORIZED"), spans(match))
+        assertEquals(listOf("5:15+1 P0101", "8:11+1 P0101"), spans(match))
     }
 
     @Test
     fun `a line closing what a broken statement opened is not read as a statement`() {
         val src = "let f = { y: Int } -> do\n  let r = {\n    a = = 1\n  }\n  let c = = 2\n  r\n"
-        assertEquals(listOf("3:9+1 UNCATEGORIZED", "5:11+1 UNCATEGORIZED"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
+        assertEquals(listOf("3:9+1 P0101", "5:11+1 P0101"), spans(src), recover(src).errors.map { it.errorMessage }.toString())
     }
 
     @Test
@@ -304,13 +304,13 @@ class MultiErrorRecoveryTest {
         assertEquals(1 to 14, variant.line to variant.column)
         val use = one("use std.int\n")
         assertEquals("A module path is separated by `::`, not `.`", use.errorMessage)
-        assertEquals(listOf("write `use std::int`"), use.hints)
+        assertEquals(listOf("write `use std::int`"), use.fixHints.map { (it as com.mezze.language.parsedast.diagnostics.FixHint.Suggestion).message })
         val r = recover("let a = 1\nlet f = (x) -> x + 1\nlet g = f\n")
         assertEquals(listOf("a"), names(r.module.decls).filter { it != "g" })
         assertTrue("f" in r.brokenNames && r.dependsOnBroken.map { it.startLine } == listOf(3), r.dependsOnBroken.toString())
         val top = one("/* hi */\nlet a = 1\n")
-        assertEquals("Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got '/'", top.errorMessage)
-        assertEquals(listOf("a comment starts with `#`: `# like this`"), top.hints)
+        assertEquals("Mezze's comments start with `#`, not `/*`", top.errorMessage)
+        assertEquals(listOf("write `# hi`; each line of a longer comment starts with its own `#`"), top.hints)
     }
 
     @Test

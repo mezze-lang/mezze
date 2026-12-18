@@ -256,7 +256,7 @@ internal val ParseSession.lambdaExpression: Parser<ParsedExpr>
                                         "these braces are read as a lambda's parameters because of the `->` at line ${arrow.line}, column ${arrow.column}",
                                         "if they are a record, that `->` (or a `}` before it) does not belong",
                                     ) else listOf("parameters are separated by commas, and end with `}` before the `->`: `{ a, b } -> …`")
-                                    stream2.gotFailure(
+                                    habitSource(stream2).typeSyntax(stream2.position)?.toFailure(currentFile) ?: stream2.gotFailure(
                                         "Expected `,` or `}` after `${prev.text}` in the lambda's parameters, but got ",
                                         hints = hints,
                                     )
@@ -505,7 +505,7 @@ internal val ParseSession.untypedLambdaParams: Parser<ParsedLambdaParams>
 
 
 internal val ParseSession.recordLiteral: Parser<ParsedExpr>
-    get() = { stream ->
+    get() = parser@{ stream ->
         // {x = 1, y = 2} or {x, y} (punning) or {...rest} or {x = 1, ...} (anonymous open record)
         val lbrace = tok(TokenType.LBRACE)(stream)
         when (lbrace) {
@@ -597,6 +597,27 @@ internal val ParseSession.recordLiteral: Parser<ParsedExpr>
                                         is ParsedRecordEntry.Spread -> last.loc
                                     }
                                     val sameLine = op != null && op.type != TokenType.EOF && op.line == lastLoc.endLine
+                                    if (op?.type == TokenType.ARROW && sameLine && last is ParsedRecordEntry.Field) {
+                                        val value = last.value
+                                        if (value is ParsedIdentifier && !value.localName.contains("::")) {
+                                            // `{ f = x -> x + 1 }`: a lambda's parameter without its braces.
+                                            val src = habitSource(stream2)
+                                            val p = src.indexAt(value.loc.startLine, value.loc.startCol)
+                                            if (p >= 0) return@parser Habit(
+                                                "A lambda's parameters go in braces: `{ ${value.localName} } -> …`",
+                                                listOf("write `${last.name} = { ${value.localName} } -> …`; even one parameter is a record of one field"),
+                                                src.tokens[p], fix = "{ ${value.localName} }",
+                                            ).toFailure(currentFile)
+                                        }
+                                        if (value == null) {
+                                            // `{ a, b -> a + b`: the parameters' `}` is missing.
+                                            return@parser Habit(
+                                                "A lambda's parameters end with `}` before the `->`",
+                                                listOf("write `{ ${collectedEntries.mapNotNull { (it as? ParsedRecordEntry.Field)?.name }.joinToString(", ")} } -> …`"),
+                                                op, fix = "} ->",
+                                            ).toFailure(currentFile)
+                                        }
+                                    }
                                     val hints = if (last is ParsedRecordEntry.Field && last.value == null && sameLine)
                                         listOf("to give `${last.name}` a value write `${last.name} = …`; a field on its own takes the value of the name `${last.name}`",
                                             "fields are separated by commas: `{ a = 1, b }`")
@@ -650,9 +671,8 @@ internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
                     if (stream1.current()?.type == TokenType.COLON) {
                         // Typed parameters with a body after them: a lambda without its `->`.
                         lambdaWithoutArrow(stream) ?: stream1.failure(
-                            "Record fields bind with `=`, not `:`: write " +
-                                "`{ ${ident.value.text} = value }`. A `:` here reads as a " +
-                                "type annotation, which only belongs in a type position.",
+                            "Record fields bind with `=`, not `:`: write `${ident.value.text} = " +
+                                "${stream1.peek(1)?.takeIf { it.line == stream1.current()!!.line && it.type in setOf(TokenType.INTEGER, TokenType.FLOAT, TokenType.STRING, TokenType.BOOLEAN, TokenType.IDENTIFIER) }?.text ?: "…"}`",
                             code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0129_RECORD_FIELD_USES_EQUALS,
                             hints = listOf(
                                 "write `${ident.value.text} = <value>`, or just `${ident.value.text}` to pun a same-named binding"
@@ -685,7 +705,7 @@ internal val ParseSession.recordLiteralEntryParser: Parser<ParsedRecordEntry>
                     }
                 }
                 // `{ -> x }`, `{ else a = 1 }`: no field starts here.
-                is ParseResult.Failure -> stream.gotFailure(
+                is ParseResult.Failure -> recordEntryHabit(stream)?.toFailure(currentFile) ?: stream.gotFailure(
                     "Expected a field name or `}` in the record, but got ",
                     hints = if (current?.type == TokenType.ARROW) listOf("a lambda with no parameters is written `{} -> …`")
                         else listOf("a record is written `{ name = value, other }`"),
@@ -830,15 +850,15 @@ internal val ParseSession.primaryExpression: Parser<ParsedExpr>
                 val afterParenToken = afterParen.current()
                 if (afterParenToken?.type == TokenType.ARROW) {
                     stream.failure(
-                        "Invalid lambda syntax: '() ->' is not valid in Mezze.\n" +
-                        "   Use '{}' for a no-argument lambda: {} -> expression\n" +
-                        "   Or with arguments: {x, y} -> expression"
+                        "A lambda's parameters go in braces: `{} -> …`, not `() -> …`",
+                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0108_EMPTY_PARENTHESES,
+                        hints = listOf("write `{} -> …` with no parameters, or `{ x, y } -> …` with them"),
                     )
                 } else {
                     stream.failure(
-                        "Empty parentheses '()' are not valid in Mezze.\n" +
-                        "   • Use '{}' for an empty record\n" +
-                        "   • Use '{} -> expr' for a no-argument lambda"
+                        "Mezze has no `()`: the empty value is the empty record, `{}`",
+                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0108_EMPTY_PARENTHESES,
+                        hints = listOf("write `{}`; a function of no parameters is `{} -> …`"),
                     )
                 }
             }
@@ -919,11 +939,13 @@ internal val ParseSession.ifExpression: Parser<ParsedExpr>
                 val ifTok = ifToken.value
                 val stream1 = skipNewlines(ifToken.remaining)
                 when (val condition = expression(stream1)) {
-                    is ParseResult.Failure -> return@parser condition
+                    is ParseResult.Failure -> return@parser ifWithBraces(stream, stream1)?.toFailure(currentFile) ?: condition
                     is ParseResult.Success -> {
                         val stream2 = skipNewlines(condition.remaining)
                         when (val thenToken = tok(TokenType.THEN)(stream2)) {
-                            is ParseResult.Failure -> return@parser ifConditionMistake(stream2) ?: thenToken
+                            is ParseResult.Failure -> return@parser ifWithBraces(stream, stream1)?.toFailure(currentFile)
+                                ?: ifConditionMistake(stream2, exprText(condition.value, condition.remaining), currentFile)
+                                ?: thenToken
                             is ParseResult.Success -> {
                                 val stream3 = skipNewlines(thenToken.remaining)
                                 when (val thenBranch = expression(stream3)) {
@@ -1279,10 +1301,32 @@ internal val ParseSession.doExpression: Parser<ParsedExpr>
                             val afterPat = skipNewlines(missingLetPat.remaining)
                             when (afterPat.current()?.type) {
                                 TokenType.ASSIGN -> {
-                                    fatalFailure = currentStream.failure(
-                                        "A binding statement must start with `let`. " +
-                                        "Write `let … = …` (this `= …` binding is missing its `let`)."
-                                    ).copy(isFatal = true)
+                                    // `x = 2`: assigning to a name the block already bound is another
+                                    // language's habit (Mezze's bindings never change); else the `let` is missing.
+                                    val name = (missingLetPat.value as? ParsedVariablePattern)?.name
+                                    val bound = name != null && statements.any {
+                                        it is ParsedStatement.Let && (it.pattern as? ParsedVariablePattern)?.name == name
+                                    }
+                                    val src = habitSource(currentStream)
+                                    val first = currentStream.position
+                                    val end = src.lineEnd(first)
+                                    val eq = afterPat.position
+                                    val value = if (currentSource != null && eq < end) src.text(eq + 1, end) else "…"
+                                    val nameTok = currentStream.current()!!
+                                    fatalFailure = if (bound) Habit(
+                                        "`$name` is already bound: a `let` binding never changes",
+                                        listOf(
+                                            "bind the new value to a new name: `let ${name}2 = $value`",
+                                            "to change a value step by step, pass it on: `xs.fold { init = …, f = { acc, x } -> … }`, or a function that calls itself",
+                                        ),
+                                        nameTok, src.tokens[eq],
+                                    ).toFailure(currentFile) else Habit(
+                                        if (name != null) "A binding starts with `let`: write `let $name = …`" else "A binding starts with `let`",
+                                        listOf("write `let ${src.text(first, end)}`"),
+                                        nameTok, nameTok,
+                                        fix = "let ${nameTok.text}",
+                                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN,
+                                    ).toFailure(currentFile)
                                     break
                                 }
                                 else -> { /* genuinely an expression statement; fall through */ }
@@ -1499,7 +1543,7 @@ private fun bracesHoldArrow(at: TokenStream): Boolean {
 }
 
 internal val ParseSession.matchExpression: Parser<ParsedExpr>
-    get() = { stream ->
+    get() = parser@{ stream ->
         val file = currentFile ?: "<unknown>"
         val matchToken = tok(TokenType.MATCH)(stream)
         when (matchToken) {
@@ -1525,10 +1569,7 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                             afterScrutinee.text == "case"
                         if (isCase) {
                             throw createParseException(
-                                "Expected `is` after the match expression. " +
-                                    "Mezze match syntax does NOT use a `case` keyword — " +
-                                    "write `match x is` and put each arm indented on its own line: " +
-                                    "`pattern -> body`.",
+                                "Mezze's `match` has no `case`: write `match x is`, then one arm per line",
                                 streamAfter,
                                 currentSource,
                                 currentFile,
@@ -1609,6 +1650,7 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                                     currentStream = skipNewlinesOnly(nextCase.remaining)
                                                 }
                                                 is ParseResult.Failure -> {
+                                                    leadingArmBar(afterAnn)?.let { return@parser it.toFailure(currentFile) }
                                                     // Can't parse another case, we're done —
                                                     // rewind so the comments we speculatively
                                                     // consumed lead the next declaration.
@@ -1627,7 +1669,7 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                             currentStream
                                         )
                                     }
-                                    is ParseResult.Failure -> firstCase
+                                    is ParseResult.Failure -> leadingArmBar(afterFirstAnn)?.toFailure(currentFile) ?: firstCase
                                 }
                             }
                             is ParseResult.Failure -> {
@@ -1646,14 +1688,9 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                                     tok.type == TokenType.LBRACE)) {
                                     ParseResult.Failure(
                                         if (tok.text == "case")
-                                            "Expected `is` after the match expression. " +
-                                                "Mezze match syntax does NOT use a `case` keyword — " +
-                                                "write `match x is` and put each arm indented on its own line: " +
-                                                "`pattern -> body`."
+                                            "Mezze's `match` has no `case`: write `match x is`, then one arm per line"
                                         else
-                                            "Expected `is` after the match expression. " +
-                                                "Mezze match syntax does NOT use `{ ... }` braces — " +
-                                                "write `match x is` and put each arm indented on its own line.",
+                                            "Mezze's `match` has no braces: write `match x is`, then one arm per line",
                                         stream2.getSourcePosition(),
                                         tok.line,
                                         tok.column,
@@ -1665,6 +1702,13 @@ internal val ParseSession.matchExpression: Parser<ParsedExpr>
                                             "  Pattern2 -> result2",
                                         )
                                     )
+                                } else if (tok != null && tok.type == TokenType.WITH && tok.line == expr.value.loc.endLine) {
+                                    // `match c with`: OCaml's and F#'s spelling.
+                                    Habit(
+                                        "Mezze's `match` is written with `is`, not `with`",
+                                        listOf("write `match ${exprText(expr.value, expr.remaining)} is`, then each arm on its own line: `pattern -> result`"),
+                                        tok, fix = "is",
+                                    ).toFailure(currentFile)
                                 } else if (tok != null && tok.line > expr.value.loc.endLine) {
                                     // `match x` and the arms below: the `is` that ends the line is missing.
                                     val end = expr.value.loc
@@ -1821,7 +1865,7 @@ internal val ParseSession.matchCase: Parser<ParsedMatchCase>
                                                     is ParseResult.Failure -> expr
                                                 }
                                             }
-                                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
+                                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow, currentSource) ?: arrow
                                         }
                                     }
                                     is ParseResult.Failure -> guardExp
@@ -1860,7 +1904,7 @@ internal val ParseSession.matchCase: Parser<ParsedMatchCase>
                                     is ParseResult.Failure -> expr
                                 }
                             }
-                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
+                            is ParseResult.Failure -> armArrowMistake(streamBeforeArrow, currentSource) ?: arrow
                         }
                     }
                 }
@@ -2021,7 +2065,7 @@ private fun ParseSession.parseIfLetBindingsAndBody(
                         is ParseResult.Failure -> expr
                     }
                 }
-                is ParseResult.Failure -> armArrowMistake(streamBeforeArrow) ?: arrow
+                is ParseResult.Failure -> armArrowMistake(streamBeforeArrow, currentSource) ?: arrow
             }
         }
         is ParseResult.Failure -> {
@@ -2486,6 +2530,20 @@ internal val ParseSession.comparisonExpression: Parser<ParsedExpr>
                     )
                     break
                 }
+                // `===` / `!==`: JavaScript's strict equality, read as `==` (or `!=`) and a stray `=`.
+                val extra = currentStream.peek(1)
+                if ((op.type == TokenType.EQ || op.type == TokenType.NEQ) && extra != null && extra.type == TokenType.ASSIGN &&
+                    extra.line == op.line && extra.column == op.column + 2) {
+                    val mezzeOp = if (op.type == TokenType.EQ) "==" else "!="
+                    val left = exprText(result.value, currentStream)
+                    val right = currentStream.peek(2)?.takeIf { it.line == op.line && it.type != TokenType.NEWLINE }?.text ?: "b"
+                    result = Habit(
+                        "Mezze has no `${op.text}=`: equality is `$mezzeOp`",
+                        listOf("write `$left $mezzeOp $right`; `$mezzeOp` compares two values of the same type, never converting either"),
+                        op, extra, fix = mezzeOp,
+                    ).toFailure(currentFile)
+                    break
+                }
                 val opStream = skipNewlines(currentStream.advance())
                 val right = additiveExpression(opStream)
                 result = when (right) {
@@ -2534,21 +2592,13 @@ internal val ParseSession.additiveExpression: Parser<ParsedExpr>
                     nextToken.column == op.column + op.text.length
 
                 if (nextToken?.type == op.type && adjacent) {
-                    val doubleOp = op.text + nextToken.text
-                    result = ParseResult.Failure(
-                        "'$doubleOp' is not a valid operator in Mezze. " +
-                        if (doubleOp == "++") "For string concatenation, use string interpolation: \"\$(s1)\$(s2)\""
-                        else "Use '${op.text}' with two operands instead",
-                        nextToken.position,
-                        nextToken.line,
-                        nextToken.column,
-                        // We've already consumed a valid LHS; this error
-                        // describes the actual problem. Don't let oneOf
-                        // backtrack and bury it under a shallower miss.
-                        isFatal = true
-                    )
+                    // We've already consumed a valid LHS; this error describes the actual problem
+                    // (fatal: oneOf must not bury it under a shallower miss).
+                    result = doubledOperator(result.value, currentStream, op, nextToken).toFailure(currentFile)
                     break
                 }
+                // `x += 1`: a compound assignment.
+                compoundAssignment(result.value, currentStream, op)?.let { result = it.toFailure(currentFile); break }
 
                 val rhsStream = skipNewlines(opStream)
                 val right = multiplicativeExpression(rhsStream)
@@ -2616,6 +2666,17 @@ internal val ParseSession.multiplicativeExpression: Parser<ParsedExpr>
                 val opStream = currentStream.advance()
                 val nextToken = opStream.current()
 
+                // `x *= 2`: a compound assignment.
+                compoundAssignment(result.value, currentStream, op)?.let { result = it.toFailure(currentFile); break }
+                // `*` where a match arm's pattern goes: another language's catch-all.
+                if (op.type == TokenType.STAR && nextToken?.type == TokenType.ARROW) {
+                    result = Habit(
+                        "Mezze's catch-all pattern is `_`, not `*`",
+                        listOf("write `_ -> …` as the last arm"),
+                        op, fix = "_",
+                    ).toFailure(currentFile)
+                    break
+                }
                 // `//` IS valid — inside a fraction literal (`1//2`), which the lexer
                 // reads as one token. Reaching here means it is not between two
                 // integer literals written together; never call it invalid.
@@ -2703,9 +2764,7 @@ internal val ParseSession.unaryExpression: Parser<ParsedExpr>
                         streamAfterMinus.failure("Invalid fraction literal '${literalToken.text}'. Expected format: numerator//denominator (e.g., 3//4)")
                     }
                 }
-                else -> streamAfterMinus.failure(
-                    "Unary `-` on a non-literal is not supported — use `x.neg {}` to negate an expression."
-                )
+                else -> unaryMinus(stream, token).toFailure(currentFile)
             }
         } else {
             postfixExpression(stream)
@@ -2907,40 +2966,19 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                     }
                 }
                 TokenType.LPAREN -> {
-                    // BUG FIX: Reject () syntax for function calls
-                    // Mezze uses {} for function calls, not ()
+                    // Mezze calls take a record of named arguments, `f { x = 1 }`, never `f(1)`.
                     val funcExpr = result.value
                     if (funcExpr is ParsedIdentifier) {
                         foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream.advance(), currentSource, currentFile)
                             ?.let { throw it }
                     }
-                    val funcName = when (funcExpr) {
-                        is ParsedIdentifier -> funcExpr.localName
-                        is ParsedMemberAccess -> {
-                            val receiverName = when (val receiver = funcExpr.receiver) {
-                                is ParsedIdentifier -> receiver.localName
-                                is ParsedVariantConstruct -> receiver.constructor
-                                else -> "..."
-                            }
-                            "$receiverName.${funcExpr.member}"
-                        }
-                        else -> "expression"
-                    }
-                    throw createParseException(
-                        "Function calls must use {} syntax, not (). " +
-                        "Instead of '$funcName(...)', use '$funcName { <field> = <value> }' with named arguments.",
-                        currentStream,
-                        currentSource,
-                        currentFile,
-                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0118_NAMED_ARGS_REQUIRED,
-                    )
+                    throwCallHabit(funcExpr, currentStream, parens = true)
                 }
                 TokenType.IDENTIFIER -> {
-                    // BUG #10 FIX: Check for function call without {} syntax
-                    // Only check when the previous expression is a simple identifier (like `my_func x`)
-                    // or a variant constructor (like `Left 42`)
-                    // For complex expressions (like `@.show {}` followed by newline and identifier),
-                    // skip this check as the identifier is likely a separate statement
+                    // A name right after an expression, on its line: `f x` written for `f { x }`, or
+                    // another language's statement (`class Point`, `var x = 1`, `new Point`).
+                    // Only when the expression is a plain name or a constructor: after anything
+                    // else (`@.show {}` then a newline and a name) the name starts a new statement.
                     val funcExpr = result.value
                     // `a and b`: the word another language writes for `&&` (or `||`), on the same line.
                     if ((token.text == "and" || token.text == "or") && token.line == funcExpr.loc.endLine &&
@@ -2949,6 +2987,7 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                             ?.let { throw it }
                     }
                     if (funcExpr is ParsedIdentifier) {
+                        statementHabitAt(funcExpr, currentStream)?.let { throw it }
                         foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream, currentSource, currentFile)
                             ?.let { throw it }
                         val funcName = funcExpr.localName
@@ -2964,76 +3003,24 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
                                 hints = listOf("fields are separated by commas: `{ a = $funcName, $argName = … }`"),
                             )
                         }
-                        // Throw exception directly to ensure the error message is shown
-                        throw createParseException(
-                            "Function calls must use {} syntax. Instead of '$funcName $argName', " +
-                            "use '$funcName { ... }' with named arguments.",
-                            currentStream,
-                            currentSource,
-                            currentFile,
-                            code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0118_NAMED_ARGS_REQUIRED,
-                        )
+                        throwCallHabit(funcExpr, currentStream, parens = false)
                     } else if (funcExpr is ParsedVariantConstruct) {
-                        // BUG FIX: Reject variant constructor with bare argument like "Left 42"
-                        val constructorName = funcExpr.constructor
-                        val argName = token.text
-                        throw createParseException(
-                            "Variant constructors must use {} syntax. Instead of '$constructorName $argName', " +
-                            "use '$constructorName { <field> = $argName }' with named arguments.",
-                            currentStream,
-                            currentSource,
-                            currentFile,
-                            code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0118_NAMED_ARGS_REQUIRED,
-                        )
+                        // `Left x` written for `Left { val = x }`.
+                        throwCallHabit(funcExpr, currentStream, parens = false)
                     }
                     // For non-identifier expressions, treat following identifier as separate statement
                     break
                 }
                 TokenType.STRING, TokenType.INTEGER, TokenType.FLOAT, TokenType.FRACTION, TokenType.BOOLEAN -> {
+                    // A literal right after a name: `println "hi"`, `Some 3`, `f"hello {x}"`.
                     val funcExpr = result.value
                     if (funcExpr is ParsedIdentifier) {
+                        statementHabitAt(funcExpr, currentStream)?.let { throw it }
                         foreignKeywordCall(funcExpr.localName, funcExpr.loc, currentStream, currentSource, currentFile)
                             ?.let { throw it }
                     }
                     if (funcExpr is ParsedIdentifier || funcExpr is ParsedMemberAccess || funcExpr is ParsedVariantConstruct) {
-                        val funcName = when (funcExpr) {
-                            is ParsedIdentifier -> funcExpr.localName
-                            is ParsedVariantConstruct -> funcExpr.constructor
-                            is ParsedMemberAccess -> {
-                                val receiverName = when (val receiver = funcExpr.receiver) {
-                                    is ParsedIdentifier -> receiver.localName
-                                    is ParsedVariantConstruct -> receiver.constructor
-                                    else -> "..."
-                                }
-                                "$receiverName.${funcExpr.member}"
-                            }
-                            else -> "function"
-                        }
-                        val literalType = when (token.type) {
-                            TokenType.STRING -> "string ${token.text}"
-                            TokenType.INTEGER -> "number ${token.text}"
-                            TokenType.FLOAT -> "number ${token.text}"
-                            TokenType.FRACTION -> "fraction ${token.text}"
-                            TokenType.BOOLEAN -> "boolean ${token.text}"
-                            else -> "value"
-                        }
-
-                        // Use appropriate error message based on expression type
-                        val errorMessage = if (funcExpr is ParsedVariantConstruct) {
-                            "Variant constructors must use {} syntax. Instead of '$funcName $literalType', " +
-                            "use '$funcName { <field> = $literalType }' with named arguments."
-                        } else {
-                            "Function calls must use {} syntax. Instead of '$funcName $literalType', " +
-                            "use '$funcName { <field> = $literalType }' with named arguments."
-                        }
-
-                        throw createParseException(
-                            errorMessage,
-                            currentStream,
-                            currentSource,
-                            currentFile,
-                            code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0118_NAMED_ARGS_REQUIRED,
-                        )
+                        throwCallHabit(funcExpr, currentStream, parens = false)
                     }
                     break
                 }
@@ -3045,6 +3032,278 @@ internal val ParseSession.postfixExpression: Parser<ParsedExpr>
     }
 
 
+
+/** The source text of [expr], which ends just before the stream [at]. */
+internal fun ParseSession.exprText(expr: ParsedExpr, at: TokenStream): String {
+    val src = habitSource(at)
+    val first = src.indexAt(expr.loc.startLine, expr.loc.startCol)
+    return if (first in 0 until at.position) src.text(first, at.position - 1) else "x"
+}
+
+/** `x++`, `x--`, `"a" ++ b`, `x -- comment`: [op] and [second] side by side after [left]. */
+private fun ParseSession.doubledOperator(left: ParsedExpr, at: TokenStream, op: Token, second: Token): Habit {
+    val src = habitSource(at)
+    val leftText = exprText(left, at)
+    val afterIdx = at.position + 2
+    val rest = src.tokens.getOrNull(afterIdx)?.takeIf {
+        it.line == second.line && it.type != TokenType.NEWLINE && it.type != TokenType.EOF && it.type != TokenType.RPAREN &&
+            !(it.type == TokenType.ERROR && it.text == ";")
+    }
+    if (rest == null) {
+        // `x++` / `x--`: increment in place.
+        val sign = if (op.text == "+") "+" else "-"
+        return Habit(
+            "Mezze has no `${op.text}${op.text}`: a value never changes",
+            listOf(
+                "bind the next value to a new name: `let ${leftText}2 = $leftText $sign 1`",
+                "to count through a loop, pass the next value on: `go { i = i $sign 1 }`",
+            ),
+            src.tokens[at.position - 1].takeIf { it.line == op.line } ?: op, second,
+        )
+    }
+    if (op.text == "-") {
+        // `-- like this`: SQL's, Haskell's and Lua's comment.
+        return Habit(
+            "`--` does not start a comment: Mezze's comments start with `#`",
+            listOfNotNull(
+                "write `# ${src.text(afterIdx, src.lineEnd(afterIdx))}`",
+                if (src.lineEnd(afterIdx) == afterIdx && src.tokens[afterIdx].type in setOf(TokenType.INTEGER, TokenType.FLOAT, TokenType.IDENTIFIER))
+                    "to subtract a negative number, put a space between the signs: `${src.text(at.position - 1, at.position - 1)} - -${src.text(afterIdx, afterIdx)}`"
+                else null,
+            ),
+            op, second, fix = "#",
+        )
+    }
+    // `"a" ++ b`: Haskell's and Elm's string concatenation.
+    val rightEnd = src.lineEnd(afterIdx).let { e ->
+        (afterIdx..e).firstOrNull { src.tokens[it].type in setOf(TokenType.THEN, TokenType.ELSE, TokenType.COMMA, TokenType.RBRACE) }?.minus(1) ?: e
+    }
+    val rightText = src.text(afterIdx, rightEnd)
+    fun part(t: String) = if (t.length >= 2 && t.startsWith("\"") && t.endsWith("\"") && "\"" !in t.substring(1, t.length - 1)) t.substring(1, t.length - 1) else "$($t)"
+    return Habit(
+        "Mezze has no `++`: build a string with `$( … )` inside it",
+        listOf("write `\"${part(leftText)}${part(rightText)}\"`"),
+        op, second,
+    )
+}
+
+/** `x += 1` (or `-=`, `*=`, `/=`, `%=`): [op] at [at] with a `=` right after it, after [left]; else null. */
+private fun ParseSession.compoundAssignment(left: ParsedExpr, at: TokenStream, op: Token): Habit? {
+    val eq = at.peek(1) ?: return null
+    if (eq.type != TokenType.ASSIGN || eq.line != op.line || eq.column != op.column + 1) return null
+    val src = habitSource(at)
+    val leftText = exprText(left, at)
+    val valueAt = at.position + 2
+    val value = if (src.tokens.getOrNull(valueAt)?.line == op.line) src.text(valueAt, src.lineEnd(valueAt)) else "1"
+    return Habit(
+        "Mezze has no `${op.text}=`: a `let` binding never changes",
+        listOf(
+            "bind the new value to a new name: `let ${leftText}2 = $leftText ${op.text} $value`",
+            "to update a value step by step, pass it on: `xs.fold { init = …, f = { acc, x } -> … }`",
+        ),
+        op, eq,
+    )
+}
+
+/** `-x` or `-- comment`: [minus] at [at], before something that is not a number. */
+private fun ParseSession.unaryMinus(at: TokenStream, minus: Token): Habit {
+    val src = habitSource(at)
+    val i = at.position
+    val next = src.tokens.getOrNull(i + 1)
+    if (next != null && next.type == TokenType.MINUS && next.line == minus.line && next.column == minus.column + 1) {
+        val restAt = i + 2
+        val rest = if (src.tokens.getOrNull(restAt)?.line == minus.line && !src.isEnd(restAt) &&
+            src.tokens[restAt].type != TokenType.NEWLINE) src.text(restAt, src.lineEnd(restAt)) else ""
+        return Habit(
+            "`--` does not start a comment: Mezze's comments start with `#`",
+            listOf("write `# $rest`"),
+            minus, next, fix = "#",
+        )
+    }
+    val operand = if (next != null && next.line == minus.line && !src.isEnd(i + 1)) {
+        val r = postfixExpression(at.advance())
+        if (r is ParseResult.Success) {
+            val t = src.text(i + 1, r.remaining.position - 1)
+            if (' ' in t) "($t)" else t
+        } else next.text
+    } else "x"
+    return Habit(
+        "Mezze has no prefix `-` for a value: negate it with `.neg {}`",
+        listOf("write `$operand.neg {}`; only a number literal takes a sign: `-5`"),
+        minus, fix = null,
+    )
+}
+
+/** `| Red -> 1`: an arm written with ML's, F#'s or Haskell's leading `|`, at [at]; else null. */
+internal fun ParseSession.leadingArmBar(at: TokenStream): Habit? {
+    val bar = at.current() ?: return null
+    if (bar.type != TokenType.PIPE) return null
+    val src = habitSource(at)
+    val armAt = at.position + 1
+    val arm = if (src.tokens.getOrNull(armAt)?.line == bar.line && !src.isEnd(armAt)) src.text(armAt, src.lineEnd(armAt)) else "pattern -> result"
+    return Habit(
+        "A match arm has no leading `|`: it starts with its pattern",
+        listOf("write `$arm`; `|` only joins alternatives in one arm: `Red | Green -> …`"),
+        bar, fix = "",
+    )
+}
+
+/**
+ * `if c { a } else { b }`: C's, Rust's and Go's braces around an `if`'s branches, the `if` at
+ * [ifAt] and its condition starting at [condAt]. Null unless the line has a `{` and no `then`.
+ */
+internal fun ParseSession.ifWithBraces(ifAt: TokenStream, condAt: TokenStream): Habit? {
+    if (currentSource == null) return null
+    val src = habitSource(condAt)
+    val t = src.tokens
+    val ifIdx = ifAt.position
+    val lineEnd = src.lineEnd(ifIdx)
+    if ((ifIdx..lineEnd).any { t[it].type == TokenType.THEN }) return null
+    var open = -1
+    var depth = 0
+    for (k in condAt.position..lineEnd) {
+        when (t[k].type) {
+            TokenType.LPAREN, TokenType.LBRACKET -> depth++
+            TokenType.RPAREN, TokenType.RBRACKET -> depth--
+            TokenType.LBRACE -> if (depth == 0) { open = k; break }
+            else -> {}
+        }
+    }
+    if (open <= condAt.position) return null
+    val close = src.matching(open)
+    if (close < 0) return null
+    var cond = src.text(condAt.position, open - 1).trim()
+    if (cond.startsWith("(") && cond.endsWith(")") && src.matching(condAt.position) == open - 1) cond = cond.substring(1, cond.length - 1).trim()
+    fun body(o: Int, c: Int) = if (c > o + 1) src.text(src.next(o), (c - 1 downTo o + 1).first { !src.isTrivia(it) }) else "…"
+    val thenText = body(open, close).takeIf { '\n' !in it } ?: "…"
+    val elseAt = src.next(close)
+    val elseText = if (t[elseAt].type == TokenType.ELSE && t[src.next(elseAt)].type == TokenType.LBRACE) {
+        val o = src.next(elseAt)
+        val c = src.matching(o)
+        if (c > 0) body(o, c).takeIf { '\n' !in it } ?: "…" else "…"
+    } else "…"
+    return Habit(
+        "An `if` takes no braces: write `if … then … else …`",
+        listOf("write `if $cond then $thenText else $elseText`; both branches are expressions, and `else` is required"),
+        t[open],
+    )
+}
+
+/**
+ * What another language put where a record wanted a field name, at [at]: a quoted key
+ * (`{ "a": 1 }`, a dictionary), or a value with no name (`add { 1, 2 }`, `map { { x } -> … }`).
+ */
+internal fun ParseSession.recordEntryHabit(at: TokenStream): Habit? {
+    if (currentSource == null) return null
+    val src = habitSource(at)
+    val t = src.tokens
+    val i = at.position
+    val cur = t.getOrNull(i) ?: return null
+    // The `{` this entry is in.
+    var depth = 0
+    var open = -1
+    for (k in i - 1 downTo 0) {
+        when (t[k].type) {
+            TokenType.RBRACE, TokenType.RPAREN, TokenType.RBRACKET -> depth++
+            TokenType.LBRACE, TokenType.LPAREN, TokenType.LBRACKET -> if (depth == 0) { open = k; break } else depth--
+            else -> {}
+        }
+    }
+    if (open < 0 || t[open].type != TokenType.LBRACE) return null
+    val close = src.matching(open)
+    if (close < 0) return null
+    val parts = src.commaParts(open + 1, close)
+    if (cur.type == TokenType.STRING && t.getOrNull(src.next(i))?.type.let { it == TokenType.COLON || it == TokenType.ASSIGN }) {
+        // `{ "a": 1, "b": 2 }`: a dictionary.
+        val pairs = parts.mapNotNull { r ->
+            val sep = r.firstOrNull { t[it].type == TokenType.COLON || t[it].type == TokenType.ASSIGN } ?: return@mapNotNull null
+            if (sep == r.first || sep == r.last) null else src.text(r.first, sep - 1).trim() to src.text(sep + 1, r.last).trim()
+        }
+        val entries = pairs.joinToString(", ") { (k, v) -> "{ k = $k, v = $v }" }
+        val record = pairs.joinToString(", ", "{ ", " }") { (k, v) -> "${k.trim('"')} = $v" }
+        return Habit(
+            "A record's field names are not quoted: `${pairs.firstOrNull()?.first?.trim('"') ?: "a"} = …`",
+            listOf(
+                "for a record, write `$record`",
+                "for a map from keys to values, `map::of { of = [$entries] }` (`use std::collections::map`)",
+            ),
+            cur,
+        )
+    }
+    if (cur.type == TokenType.RBRACE || cur.type == TokenType.ELLIPSIS || cur.type == TokenType.ARROW) return null
+    // `add { 1, 2 }`, `xs.map { { x } -> x + 1 }`: values with no names.
+    val calleeEnd = (open - 1).takeIf { it >= 0 && t[it].line == t[open].line && t[it].type == TokenType.IDENTIFIER } ?: return null
+    var calleeStart = calleeEnd
+    while (calleeStart >= 2 && t[calleeStart - 1].type == TokenType.DOT) calleeStart = (calleeStart - 2).let { k ->
+        if (t[k].type == TokenType.RBRACKET || t[k].type == TokenType.RPAREN || t[k].type == TokenType.RBRACE) {
+            var d = 0; var m = k
+            while (m >= 0) { if (t[m].type in setOf(TokenType.RBRACKET, TokenType.RPAREN, TokenType.RBRACE)) d++ else if (t[m].type in setOf(TokenType.LBRACKET, TokenType.LPAREN, TokenType.LBRACE)) { d--; if (d == 0) break }; m-- }
+            maxOf(m, 0)
+        } else k
+    }
+    val callee = src.text(calleeStart, calleeEnd)
+    val args = parts.map { src.partText(it) }
+    val names = if (calleeStart == calleeEnd) src.paramsOf(callee) else null
+    val call = "$callee ${namedArgs(args, names)}"
+    return Habit(
+        "Each argument is passed by name: `$callee { name = value }`",
+        listOfNotNull(
+            "write `$call`",
+            if ("<name>" in call) "`<name>` stands for the name `${t[calleeEnd].text}` gives ${if (args.size > 1) "each parameter" else "its parameter"}" else null,
+        ),
+        cur, fix = if ("<name>" in call) null else namedArgs(args, names),
+        fixFirst = t[open], fixLast = t[close],
+        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0118_NAMED_ARGS_REQUIRED,
+    )
+}
+
+/** The tokens and source of the stream [at], to read habits from. */
+internal fun ParseSession.habitSource(at: TokenStream) = HabitSource(at.buffer.array, currentSource ?: "")
+
+/**
+ * Another language's statement or expression on the line of [funcExpr], up to the stream [at]
+ * (`class Point {`, `var x = 1`, `throw new Error(…)`, `f"…"`): the error to throw, or null.
+ */
+internal fun ParseSession.statementHabitAt(funcExpr: ParsedExpr, at: TokenStream): ParseException? {
+    if (currentSource == null) return null
+    val src = habitSource(at)
+    val here = at.position
+    val first = src.indexAt(funcExpr.loc.startLine, funcExpr.loc.startCol).takeIf { it in 0 until here } ?: return null
+    return src.habitAt(src.lineStart(first), here)?.toException(currentSource, currentFile)
+}
+
+/**
+ * [funcExpr] called another language's way, the stream [at] at its `(` ([parens]) or at the first
+ * of its arguments written after it (`f 1 2`): thrown as the call Mezze writes.
+ */
+internal fun ParseSession.throwCallHabit(funcExpr: ParsedExpr, at: TokenStream, parens: Boolean): Nothing {
+    statementHabitAt(funcExpr, at)?.let { throw it }
+    val src = habitSource(at)
+    val tokens = src.tokens
+    val here = at.position
+    val first = src.indexAt(funcExpr.loc.startLine, funcExpr.loc.startCol).takeIf { it in 0 until here } ?: (here - 1).coerceAtLeast(0)
+    val callee = if (currentSource != null) src.text(first, here - 1) else when (funcExpr) {
+        is ParsedIdentifier -> funcExpr.localName
+        is ParsedVariantConstruct -> funcExpr.constructor
+        else -> "f"
+    }
+    val args: List<String>
+    val last: Int
+    if (parens) {
+        val close = src.matching(here)
+        last = if (close > 0) close else here
+        args = if (close > 0 && currentSource != null) src.commaParts(here + 1, close).map { src.partText(it) } else emptyList()
+    } else {
+        // The values written one after another on the line: `add 1 2`, `println "hi"`.
+        var k = here
+        val simple = setOf(TokenType.IDENTIFIER, TokenType.INTEGER, TokenType.NAT, TokenType.FLOAT, TokenType.FRACTION,
+            TokenType.STRING, TokenType.BOOLEAN)
+        while (k + 1 < tokens.size && tokens[k + 1].type in simple && tokens[k + 1].line == tokens[here].line) k++
+        last = k
+        args = (here..k).map { if (currentSource != null) src.text(it, it) else tokens[it].text }
+    }
+    throw src.callHabit(callee, args, tokens[here], tokens[last], tokens[first], parens).toException(currentSource, currentFile)
+}
 
     // @ placeholder for pipe operator - creates ParsedPipePlaceholder AST node
 internal val ParseSession.atPlaceholderExpression: Parser<ParsedExpr>
@@ -3211,15 +3470,15 @@ internal val ParseSession.parenExpression: Parser<ParsedExpr>
             if (afterArrow?.type == TokenType.ARROW) {
                 // User wrote () -> ... which looks like a lambda
                 stream.failure(
-                    "Invalid lambda syntax: '()' is not valid. Use '{}' for a no-argument lambda.\n" +
-                    "   Example: {} -> expression\n" +
-                    "   Or with arguments: {x, y} -> expression"
+                    "A lambda's parameters go in braces: `{} -> …`, not `() -> …`",
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0108_EMPTY_PARENTHESES,
+                    hints = listOf("write `{} -> …` with no parameters, or `{ x, y } -> …` with them"),
                 )
             } else {
                 stream.failure(
-                    "Empty parentheses '()' are not valid. Did you mean:\n" +
-                    "   • '{}' for an empty record\n" +
-                    "   • '{} -> expr' for a no-argument lambda"
+                    "Mezze has no `()`: the empty value is the empty record, `{}`",
+                    code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0108_EMPTY_PARENTHESES,
+                    hints = listOf("write `{}`; a function of no parameters is `{} -> …`"),
                 )
             }
         } else {

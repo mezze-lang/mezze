@@ -6,7 +6,11 @@ import com.mezze.language.parsedast.ParsedComment
 import com.mezze.language.parsedast.ParsedDecl
 import com.mezze.language.parsedast.ParsedModule
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.parser.internal.Habit
+import com.mezze.language.parser.internal.HabitSource
 import com.mezze.language.parser.internal.Lexer
+import com.mezze.language.parser.internal.foreignCharacter
+import com.mezze.language.parser.internal.habitAt
 import com.mezze.language.parser.internal.Token
 import com.mezze.language.parser.internal.TokenType
 import com.mezze.language.parser.internal.doExpression
@@ -197,7 +201,7 @@ private fun ParseSession.recoverFrom(
     }
 
     fun finish(module: ParsedModule): MezzeParser.ParseResultWithRecovery {
-        val all = (errors + lexErrors()).sortedWith(compareBy({ it.line }, { it.column })).toMutableList()
+        val all = (errors + lexErrors()).map(::categorized).sortedWith(compareBy({ it.line }, { it.column })).toMutableList()
         if (all.size > MAX_PARSE_ERRORS || stoppedAt != null) {
             val at = if (all.size > MAX_PARSE_ERRORS) all[MAX_PARSE_ERRORS] else null
             val kept = all.take(MAX_PARSE_ERRORS).toMutableList()
@@ -233,7 +237,8 @@ private fun ParseSession.recoverFrom(
                 if (e.code == ErrorCode.P0131_NESTING_TOO_DEEP || e.code == ErrorCode.P0132_PARSER_LIMIT_EXCEEDED) throw e
                 nestDepth = 0
                 inMatchGuard = false
-                ParseResult.Failure(e.errorMessage, e.position, e.line, e.column, isFatal = true, code = e.code, hints = e.hints)
+                ParseResult.Failure(e.errorMessage, e.position, e.line, e.column, isFatal = true, code = e.code, hints = e.hints,
+                    length = if (e.length > 1) e.length else 0, fixHints = e.fixHints)
             }
             // A declaration that parsed only because the parser passed over a character it has no
             // use for (`let x = 2 $ 4`) is broken all the same: that character is its one error.
@@ -268,7 +273,17 @@ private fun ParseSession.recoverFrom(
                     val end = syncPoint(tokens, start)
                     brokenRanges.add(start to end)
                     val lexError = (start until end).firstOrNull { tokens[it].type == TokenType.ERROR }
-                    if (lexError != null) {
+                    // Another language's habit at or before the failure is what went wrong there: said as that, and
+                    // ahead of a stray character it led to (the `;` of `for (i = 0; …)`).
+                    val habit = habitBefore(result, tokens, start, end, source)
+                        ?.takeIf { h -> lexError == null || h.first.position <= tokens[lexError].position }
+                    if (habit != null) {
+                        if (lexError != null) for (i in lexError until end) if (tokens[i].type == TokenType.ERROR) silencedLexErrors.add(i)
+                        val error = habit.toException(source, file)
+                        brokenErrorAt.add(error.position)
+                        errors.add(error)
+                        errors.addAll(laterStatementErrors(error, tokens, start, end, source, file))
+                    } else if (lexError != null) {
                         brokenErrorAt.add(tokens[lexError].position)
                         for (i in lexError + 1 until end) if (tokens[i].type == TokenType.ERROR) silencedLexErrors.add(i)
                     } else if (strayItem(result, tokens, start)) {
@@ -323,6 +338,17 @@ private fun ParseSession.recoverFrom(
 }
 
 /**
+ * [e] with a code: every syntax error a user sees has one. The parser's generic "expected …, but
+ * got …" failures carry none while it is still choosing between readings (a coded failure is a
+ * committed one), so what is left uncoded when it reports is that: an expected token.
+ */
+internal fun categorized(e: ParseException): ParseException =
+    if (e.code != ErrorCode.UNCATEGORIZED) e else ParseException(
+        e.errorMessage, e.position, e.line, e.column, e.sourceCode, e.file, e.length,
+        ErrorCode.P0101_EXPECTED_TOKEN, e.hints, e.labels, e.fixHints,
+    )
+
+/**
  * Where the declaration starting at token [start] is taken to end: the next declaration word in
  * column 1, or the comments just above it in column 1 (which lead that declaration), or the end.
  */
@@ -350,6 +376,24 @@ private fun strayItem(failure: ParseResult.Failure, tokens: Array<Token>, start:
         failure.line == t.line && failure.column == t.column
 }
 
+/**
+ * A habit of another language (see Habits.kt) in the declaration at tokens [start] until [end], on
+ * a line at or before where [failure] is: the first, as that is where reading went wrong.
+ */
+private fun habitBefore(failure: ParseResult.Failure, tokens: Array<Token>, start: Int, end: Int, source: String): Habit? {
+    var at = if (failure.line > 0) tokenAt(tokens, failure.line, failure.column) else -1
+    if (at < 0 || at >= end) at = end - 1
+    val src = HabitSource(tokens, source)
+    var k = start
+    while (k <= at && k < tokens.size) {
+        if (!isTrivia(tokens[k]) && (k == start || tokens[k - 1].type == TokenType.NEWLINE)) {
+            src.habitAt(k, minOf(src.lineEnd(k), at))?.let { return it }
+        }
+        k++
+    }
+    return null
+}
+
 /** The last token of tokens [from] until [to] that is not trivia. */
 private fun lastCode(tokens: Array<Token>, from: Int, to: Int): Int {
     var k = to - 1
@@ -367,6 +411,15 @@ private fun leftOver(tokens: Array<Token>, declStart: Int, at: Int, end: Int, so
     while (k < at && (isTrivia(tokens[k]) || tokens[k].type == TokenType.PUB)) k++
     val kind = tokens[k].type
     val (message, hint) = when {
+        t.type == TokenType.ASSIGN && tokens.getOrNull(at + 1)?.let { it.type == TokenType.GT && it.line == t.line && it.column == t.column + 1 } == true -> {
+            return Habit(
+                "`=>` is not Mezze: a lambda's parameters and body are joined by `->`",
+                listOf("write `${HabitSource(tokens, source).let { s ->
+                    s.text(declStart, at - 1).trim() + " -> " + (if (at + 2 < tokens.size && tokens[at + 2].line == t.line) s.text(at + 2, s.lineEnd(at + 2)) else "…")
+                }}`"),
+                t, tokens[at + 1], fix = "->",
+            ).toException(source, file)
+        }
         t.type == TokenType.ARROW ->
             "Unexpected `->`: a lambda's parameters go in braces" to
                 "write `{ x } -> …`, or with types `{ x: Int } -> …` (not `(x) -> …` or `x -> …`)"
@@ -374,9 +427,25 @@ private fun leftOver(tokens: Array<Token>, declStart: Int, at: Int, end: Int, so
             "A variant type lists its cases between two `|`, separated by commas" to
                 "write `type C = |Red, Green|`; a case may carry fields: `|Circle { r: Float }, Square { side: Float }|`"
         t.type == TokenType.DOT && kind == TokenType.USE -> {
-            val path = (k + 1 until end).filter { tokens[it].type == TokenType.IDENTIFIER && tokens[it].line == t.line }
-                .joinToString("::") { tokens[it].text }
-            "A module path is separated by `::`, not `.`" to "write `use $path`"
+            // The path as written, each `.` between its names made `::`: `std.effects.log.{ a, b }`.
+            val line = (k + 1 until end).filter { tokens[it].line == t.line && !isTrivia(tokens[it]) && tokens[it].type != TokenType.EOF }
+            val path = line.joinToString("") { i ->
+                val tok = tokens[i]
+                when (tok.type) {
+                    TokenType.DOT -> "::"
+                    TokenType.COMMA -> ", "
+                    TokenType.LBRACE -> "{ "
+                    TokenType.RBRACE -> " }"
+                    else -> tok.text
+                }
+            }
+            val use = "use $path"
+            return ParseException(
+                "A module path is separated by `::`, not `.`", t.position, t.line, t.column, source, file,
+                length = 1, code = ErrorCode.P0139_NOT_MEZZE_SYNTAX,
+                fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(Loc(file ?: "<unknown>", tokens[k].line, tokens[k].column,
+                    tokens[line.last()].line, tokens[line.last()].column + tokens[line.last()].text.length - 1), use, "write `$use`")),
+            )
         }
         else -> "Unexpected ${tokenGotDescription(t)}: the declaration before it is complete without it" to
             "remove it, or put it where it belongs in that declaration"
@@ -393,6 +462,14 @@ private fun notADeclaration(tokens: Array<Token>, at: Int, source: String, file:
     val next = tokens.getOrNull(at + 1)
     val comment = t.type == TokenType.SLASH && next != null && next.line == t.line && next.column == t.column + 1 &&
         (next.type == TokenType.SLASH || next.type == TokenType.STAR)
+    if (comment) {
+        val style = if (next!!.type == TokenType.STAR) "/*" else "//"
+        return Habit(
+            "Mezze's comments start with `#`, not `$style`",
+            listOf("write `# ${HabitSource(tokens, source).let { s -> if (at + 2 < tokens.size && tokens[at + 2].line == t.line) s.text(at + 2, s.lineEnd(at + 2)).removeSuffix("*/").trim() else "…" }}`; each line of a longer comment starts with its own `#`"),
+            t, next, fix = if (style == "//") "#" else null,
+        ).toException(source, file)
+    }
     return ParseException(
         "Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got ${tokenGotDescription(t)}",
         t.position, t.line, t.column, source, file,
@@ -422,6 +499,7 @@ private fun lexError(t: Token,source: String, file: String?, runaway: Set<Int>):
             "a string may span lines: this one ran on into the declaration at line $line",
         )
     } else listOf("add a closing `\"` to terminate the string literal")
+    if (!unterminated) foreignCharacter(t, source)?.let { return it.toException(source, file) }
     val (message, charHints) = unexpectedCharacter(t.text)
     return ParseException(
         message,
@@ -576,10 +654,17 @@ private fun locate(
         }
     }
     val tok = tokens[at]
-    val length = if (tok.line == failure.line && tok.column == failure.column) lengthOnLine(tok, source) else 1
+    val length = if (failure.length > 0) failure.length
+        else if (tok.line == failure.line && tok.column == failure.column) lengthOnLine(tok, source) else 1
     return ParseException(
         failure.message, failure.position, failure.line, failure.column, source, file,
         length = length, code = failure.code, hints = failure.hints,
+        fixHints = failure.fixHints.map { fh ->
+            // A failure does not know its file: its fixes are placed in this one.
+            if (fh is com.mezze.language.parsedast.diagnostics.FixHint.Suggestion && file != null)
+                fh.copy(edits = fh.edits.map { ed -> if (ed.loc.file == "<unknown>") ed.copy(loc = ed.loc.copy(file = file)) else ed })
+            else fh
+        },
     )
 }
 

@@ -3,11 +3,11 @@ package com.mezze.language.parser.regress
 object Expected {
     val rows: List<Pair<Case, String>> = listOf(
         Case("A", "parse", "let x = )") to
-            "ERR Expected an expression, but got ')' @8 1:9 UNCATEGORIZED []",
+            "ERR Expected an expression, but got ')' @8 1:9 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = \"a \$(1 +) b\"") to
-            "ERR in string interpolation: Expected expression after '+' operator @15 1:16 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @15 1:16 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = if 1 then") to
-            "ERR Expected an expression, but got end of file @17 1:18 UNCATEGORIZED []",
+            "ERR Expected an expression, but got end of file @17 1:18 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = 99999999999999999999") to
             "ERR Integer literal '99999999999999999999' is out of range for a 64-bit integer (max 9223372036854775807). @8 1:9 P0125_INTEGER_LITERAL_OUT_OF_RANGE []",
         Case("A", "parse", "let x = 99999999999999999999n") to
@@ -17,31 +17,31 @@ object Expected {
         Case("A", "parse", "let x = `a") to
             "ERR a quote is a backtick followed by parentheses: `( \u2026 ) @9 1:10 P0136_MALFORMED_QUOTE []",
         Case("A", "parse", "let x = perform") to
-            "ERR Expected identifier but got end of file @15 1:16 UNCATEGORIZED []",
+            "ERR Expected identifier but got end of file @15 1:16 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = (1 *)") to
-            "ERR Expected expression after '*' operator @11 1:12 UNCATEGORIZED []",
+            "ERR Expected expression after '*' operator @11 1:12 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = (1 +)") to
-            "ERR Expected expression after '+' operator @11 1:12 UNCATEGORIZED []",
+            "ERR Expected expression after '+' operator @11 1:12 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = (1 -)") to
-            "ERR Expected expression after '-' operator @11 1:12 UNCATEGORIZED []",
+            "ERR Expected expression after '-' operator @11 1:12 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = {a = 1 +}") to
-            "ERR Expected expression after '+' operator @15 1:16 UNCATEGORIZED []",
+            "ERR Expected expression after '+' operator @15 1:16 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let y = f { a = \"a \$(1 +)\" }") to
-            "ERR in string interpolation: Expected expression after '+' operator @23 1:24 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @23 1:24 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let y = [1, \"a \$(1 +)\"]") to
-            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let y = 1 + \"a \$(1 +)\"") to
-            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 UNCATEGORIZED []",
+            "ERR in string interpolation: Expected expression after '+' operator @19 1:20 P0101_EXPECTED_TOKEN []",
         Case("A", "rec", "let y = (1 *)\nlet z = 2") to
-            "decls=ParsedIntLit@t.mz:2:9-2:9 errors=Expected expression after '*' operator @11 1:12 UNCATEGORIZED []",
+            "decls=ParsedIntLit@t.mz:2:9-2:9 errors=Expected expression after '*' operator @11 1:12 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = ()") to
-            "ERR Empty parentheses '()' are not valid in Mezze.\n   \u2022 Use '{}' for an empty record\n   \u2022 Use '{} -> expr' for a no-argument lambda @8 1:9 UNCATEGORIZED []",
+            "ERR Mezze has no `()`: the empty value is the empty record, `{}` @8 1:9 P0108_EMPTY_PARENTHESES [write `{}`; a function of no parameters is `{} -> \u2026`]",
         Case("A", "parse", "let x = () -> 1") to
-            "ERR Invalid lambda syntax: '() ->' is not valid in Mezze.\n   Use '{}' for a no-argument lambda: {} -> expression\n   Or with arguments: {x, y} -> expression @8 1:9 UNCATEGORIZED []",
+            "ERR A lambda's parameters go in braces: `{} -> \u2026`, not `() -> \u2026` @8 1:9 P0108_EMPTY_PARENTHESES [write `{} -> \u2026` with no parameters, or `{ x, y } -> \u2026` with them]",
         Case("A", "parse", "let x = let") to
-            "ERR Cannot use 'let' here. To sequence multiple statements, wrap them in a 'do' block @8 1:9 UNCATEGORIZED []",
+            "ERR Cannot use 'let' here. To sequence multiple statements, wrap them in a 'do' block @8 1:9 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = 3.") to
-            "ERR Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got '.' @9 1:10 UNCATEGORIZED []",
+            "ERR Expected a declaration (`let`, `type`, `newtype`, `effect`, `ability`, `impl` or `use`), but got '.' @9 1:10 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let = 1") to
             "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @4 1:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let 5 = 1") to
@@ -53,33 +53,33 @@ object Expected {
         Case("B", "parse", "let") to
             "ERR A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got end of file @3 1:4 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("B", "parse", "let x =") to
-            "ERR Expected an expression, but got end of file @7 1:8 UNCATEGORIZED []",
+            "ERR Expected an expression, but got end of file @7 1:8 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = [1 2]") to
-            "ERR Expected ',' between seq elements or ']' to close seq, but got number '2' @11 1:12 UNCATEGORIZED []",
+            "ERR Expected ',' between seq elements or ']' to close seq, but got number '2' @11 1:12 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = [1, \"a\" \"b\"]") to
-            "ERR Expected ',' between seq elements or ']' to close seq, but got string @16 1:17 UNCATEGORIZED []",
+            "ERR Expected ',' between seq elements or ']' to close seq, but got string @16 1:17 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "type T = | ") to
-            "ERR Expected '{' but got '|' @9 1:10 UNCATEGORIZED []",
+            "ERR Expected '{' but got '|' @9 1:10 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "type T = | A,") to
-            "ERR Expected '{' but got '|' @9 1:10 UNCATEGORIZED []",
+            "ERR Expected '{' but got '|' @9 1:10 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "type") to
-            "ERR Expected the type's name after `type`, but got end of file @4 1:5 UNCATEGORIZED [a type is written `type Name = \u2026`]",
+            "ERR Expected the type's name after `type`, but got end of file @4 1:5 P0101_EXPECTED_TOKEN [a type is written `type Name = \u2026`]",
         Case("B", "parse", "let x: = 1") to
-            "ERR Expected a type, but got '=' @7 1:8 UNCATEGORIZED []",
+            "ERR Expected a type, but got '=' @7 1:8 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x: { a: Int = 1") to
-            "ERR Expected `,` or `}` after the record type field `a`, but got '=' @16 1:17 UNCATEGORIZED [fields are separated by commas: `{ a: Type, other: Type }`, the record type's `{` is at line 1, column 8]",
+            "ERR Expected `,` or `}` after the record type field `a`, but got '=' @16 1:17 P0101_EXPECTED_TOKEN [fields are separated by commas: `{ a: Type, other: Type }`, the record type's `{` is at line 1, column 8]",
         Case("B", "parse", "let f = { a: Int, } ->") to
-            "ERR Expected an expression, but got end of file @22 1:23 UNCATEGORIZED []",
+            "ERR Expected an expression, but got end of file @22 1:23 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = match 1 is\n  5 -> 1\n  foo bar") to
-            "ERR Function calls must use {} syntax. Instead of 'foo bar', use 'foo { ... }' with named arguments. @34 3:7 P0118_NAMED_ARGS_REQUIRED []",
+            "ERR A call's arguments go in braces, by name: `foo { \u2026 }` @34 3:7 P0118_NAMED_ARGS_REQUIRED [write `foo { <name> = bar }`, `<name>` stands for the name `foo` gives its parameter]",
         Case("B", "parse", "let x = match 1 is\n  3.5x -> 1") to
-            "ERR Expected '->' but got 'x' @24 2:6 UNCATEGORIZED []",
+            "ERR Expected '->' but got 'x' @24 2:6 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = match 1 is\n  [1 2] -> 1") to
-            "ERR Expected ',' to continue the list pattern or ']' to end it, but got number '2' @24 2:6 UNCATEGORIZED []",
+            "ERR Expected ',' to continue the list pattern or ']' to end it, but got number '2' @24 2:6 P0101_EXPECTED_TOKEN []",
         Case("B", "parse", "let x = do\n  x = 1\n  x") to
-            "ERR A binding statement must start with `let`. Write `let \u2026 = \u2026` (this `= \u2026` binding is missing its `let`). @13 2:3 UNCATEGORIZED []",
+            "ERR A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN [write `let x = 1`]",
         Case("B", "rec", "let x = do\n  x = 1\n  x") to
-            "decls= errors=A binding statement must start with `let`. Write `let \u2026 = \u2026` (this `= \u2026` binding is missing its `let`). @13 2:3 UNCATEGORIZED []",
+            "decls= errors=A binding starts with `let`: write `let x = \u2026` @13 2:3 P0101_EXPECTED_TOKEN [write `let x = 1`]",
         Case("B", "rec", "let a = 1\nlet = 2\nlet b = 3") to
             "decls=ParsedIntLit@t.mz:1:9-1:9,ParsedIntLit@t.mz:3:9-3:9 errors=A `let` binds a name or a `{ \u2026 }` destructuring pattern, but got '=' @14 2:5 P0128_INVALID_LET_BINDING_TARGET [name the binding, e.g. `let x = ...`]",
         Case("C", "parse", "let f = {x} -> x") to
@@ -89,17 +89,17 @@ object Expected {
         Case("C", "parse", "let r = {a = {b = 1}}") to
             "OK ParsedRecordLit@t.mz:1:9-1:21",
         Case("C", "parse", "let f = {a = {b}} -> a") to
-            "ERR Expected `,` or `}` after `a` in the lambda's parameters, but got '=' @11 1:12 UNCATEGORIZED [these braces are read as a lambda's parameters because of the `->` at line 1, column 19, if they are a record, that `->` (or a `}` before it) does not belong]",
+            "ERR Expected `,` or `}` after `a` in the lambda's parameters, but got '=' @11 1:12 P0101_EXPECTED_TOKEN [these braces are read as a lambda's parameters because of the `->` at line 1, column 19, if they are a record, that `->` (or a `}` before it) does not belong]",
         Case("C", "parse", "let r = {a = 1") to
-            "ERR Expected `,` or `}` after the field `a`, but got end of file @14 1:15 UNCATEGORIZED [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
+            "ERR Expected `,` or `}` after the field `a`, but got end of file @14 1:15 P0101_EXPECTED_TOKEN [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
         Case("C", "parse", "let f = {x") to
-            "ERR Expected `,` or `}` after the field `x`, but got end of file @10 1:11 UNCATEGORIZED [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
+            "ERR Expected `,` or `}` after the field `x`, but got end of file @10 1:11 P0101_EXPECTED_TOKEN [fields are separated by commas, and the record ends with `}`: `{ a = 1, b = 2 }`]",
         Case("C", "parse", "let f = {x} ->") to
-            "ERR Expected an expression, but got end of file @14 1:15 UNCATEGORIZED []",
+            "ERR Expected an expression, but got end of file @14 1:15 P0101_EXPECTED_TOKEN []",
         Case("C", "parse", "let g = h {x = {y}} -> 1") to
-            "ERR Expected `,` or `}` after `x` in the lambda's parameters, but got '=' @13 1:14 UNCATEGORIZED [these braces are read as a lambda's parameters because of the `->` at line 1, column 21, if they are a record, that `->` (or a `}` before it) does not belong]",
+            "ERR Expected `,` or `}` after `x` in the lambda's parameters, but got '=' @13 1:14 P0101_EXPECTED_TOKEN [these braces are read as a lambda's parameters because of the `->` at line 1, column 21, if they are a record, that `->` (or a `}` before it) does not belong]",
         Case("C", "rec", "let a = }\nlet f = {x} -> x") to
-            "decls=ParsedLambda@t.mz:2:9-2:16 errors=Expected an expression, but got '}' @8 1:9 UNCATEGORIZED []",
+            "decls=ParsedLambda@t.mz:2:9-2:16 errors=Expected an expression, but got '}' @8 1:9 P0101_EXPECTED_TOKEN []",
         Case("C", "rec", "let s = \"}\"\nlet f = {x} -> x\nlet r = {x = 1}") to
             "decls=ParsedStringLit@t.mz:1:9-1:11,ParsedLambda@t.mz:2:9-2:16,ParsedRecordLit@t.mz:3:9-3:15 errors=",
         Case("C", "rec", "let a = {x = 1}}\nlet f = {x} -> x") to

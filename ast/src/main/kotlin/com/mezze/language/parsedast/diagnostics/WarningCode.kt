@@ -32,6 +32,7 @@ enum class WarningCode {
     W0301_DISCARDED_VALUE,   // a non-unit expression's result is computed then thrown away
     W0302_CONSTANT_CONDITION, // `if True/False then ...` — one branch is dead
     W0303_REDUNDANT_BOOLEAN,  // `!(!b)`, `x == True`, `if b then True else False`
+    W0304_FOREIGN_INTERPOLATION, // `"hello ${name}"` — another language's interpolation, which Mezze reads as text; Mezze's is `$(name)`
 
     // ─── Effect / handler hygiene (W04xx) ────────────────────────────────
     W0401_UNUSED_HANDLER,    // `perform Handler in body` where body performs no op of the handler's effect

@@ -32,6 +32,10 @@ sealed class ParseResult<out T> {
         private val got: Token? = null,
         private val head: String? = null,
         private val tail: String = "",
+        /** How many characters the error spans on its line; 0 = the token it is at. */
+        val length: Int = 0,
+        /** Fixes, as the [ParseException.fixHints] it becomes carries them. */
+        val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
     ) : ParseResult<Nothing>() {
         private var text: String? = message
 
@@ -42,7 +46,7 @@ sealed class ParseResult<out T> {
                 ).also { text = it }
 
         fun copy(isFatal: Boolean = this.isFatal): Failure =
-            Failure(text, position, line, column, isFatal, code, hints, expected, got, head, tail)
+            Failure(text, position, line, column, isFatal, code, hints, expected, got, head, tail, length, fixHints)
     }
 }
 

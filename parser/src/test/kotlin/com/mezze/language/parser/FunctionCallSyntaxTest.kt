@@ -35,7 +35,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -49,8 +49,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("f y") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("f { x = y }") == true)
     }
 
     @Test
@@ -185,7 +185,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -213,8 +213,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("a b") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("a { x = b }") == true)
     }
 
     @Test
@@ -228,7 +228,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("myFunction myArg") == true)
+        assertTrue(exception.message?.contains("myFunction { x = myArg }") == true)
     }
 
     // ========== COMPREHENSIVE VALID SYNTAX TESTS ==========
@@ -420,7 +420,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -434,7 +434,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -447,7 +447,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -460,7 +460,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -475,7 +475,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -489,7 +489,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -503,7 +503,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 
     @Test
@@ -517,7 +517,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("func { ... }") == true)
+        assertTrue(exception.message?.contains("func { x = arg }") == true)
     }
 
     @Test
@@ -531,7 +531,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("named arguments") == true)
+        assertTrue(exception.message?.contains("by name") == true)
     }
 
     // ========== EDGE CASES ==========
@@ -678,8 +678,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("string") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("f { x = \"hello\" }") == true)
     }
 
     @Test
@@ -692,8 +692,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("number") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("f { x = 42 }") == true)
     }
 
     @Test
@@ -706,8 +706,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("number") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("f { x = 3.14 }") == true)
     }
 
     @Test
@@ -720,8 +720,8 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("fraction") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("f { x = 1//2 }") == true)
     }
 
     @Test
@@ -736,7 +736,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
         assertTrue(exception.message?.contains("True") == true)
     }
 
@@ -752,7 +752,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
         assertTrue(exception.message?.contains("False") == true)
     }
 
@@ -769,9 +769,9 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
         assertTrue(exception.message?.contains("Parse.decode") == true)
-        assertTrue(exception.message?.contains("string") == true)
+        assertTrue(exception.message?.contains("{ <name> = \"1233\" }") == true)
     }
 
     @Test
@@ -785,12 +785,12 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
-        assertTrue(exception.message?.contains("number") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
+        assertTrue(exception.message?.contains("{ <name> = 42 }") == true)
     }
 
     @Test
-    fun `test error message for literal includes field placeholder`() {
+    fun `test error message for literal names the parameter the file declares`() {
         val code = """
             let f = {x} -> x
             let result = f "test"
@@ -799,7 +799,7 @@ class FunctionCallSyntaxTest {
         val exception = assertThrows<ParseException> {
             parser.parseParsedModule(code)
         }
-        assertTrue(exception.message?.contains("<field>") == true)
+        assertTrue(exception.message?.contains("f { x = \"test\" }") == true)
     }
 
     @Test
@@ -813,6 +813,6 @@ class FunctionCallSyntaxTest {
             parser.parseParsedModule(code)
         }
         // Should fail on the first literal argument
-        assertTrue(exception.message?.contains("Function calls must use {} syntax") == true)
+        assertTrue(exception.message?.contains("go in braces, by name") == true)
     }
 }

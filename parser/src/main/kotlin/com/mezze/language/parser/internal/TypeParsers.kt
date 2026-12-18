@@ -441,10 +441,31 @@ private fun typeAlternatives(vararg kinds: Parser<ParsedTypeAnnotation>): Parser
             is ParseResult.Failure ->
                 if (!r.isFatal && r.code == com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED &&
                     r.position == stream.getSourcePosition()
-                ) stream.gotFailure("Expected a type, but got ") else r
+                ) fieldValueForType(stream) ?: stream.gotFailure("Expected a type, but got ") else r
             else -> r
         }
     }
+}
+
+/**
+ * `{ a: 1 }` where a type was wanted, the stream [at] at the `1`: a record LITERAL's field written
+ * with `:` (a call's arguments, `add { a: 1 }`, read as a lambda's typed parameters). Said at the
+ * `:`, as deep as the `1` so it outranks the readings that failed sooner.
+ */
+private fun fieldValueForType(at: TokenStream): ParseResult.Failure? {
+    val v = at.current() ?: return null
+    if (v.type !in setOf(TokenType.INTEGER, TokenType.NAT, TokenType.FLOAT, TokenType.FRACTION, TokenType.STRING, TokenType.BOOLEAN)) return null
+    val colon = at.peek(-1)?.takeIf { it.type == TokenType.COLON } ?: return null
+    val name = at.peek(-2)?.takeIf { it.type == TokenType.IDENTIFIER } ?: return null
+    return ParseResult.Failure(
+        "Record fields bind with `=`, not `:`: write `${name.text} = ${v.text}`",
+        v.position, colon.line, colon.column,
+        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0129_RECORD_FIELD_USES_EQUALS,
+        hints = listOf("`${name.text}: Int` gives a type, in a type; a value is given with `=`: `{ ${name.text} = ${v.text} }`"),
+        fixHints = listOf(com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
+            com.mezze.language.parsedast.Loc("<unknown>", colon.line, colon.column, colon.line, colon.column), " =",
+            "write `${name.text} = ${v.text}`")),
+    )
 }
 
 // Primary type annotation parser
@@ -614,7 +635,8 @@ internal val ParseSession.recordTypeAnnotationParser: Parser<ParsedTypeAnnotatio
  * could come next, after which field, and where the record started (a `}` left out further back
  * makes the record run on until something cannot be a field's type).
  */
-private fun recordTypeNotClosed(at: TokenStream, open: Token, entries: List<ParsedRecordTypeEntry>): ParseResult.Failure {
+private fun ParseSession.recordTypeNotClosed(at: TokenStream, open: Token, entries: List<ParsedRecordTypeEntry>): ParseResult.Failure {
+    if (currentSource != null) habitSource(at).typeSyntax(at.position)?.let { return it.toFailure(currentFile) }
     val last = entries.lastOrNull()
     return if (last == null) at.gotFailure(
         "Expected a field (`name: Type`) or `}` in the record type, but got ",

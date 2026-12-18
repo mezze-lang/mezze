@@ -54,7 +54,7 @@ class CheckParseRecoveryTest {
         dir.resolve("broken.mz").writeText(source)
         val (code, out) = mez("check", "broken.mz")
         assertEquals(3, code, out)
-        assertTrue("error: Expected an expression, but got 'then'" in out && "broken.mz:3:15" in out, out)
+        assertTrue("error[P0101]: Expected an expression, but got 'then'" in out && "broken.mz:3:15" in out, out)
         assertTrue("error[P0140]: This `[` is never closed" in out && "broken.mz:9:12" in out, out)
         // `b` parsed and is wrong on its own.
         assertTrue("error[V0402]" in out && "broken.mz:7:13" in out, out)
@@ -112,7 +112,7 @@ class CheckParseRecoveryTest {
         brokenLibProject("use lib::{ one, two }\n\nlet total = {} -> one + two\n\nlet main = {} -> {}\n")
         val (code, out) = mez("check", "src/app.mz")
         assertTrue(code != 0, out)
-        assertTrue("error: Expected expression after '+' operator" in out && "src/lib.mz:3:18" in out, out)
+        assertTrue("error[P0101]: Expected expression after '+' operator" in out && "src/lib.mz:3:18" in out, out)
         assertTrue("error[M0804]: 'two' in module 'lib' has a syntax error (src/lib.mz:3:18) — fix it there" in out && "src/app.mz:1:17" in out, out)
         assertTrue("warning[W0601]: Module 'lib' has 1 syntax error (src/lib.mz:3:18)" in out, out)
         // `one` parsed and is imported; `two`'s uses are not "undefined": the import says why.

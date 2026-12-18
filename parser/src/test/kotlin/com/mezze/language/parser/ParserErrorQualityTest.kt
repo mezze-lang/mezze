@@ -13,15 +13,16 @@ import org.junit.jupiter.api.Assertions.fail
  * non-blank, non-generic, and — the ratchet — eventually carries a stable
  * [ErrorCode] and an actionable hint.
  *
- * How the ratchet works (drives UNCATEGORIZED → 0 without a churny allowlist):
+ * How the ratchet works (drives the generic code → specific ones without a churny allowlist):
  *
- *   - A [Bad] entry with `expectCode == null` is one we KNOW is still
- *     `UNCATEGORIZED`. The test asserts it IS still uncategorized — so the day
- *     someone assigns it a code, THIS test fails and points them at setting
- *     `expectCode` here. Migration is a one-line edit in this file.
+ *   - No error reaches a user without a code: what the parser leaves uncoded is
+ *     reported as P0101 (an expected token). A [Bad] entry with `expectCode == null`
+ *     is one we KNOW still gets only that generic P0101. The test asserts it does —
+ *     so the day someone assigns it a specific code, THIS test fails and points them
+ *     at setting `expectCode` here. Migration is a one-line edit in this file.
  *   - A [Bad] entry with `expectCode != null` is migrated: the test asserts the
  *     code matches AND a hint is present. It can never silently regress to
- *     uncategorized.
+ *     the generic code.
  *
  * Either way EVERY entry must clear the universal bar (located, non-blank,
  * non-generic). New parser features add a `Bad` line here; the gate keeps the
@@ -35,7 +36,7 @@ class ParserErrorQualityTest {
     /** A malformed snippet + what we expect of its error. */
     private data class Bad(
         val src: String,
-        /** Pin once migrated; null == "still UNCATEGORIZED, tracked here". */
+        /** Pin once migrated; null == "still the generic P0101, tracked here". */
         val expectCode: ErrorCode? = null,
         /** A substring the raw message must contain (behavior lock). */
         val mustMention: String? = null,
@@ -84,7 +85,7 @@ class ParserErrorQualityTest {
         Bad("ability A", mustMention = "for"),
         Bad("effect E", mustMention = "where"),
         // ── operators / pipes ───────────────────────────────────────────
-        Bad("let x = 1 ++ 2", mustMention = "++"),
+        Bad("let x = 1 ++ 2", expectCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX, mustMention = "++"),
         Bad("let x = |> foo", mustMention = "expression"),
         Bad("let p = a |>", expectCode = ErrorCode.P0130_PIPE_MISSING_RHS, mustMention = "pipe"),
         Bad("x |> @.method {}", expectCode = ErrorCode.P0124_PIPE_PLACEHOLDER_AS_RECEIVER, mustMention = "@"),
@@ -153,6 +154,14 @@ class ParserErrorQualityTest {
     }
 
     @Test
+    fun `no error is left without a code`() {
+        for (bad in corpus) {
+            val e = errorFor(bad.src)
+            assertTrue(e.code != ErrorCode.UNCATEGORIZED, "<<${bad.src}>> has no code: ${e.errorMessage}")
+        }
+    }
+
+    @Test
     fun `migrated entries carry their code and a hint, unmigrated ones stay tracked (ratchet)`() {
         val regressions = mutableListOf<String>()
         for (bad in corpus) {
@@ -163,9 +172,9 @@ class ParserErrorQualityTest {
                 if (e.hints.isEmpty())
                     regressions += "<<${bad.src}>> (${bad.expectCode}) must ship a hint"
             } else {
-                // Still-uncategorized: when this flips, someone migrated it —
+                // Still generic: when this flips, someone migrated it —
                 // set expectCode on this entry (that's the whole migration step).
-                if (e.code != ErrorCode.UNCATEGORIZED)
+                if (e.code != ErrorCode.P0101_EXPECTED_TOKEN)
                     regressions += "<<${bad.src}>> is now ${e.code} — set expectCode on its corpus entry"
             }
         }

@@ -44,6 +44,11 @@ fun WarningCode.explain(): String = when (this) {
         "A boolean expression can be simplified — e.g. `!(!b)` is `b`, " +
         "`if b then True else False` is `b`, and `x == True` is `x`."
 
+    WarningCode.W0304_FOREIGN_INTERPOLATION ->
+        "A string contains `\${…}`, which JavaScript, Kotlin and the shells interpolate. Mezze puts a " +
+        "value into a string with `$( … )`: `\"hello $(name)\"`. Written `\${name}`, it is plain text, " +
+        "printed as it stands."
+
     WarningCode.W0401_UNUSED_HANDLER ->
         "A `perform Handler in body` handles an effect that the body doesn't " +
         "perform. The handler is dead — remove it from the `perform` clause, " +

@@ -186,7 +186,8 @@ class MultiParameterTypeTest {
         }
 
         // Verify the error message mentions that variant constructors must use {} syntax
-        assertTrue(exception.message?.contains("Variant constructors must use {} syntax") == true,
+        assertTrue(exception.message?.contains("A constructor's fields go in braces, by name") == true &&
+                   exception.message?.contains("Left { val = 42 }") == true,
                    "Error message should mention variant constructor syntax requirement, but got: ${exception.message}")
     }
 }

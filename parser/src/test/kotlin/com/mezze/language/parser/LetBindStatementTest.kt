@@ -34,7 +34,7 @@ class LetBindStatementTest {
         val ex = assertThrows<ParseException> {
             parser.parseParsedModule("let f = {} -> do\n  x = compute {}\n  x")
         }
-        assertTrue(ex.message?.contains("must start with `let`") == true,
+        assertTrue(ex.message?.contains("A binding starts with `let`") == true,
             "expected a missing-let hint, got: ${ex.message}")
     }
 }

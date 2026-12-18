@@ -71,7 +71,7 @@ class CommonMistakeMessagesTest {
         assertError("let f = { x: Bool } -> x or x\n", ErrorCode.P0139_NOT_MEZZE_SYNTAX,
             "Mezze has no `or` keyword: logical or is `||`", 1, 26)
         assertError("fn f(x) = x + 1\n", ErrorCode.P0139_NOT_MEZZE_SYNTAX,
-            "Mezze has no `fn` keyword: a function is a lambda bound with `let`", 1, 1, "let f = { x: Int } -> x + 1")
+            "Mezze has no `fn` keyword: a function is a lambda bound with `let`", 1, 1, "let f = { x } -> x + 1")
         assertError("def f(x):\n  return x\n", ErrorCode.P0139_NOT_MEZZE_SYNTAX,
             "Mezze has no `def` keyword: a function is a lambda bound with `let`", 1, 1)
     }

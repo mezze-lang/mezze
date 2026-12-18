@@ -254,7 +254,7 @@ internal class ParseSession {
                     is ParseResult.Success -> ParsedCode.Decls(resolveParsedImplDeclarations(result.value).decls)
                     is ParseResult.Failure -> throw ParseException(
                         result.message, result.position, result.line, result.column, source, file,
-                        code = result.code, hints = result.hints,
+                        code = result.code.orExpected(), hints = result.hints, fixHints = result.fixHints,
                     )
                 }
             }
@@ -271,7 +271,7 @@ internal class ParseSession {
                 }
                 is ParseResult.Failure -> throw ParseException(
                     result.message, result.position, result.line, result.column, source, file,
-                    code = result.code, hints = result.hints,
+                    code = result.code.orExpected(), hints = result.hints, fixHints = result.fixHints,
                 )
             }
         } finally {
@@ -446,10 +446,15 @@ internal class ParseSession {
                     result.column,
                     source,
                     file,
-                    code = result.code,
-                    hints = result.hints
+                    code = result.code.orExpected(),
+                    hints = result.hints,
+                    length = if (result.length > 0) result.length else 1,
+                    fixHints = result.fixHints,
                 )
             }
+        } catch (e: ParseException) {
+            // Every error a user sees has a code: one thrown from deep in a parser with none is an expected token's.
+            throw categorized(e)
         } catch (e: StackOverflowError) {
             // Ultimate anti-crash backstop (strict path): deep input can overflow
             // a recursive walk (descent or post-parse hasher) before a depth guard
@@ -1174,6 +1179,11 @@ internal class ParseSession {
     }
 }
 
+/** A syntax error's code: the parser's generic failures, which carry none, are an expected token's. */
+internal fun com.mezze.language.parsedast.diagnostics.ErrorCode.orExpected() =
+    if (this == com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED)
+        com.mezze.language.parsedast.diagnostics.ErrorCode.P0101_EXPECTED_TOKEN else this
+
 class ParseException(
     val errorMessage: String,
     val position: Int,
@@ -1192,7 +1202,8 @@ class ParseException(
     val labels: List<com.mezze.language.parsedast.diagnostics.Label> = emptyList(),
     /** Fixes; a [com.mezze.language.parsedast.diagnostics.FixHint.Suggestion] prints as `help:` with its code. */
     val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
-) : Exception(formatParseError(errorMessage, position, line, column, sourceCode, file, length, hints)) {
+) : Exception(formatParseError(errorMessage, position, line, column, sourceCode, file, length, hints,
+    fixHints.filterIsInstance<com.mezze.language.parsedast.diagnostics.FixHint.Suggestion>().map { it.message })) {
 
     companion object {
         private fun formatParseError(
@@ -1204,6 +1215,7 @@ class ParseException(
             file: String?,
             length: Int = 1,
             hints: List<String> = emptyList(),
+            helps: List<String> = emptyList(),
         ): String {
             val sb = StringBuilder()
 
@@ -1233,6 +1245,7 @@ class ParseException(
             for (hint in hints) {
                 sb.appendLine("  = hint: $hint")
             }
+            for (help in helps) sb.appendLine("  = help: $help")
 
             return sb.toString().trim()
         }

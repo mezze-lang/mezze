@@ -33,7 +33,7 @@ class MatchSyntaxHintTest {
         assertEquals(ErrorCode.P0122_MATCH_NEEDS_IS, ex.code,
             "Expected P0122_MATCH_NEEDS_IS, got ${ex.code}: ${ex.message}")
         val msg = ex.errorMessage
-        assertTrue(msg.contains("does NOT use a `case` keyword"),
+        assertTrue(msg.contains("has no `case`"),
             "Message should call out the case-keyword mistake: $msg")
     }
 
