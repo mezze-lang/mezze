@@ -760,7 +760,9 @@ private fun HabitSource.forLoop(kw: Int): Habit {
     while (b > a && (tokens[b].type == TokenType.DO || tokens[b].type == TokenType.LBRACE || tokens[b].type == TokenType.COLON || isStray(b))) b--
     if (tokens[a].type == TokenType.LPAREN && matching(a) == b) { a++; b-- }
     val body = loopBody(end)
-    val f = "{ f = { X } -> ${body ?: "…"} }"
+    // `for_each` hands its callback the item as the field `x`, and a lambda's parameters are that record's field names —
+    // so the loop's own variable is renamed to `x` in the body, not kept as the parameter (`{ i } -> …` would not check).
+    fun f(v: String) = "{ f = { x } -> ${body?.let { if (v == "x") it else Regex("\\b${Regex.escape(v)}\\b").replace(it, "x") } ?: "…"} }"
     val inAt = (a..b).firstOrNull { tokens[it].type == TokenType.IN || tokens[it].text == "of" || tokens[it].text == "range" }
     val semicolons = (a..b).filter { isStray(it) }
     val suggestion: String? = when {
@@ -770,7 +772,7 @@ private fun HabitSource.forLoop(kw: Int): Habit {
             val collStart = if (tokens[inAt].text == "range") inAt + 1 else inAt + 1
             if (v == null || collStart > b) null else {
                 val coll = rangeCall(collStart, b) ?: text(collStart, b).let { if (' ' in it && !it.startsWith("[")) "($it)" else it }
-                "$coll.for_each ${f.replace("X", v)}"
+                "$coll.for_each ${f(v)}"
             }
         }
         semicolons.size == 2 -> {
@@ -782,7 +784,7 @@ private fun HabitSource.forLoop(kw: Int): Habit {
             val bound = lt?.let { if (it + 1 < semicolons[1]) text(it + 1, semicolons[1] - 1) else null }
             if (v == null || start == null || bound == null) null else {
                 val endValue = if (tokens[lt].type == TokenType.LTE) "$bound + 1" else bound
-                "seq::range { start = $start, end = $endValue }.for_each ${f.replace("X", tokens[v].text)}"
+                "seq::range { start = $start, end = $endValue }.for_each ${f(tokens[v].text)}"
             }
         }
         else -> null
@@ -1000,6 +1002,13 @@ private fun HabitSource.importStatement(kw: Int): Habit {
  * A call written another language's way, `f(1, 2)` or `f 1 2`: the arguments [args] (their
  * source text) of [callee] (a name, `x.method`, or a constructor), as Mezze calls it.
  */
+/** `{ n } -> n * 2` as `for_each` calls it: the item is the field `x`, so the one parameter is renamed to `x` in the body too. */
+private fun itemNamedX(lambda: String): String {
+    val m = Regex("""^\{\s*([a-z_][A-Za-z0-9_]*)\s*\}\s*->\s*(.*)$""", RegexOption.DOT_MATCHES_ALL).find(lambda) ?: return lambda
+    val (v, body) = m.destructured
+    return if (v == "x") lambda else "{ x } -> " + Regex("\\b${Regex.escape(v)}\\b").replace(body, "x")
+}
+
 internal fun HabitSource.callHabit(callee: String, args0: List<String>, at: Token, last: Token, fixFrom: Token, parens: Boolean): Habit {
     val args = args0.map(::lambdaText)
     val method = callee.substringAfterLast('.', "")
@@ -1016,7 +1025,7 @@ internal fun HabitSource.callHabit(callee: String, args0: List<String>, at: Toke
     val ctor = callee.firstOrNull()?.isUpperCase() == true && receiver.isEmpty()
     val names = if (ctor) fieldsOf(callee) ?: PRELUDE_FIELDS[callee] else if (receiver.isEmpty()) paramsOf(callee) else null
     val call = renamed ?: if (ctor && names != null && names.isEmpty() && args.isEmpty()) callee
-        else if (mezzeCallee != callee && args.size == 1) "$mezzeCallee { f = ${args[0]} }"
+        else if (mezzeCallee != callee && args.size == 1) "$mezzeCallee { f = ${itemNamedX(args[0])} }"
         else "$mezzeCallee ${namedArgs(args, names)}"
     val unknown = "<name>" in call
     val message = when {

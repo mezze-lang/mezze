@@ -313,7 +313,7 @@ internal fun positionalField(atDot: TokenStream, source: String?, file: String?)
     return notMezzeSyntax(
         "Mezze has no tuples, so there is no positional field `.${num.text}`",
         "group the values in a record and read a field by its name: `{ first = a, second = b }.first`; " +
-            "for an element of a list, `xs.get { index = $index }`",
+            "for an element of a list, `xs.get { i = $index }`",
         Loc(file ?: "<unknown>", dot.line, dot.column, num.line, tokenEndCol(num)),
         atDot, source, file,
     )

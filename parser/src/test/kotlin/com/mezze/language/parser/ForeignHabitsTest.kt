@@ -159,7 +159,14 @@ class ForeignHabitsTest {
     fun `a C for loop is for_each over a range, ahead of its semicolons`() = habit(
         "let f = { x } -> do\n  for (int i = 0; i < 10; i++) {\n    x\n  }\n  x\n",
         p0139, "Mezze has no `for` loop: call `for_each` on the list (or `fold` it)", 2, 3, 3,
-        "write `seq::range { start = 0, end = 10 }.for_each { f = { i } -> x }`",
+        "write `seq::range { start = 0, end = 10 }.for_each { f = { x } -> x }`",
+    )
+
+    @Test
+    fun `a loop variable other than x becomes for_each's x, in the body too`() = habit(
+        "let main = {} -> do\n  for n in [1, 2, 3] do\n    show { v = n }\n  {}\n",
+        p0139, "Mezze has no `for` loop: call `for_each` on the list (or `fold` it)", 2, 3, 3,
+        "write `[1, 2, 3].for_each { f = { x } -> show { v = x } }`",
     )
 
     @Test
@@ -377,6 +384,13 @@ class ForeignHabitsTest {
         p0118, "A call's arguments go in braces, by name, not in `( )`", 2, 12, 6,
         "write `add { a = 1, b = 2 }`", "2:9-2:17 => add { a = 1, b = 2 }",
     )
+
+    @Test
+    fun `a JS forEach's arrow parameter becomes for_each's x, in the body too`() {
+        val e = errors("let main = {} -> do\n  [1, 2].forEach(n => show { v = n })\n  {}\n").first()
+        val written = e.fixHints.filterIsInstance<FixHint.Suggestion>().singleOrNull()?.message ?: e.hints.first()
+        assertEquals("write `[1, 2].for_each { f = { x } -> show { v = x } }`", written)
+    }
 
     @Test
     fun `a Haskell call names the arguments the file declares`() = habit(

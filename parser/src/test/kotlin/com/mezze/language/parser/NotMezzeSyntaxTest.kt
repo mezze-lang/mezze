@@ -95,7 +95,7 @@ class NotMezzeSyntaxTest {
             "Mezze has no tuples, so there is no positional field `.0`",
             2, 10, 2,
             "group the values in a record and read a field by its name: `{ first = a, second = b }.first`; " +
-                "for an element of a list, `xs.get { index = 0 }`",
+                "for an element of a list, `xs.get { i = 0 }`",
         )
     }
 
