@@ -491,3 +491,40 @@ way. They now run under `AllLongs(arguments)`, evaluated once per call of the lo
 
 Still open: TOP-LEVEL loop functions (row 5, 3 277 ps) — refused because a top-level
 declaration may be called from outside the program.
+
+## Top-level record loops: NOT done, and it needs a decision (2026-12-18)
+
+`recsplit` row 5 — the carried-spread loop written as a TOP-LEVEL function — is still
+3 277 ps against 431 for the identical loop as a local lambda (row 13). It is the largest
+row left in the Java table that is not parked. Three routes were worked through; none is
+a small change, and the last one is the user's to choose.
+
+**Why the existing pass cannot just take top-level functions.** `ParamScalarizer` changes
+a function's ARITY, which is sound only if every caller is rewritten. A lambda is
+reachable only from inside the program map; a top-level function is also reachable BY
+NAME from outside it — the entry point, a test runner, an embedding host — and privacy
+does not help, since `let main` is private and is exactly such a function. The
+final-program pipeline has no notion of roots at all (checked: nothing in
+`FinalPrograms`/`ProgramPasses` knows an entry point).
+
+1. **Worker/wrapper at lowering** — keep `go` at its original arity as a wrapper that
+   rebuilds the record and calls a scalarised worker. Clean, but the wrapper must write
+   the record out field by field, so it needs the field SET, and an un-annotated
+   `go = { i, acc, r } -> … { ...r, a = i }` has an OPEN record type (by design: "any
+   record with the field"). Row 5 is exactly that. It would work only for annotated or
+   closed-record parameters.
+2. **Rewrite in place, with the trampoline adapting outside callers.** External callers
+   arrive with a record; the trampoline could expand `r` into `r__a`, `r__b`. But doing
+   that by splitting parameter names on `__` is name/string dispatch, which is ruled
+   out; done properly it needs the plan carried as structured metadata on `FunctionIR`
+   and on the runtime function.
+3. **Give the pass the program's roots**, and refuse only functions reachable from
+   outside. Every producer of a final program (build, dev, test, eval) would have to
+   say what it will call by name.
+
+**QUESTION FOR THE USER (one, with a proposed answer).** Route 2 with structured metadata
+is the one that fits "records are a front-end concept; after the typechecker, scalars":
+a function's record parameter becomes scalars for every in-program caller, and the
+runtime keeps one adaptor for callers that arrive from outside with a record.
+PROPOSED: do route 2. It adds a field to the serialized `FunctionIR` and an adaptor in
+`TrampolineRootNode`; nothing changes for programs the pass does not rewrite.

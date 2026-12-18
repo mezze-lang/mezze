@@ -8739,7 +8739,7 @@ way to force. Either way the stub must stop returning `true` unconditionally.
 
 Probe kept at the reproduction above; it needs no build (`mez dev --no-watch`).
 
-## A user effect named like a stdlib effect breaks the stdlib one (2026-12-18, FIXED the same day — one residual OPEN)
+## A user effect named like a stdlib effect breaks the stdlib one (2026-12-18, FIXED the same day)
 
 **FIXED** in `TypedAstBuilder.buildHandlerRef`. A bytecode dump of the repro showed the
 two identities directly: with a user `effect Random`, `PushHandlerChainScoped` carried
@@ -8759,10 +8759,16 @@ table" never identifies an imported impl. Identity with the import context's ent
 The two stdlib cases failed on both no-op attempts, which is their fails-without-the-fix
 run.
 
-**RESIDUAL, OPEN, NOT TESTED:** effect ROWS are still keyed by name. A program that
-performs its own `Random.one {}` under only the stdlib's `SeededRandom` would presumably
-have the row's `Random` discharged by the wrong handler and fail at run time. Reasoned
-from the code (`TypedAstBuilder` notes the row carries names), not run.
+**THE RESIDUAL I PREDICTED DOES NOT EXIST — tested 2026-12-18, prediction withdrawn.**
+I wrote that effect rows are keyed by name, so a program performing its own
+`Random.one {}` under only the stdlib's `SeededRandom` would type-check and then fail.
+Run, it is REFUSED at check time, correctly:
+
+    error[T0210]: 'main' performs `Random` but its type does not say so — the declared
+    row is empty.
+
+So the checker does tell the user's `Random` from the stdlib's there. Nothing further is
+known to be open on this bug.
 
 The original report follows.
 
