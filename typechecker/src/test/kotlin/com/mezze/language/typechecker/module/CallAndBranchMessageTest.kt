@@ -462,10 +462,10 @@ class CallAndBranchMessageTest {
             "one spelling is a typo: write `statsu` in the record, or `status` where `describe` reads the field",
             "passed to `describe` at lines 4, 5 and 6",
         ), e.hints)
-        // Where each side came from, as labels: the record where it is written, the read where it is made.
+        // Where each side came from, as labels: the record where it is written; the read, the error's own span, says what it lacks.
         assertEquals(listOf(
             3 to "the record given for `order` is written here",
-            1 to "`describe` reads `order.statsu` here",
+            1 to "`order` has no field `statsu`",
         ), e.labels.map { it.loc.startLine to it.message })
     }
 }

@@ -267,7 +267,7 @@ class ProvenanceDiagnosticsTest {
             let c = Circle { r = "2.0" }
             """,
         )
-        assertEquals("T0201 @3:22-3:26 `r` must be Float, but this is Str", told[0])
+        assertEquals("T0201 @3:22-3:26 `r` of `Circle` must be Float, but this is Str", told[0])
         assertTrue(told.contains("1:28-1:32 - `Circle` declares `r` as Float here"), told.toString())
     }
 

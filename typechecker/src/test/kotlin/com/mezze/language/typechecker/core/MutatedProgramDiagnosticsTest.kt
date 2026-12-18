@@ -97,7 +97,7 @@ class MutatedProgramDiagnosticsTest {
             let r = double { x = { y } -> y }
             """,
         )
-        assertTrue(said.startsWith("V0402 @2:22-2:31 Cannot use '*' on a function: `double` uses `*` on `x` (line 1, col 23), and here `x` is a function, { y: 'a } -> 'a."), said)
+        assertTrue(said.startsWith("V0402 @2:22-2:31 Cannot use '*' on a function: `double` uses `*` on `x` (line 1, col 23), and here `x` is a function, one called as `f { y = … }`."), said)
     }
 
     // ---- an extra field passed to a function whose record is open, given only some of its fields ----

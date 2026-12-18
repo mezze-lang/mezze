@@ -529,6 +529,8 @@ internal class Diagnosis(private val c: Checker) {
         if (asked is VarType || given is VarType) return null
         val (a, g) = com.mezze.language.ast.prettyPrintTypePair(asked, given)
         val name = fields.joinToString(".")
+        // A constructor's payload field is named with its constructor: `r` of `Circle`.
+        val named = payloads[lit.loc]?.let { "`$name` of `$it`" } ?: "`$name`"
         val labels = ArrayList<com.mezze.language.parsedast.diagnostics.Label>()
         declaredField(lit, value, demand, fields)?.let { (loc, owner) -> labels += com.mezze.language.parsedast.diagnostics.Label.secondary(loc, "$owner declares `$name` as $a here") }
         if (labels.isEmpty()) site.against?.let { (loc, who) ->
@@ -547,7 +549,7 @@ internal class Diagnosis(private val c: Checker) {
             phase = "Constraint Solving", loc = at, hints = hints, labels = labels.take(3),
             // Against an annotation, the annotation's mismatch, named so.
             message = (site.errorContext as? ErrorContext.TypeAnnotation)?.let { "`$name` must be $a, as the annotation of `${it.bindingName}` says, but this is $g" }
-                ?: "`$name` must be $a, but this is $g",
+                ?: "$named must be $a, but this is $g",
             code = if (site.errorContext is ErrorContext.TypeAnnotation) ErrorCode.T0210_ANNOTATION_VS_BODY_MISMATCH else ErrorCode.T0201_TYPE_MISMATCH,
             fixHints = if ((written.value as? ParsedStringLit)?.parts?.singleOrNull() is ParsedStringPart.Literal && asked in listOf(IntType, FloatType)) {
                 // A number written in quotes: the number itself.
@@ -780,7 +782,8 @@ internal class Diagnosis(private val c: Checker) {
                 val path = listOf(name) + d.path
                 val read = readOf(function, path, d.field) ?: return f
                 val near = d.has.sorted().firstOrNull { Blame.near(d.field, it) }
-                    ?: return f.copy(labels = labels + com.mezze.language.parsedast.diagnostics.Label.secondary(read, "`$function` reads `${d.field}` here"))
+                    ?: return if (labels.any { overlaps(it.loc, read) }) f
+                        else f.copy(labels = labels + com.mezze.language.parsedast.diagnostics.Label.secondary(read, "`$function` reads `${d.field}` here"))
                 // The function reads a field the record has under a near spelling: the read is the typo, the record what has the field.
                 val record = f.loc
                 val fixed = (path + near).joinToString(".")
@@ -788,7 +791,9 @@ internal class Diagnosis(private val c: Checker) {
                     loc = read,
                     labels = labels.filter { it.loc != read } + listOfNotNull(
                         com.mezze.language.parsedast.diagnostics.Label.primary(read, "`${path.joinToString(".")}` has no field `${d.field}`"),
-                        record?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "the record passed as `${path.joinToString(".")}` has `$near`") },
+                        // Where the record was written is labelled already, when it is known.
+                        record?.takeIf { labels.none { l -> l.message.startsWith("the record given") } }
+                            ?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "the record passed as `${path.joinToString(".")}` has `$near`") },
                     ),
                     fixHints = f.fixHints + com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(read, fixed, "read the field the record has"),
                 )
