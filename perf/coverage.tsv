@@ -1787,3 +1787,10 @@ set	fold_max	4404	2e5	200000	collfold:35	2026-12-18
 set	fold_real_small	3319	2e3	2000	collfold:11	2026-12-18
 sorted_set	fold_real_small	4273	2e3	2000	collfold:33	2026-12-18
 deque	fold_real_small	1825	2e3	2000	collfold:34	2026-12-18
+# COUNT over a bare set / sorted_set is promoted like the fold, 2026-12-18. setprobe (`<k> <ops> <size>`, ps per
+# element = ps/op / size). Before: set 9 615, sorted_set 8 140 (200 000); set 8 478, sorted_set 4 016 (2 000).
+set	count_scan	3325	2e7	200000	setprobe:8	2026-12-18
+sorted_set	count_scan	3874	2e7	200000	setprobe:10	2026-12-18
+set	count_scan_small	2014	2e7	2000	setprobe:8	2026-12-18
+sorted_set	count_scan_small	3819	2e7	2000	setprobe:10	2026-12-18
+set	any_full_scan_NOT_promoted	8428	2e7	200000	setprobe:7	2026-12-18

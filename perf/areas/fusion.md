@@ -410,3 +410,11 @@ Promotion is now applied for the FOLD sink only (`promotesBareFold`):
 What is left IS the copy (~3.5 ns an element: one walk of the trie plus the array).
 Open: the other sinks over these three with a real callback (`any`, `all`, `count`,
 `find`, `reduce`) still use the native walk.
+
+**`count` too (same evening).** A count always scans everything, so it takes the same
+promotion: set 9 615 → **3 325** ps/elem, sorted set 8 140 → **3 874** (200 000); at
+2 000 elements 8 478 → 2 014 and 4 016 → 3 819. `any` / `all` / `none` / `find` are
+deliberately left on the native walk — they can stop at the first element (`set::all`
+exiting at once: 14 µs over 200 000) and a copy up front would cost ~700 µs. A full
+`any` scan over a set is therefore still 8 400 ps/elem; closing that needs a walk that
+copies in chunks.

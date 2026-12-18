@@ -1622,7 +1622,14 @@ object ChainCanonicalizer {
                 val srcInner = src ?: return null
                 val pLambda = asMakeLambda(p) ?: return null
                 val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
-                val effectiveSource = promoteOpaqueSource(source, node.ownerKind, stages.isNotEmpty()) ?: return null
+                // A COUNT ALWAYS SCANS EVERYTHING, like a fold, so a bare set, sorted set
+                // or deque is promoted for it too (see `promotesBareFold`). `any`, `all`,
+                // `none` and `find` are deliberately NOT: they can stop at the first
+                // element, and a copy made up front would turn that into O(n) — `set::all`
+                // exiting at once measured 13.7 µs over 200 000 elements, a copy alone
+                // ~700.
+                val effectiveSource = promoteOpaqueSource(source, node.ownerKind,
+                    stages.isNotEmpty() || promotesBareFold(node.ownerKind)) ?: return null
                 // The sink's own predicate is applied LAST, after every peeled
                 // stage, so under the outer-to-inner convention it goes FIRST.
                 // Appending it made it the innermost stage and it filtered the

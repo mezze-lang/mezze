@@ -169,4 +169,43 @@ class BareCollectionFoldTest {
             ),
         )
     }
+
+    @Test
+    fun `count over a set, a sorted set and a deque`() {
+        // evens in 0..19 = 10; >= 15 in 0..19 = 5; x * x > 10 in [1, 2, 3, 4, 5, 4] = 3
+        assertEquals(
+            100503L,
+            run(
+                """
+                let main = {} -> do
+                  let s = set::from_seq { xs = seq::range { start = 0, end = 20 } }
+                  let ss = sorted_set::from_seq { xs = seq::range { start = 0, end = 20 } }
+                  let d = deque::from_seq { xs = [1, 2, 3, 4, 5, 4] }
+                  let a = set::count { s = s, p = { val } -> val % 2 == 0 }
+                  let b = sorted_set::count { s = ss, p = { val } -> val >= 15 }
+                  let c = deque::count { d = d, p = { x } -> x * x > 10 }
+                  a * 10000 + b * 100 + c
+                main {}
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `count over a set of strings and over an empty set`() {
+        assertEquals(
+            20L,
+            run(
+                """
+                let main = {} -> do
+                  let s = set::from_seq { xs = ["a", "bb", "cc", "a"] }
+                  let e = set::from_seq { xs = seq::range { start = 0, end = 0 } }
+                  let a = set::count { s = s, p = { val } -> val != "a" }
+                  let b = set::count { s = e, p = { val } -> val >= 0 }
+                  a * 10 + b
+                main {}
+                """,
+            ),
+        )
+    }
 }

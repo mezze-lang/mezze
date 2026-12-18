@@ -65,7 +65,7 @@
 
 `collect_list`, `collect_seq`, `contains_with_evidence`, `equals`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_seq_with_evidence`, `from_sorted_set`, `group_by`, `insert_all`, `insert_with_evidence`, `is_disjoint`, `is_empty`, `is_subset`, `is_superset`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `reduce`, `remove`, `remove_all`, `remove_with_evidence`, `singleton`, `sum_float`, `to_list`, `to_sorted_set`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (8)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -73,6 +73,9 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `set::any_full_scan_NOT_promoted` | 8 428 | setprobe:7 |
+| `set::count_scan` | 3 325 | setprobe:8 |
+| `set::count_scan_small` | 2 014 | setprobe:8 |
 | `set::fold_elem` | 2 253 | collfold |
 | `set::fold_max` | 4 404 | collfold:35 |
 | `set::fold_real` | 3 579 | collfold:11 |
