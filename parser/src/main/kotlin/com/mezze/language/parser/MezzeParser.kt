@@ -1184,7 +1184,14 @@ class ParseException(
     val length: Int = 1,
     val code: com.mezze.language.parsedast.diagnostics.ErrorCode =
         com.mezze.language.parsedast.diagnostics.ErrorCode.UNCATEGORIZED,
-    val hints: List<String> = emptyList()
+    val hints: List<String> = emptyList(),
+    /**
+     * Further spans with what to say at each — "the `(` opened here" — drawn in the
+     * code frame beside the error's own place ([com.mezze.language.parsedast.diagnostics.Label]).
+     */
+    val labels: List<com.mezze.language.parsedast.diagnostics.Label> = emptyList(),
+    /** Fixes; a [com.mezze.language.parsedast.diagnostics.FixHint.Suggestion] prints as `help:` with its code. */
+    val fixHints: List<com.mezze.language.parsedast.diagnostics.FixHint> = emptyList(),
 ) : Exception(formatParseError(errorMessage, position, line, column, sourceCode, file, length, hints)) {
 
     companion object {

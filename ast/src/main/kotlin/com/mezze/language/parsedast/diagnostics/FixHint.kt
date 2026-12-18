@@ -132,4 +132,52 @@ sealed class FixHint {
         override val loc: Loc,
         val methods: List<String>,
     ) : FixHint()
+
+    /**
+     * A fix written as code: [edits], applied together, with [message] saying
+     * what they do. Most fixes are one edit — new text in place of the text at
+     * a span (or before / after it) — made with the
+     * `Suggestion(loc, newText, message)` constructor; a fix that also needs,
+     * say, an import adds that edit with [and].
+     *
+     * The one fix every consumer shows the same way:
+     * - `mez check` prints it as Rust prints a suggestion — `help: <message>`,
+     *   then the line(s) as they would read with the fix, the new code marked
+     *   `~` (replaced) or `+` (inserted), a deletion `-`;
+     * - `mez check --json` writes it under `fixes` as its exact edits;
+     * - the LSP offers it as one quick fix titled [message].
+     *
+     * Use it whenever the fix is knowable as text: a corrected spelling, a
+     * conversion (`int::from_str { s = n }`), a missing field, an import line.
+     * Write [message] as advice, lowercase, without the code itself — the code
+     * is shown below it: "pass it as `name`", "parse the text as a number".
+     * The edits must leave code the user can keep: code that checks.
+     */
+    data class Suggestion(
+        val message: String,
+        val edits: List<Edit>,
+    ) : FixHint() {
+        /** One edit: [newText] at [loc], per [at]. */
+        constructor(loc: Loc, newText: String, message: String, at: Placement = Placement.REPLACE) :
+            this(message, listOf(Edit(loc, newText, at)))
+
+        /** Where the fix is: its first edit's span. */
+        override val loc: Loc get() = edits.first().loc
+
+        /** This fix with [edit] made too — an import the new code needs, say. */
+        fun and(edit: Edit): Suggestion = copy(edits = edits + edit)
+    }
+
+    /** [newText] put at [loc]: in place of it, or just before or after it ([at]). A [Loc]'s span, inclusive. */
+    data class Edit(val loc: Loc, val newText: String, val at: Placement = Placement.REPLACE)
+
+    /** Where an [Edit]'s text goes relative to its span. */
+    enum class Placement {
+        /** In place of the span. An empty text deletes it. */
+        REPLACE,
+        /** Just before the span's first character. */
+        BEFORE,
+        /** Just after the span's last character. */
+        AFTER,
+    }
 }

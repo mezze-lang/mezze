@@ -121,7 +121,7 @@ object CoreRun {
         }
         return CoreResult.Rejected(Rejection(found.map { e ->
             com.mezze.language.typechecker.TypeChecker.TypeCheckError(
-                phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints,
+                phase = "Type Checking", message = e.message, loc = e.loc, errorType = e.errorType, metadata = e.metadata, code = e.code, hints = e.hints, fixHints = e.fixHints, labels = e.labels,
             )
         }, emptyList(), emptyList(), emptyList(), emptyList(), rejection.partial, rejection.expectedTypeAt))
     }

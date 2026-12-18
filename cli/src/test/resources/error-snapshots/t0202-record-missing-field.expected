@@ -3,7 +3,7 @@ error[T0202]: Type annotation mismatch: record is missing field(s) age required 
    |
  1 | type Person = { name: Str, age: Int }
  2 | let alice: Person = { name = "Alice" }
-                         ^^^^^^^^^^^^^^^^^^
+   |                     ^^^^^^^^^^^^^^^^^^
  3 | 
    |
 

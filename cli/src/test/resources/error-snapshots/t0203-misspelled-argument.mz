@@ -1,0 +1,2 @@
+let greet = { name } -> "hi ${name}"
+pub let main = {} -> greet { nmae = "x" }

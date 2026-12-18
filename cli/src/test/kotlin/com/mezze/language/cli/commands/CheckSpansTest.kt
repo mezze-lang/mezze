@@ -83,11 +83,11 @@ class CheckSpansTest {
         fun under(shown: String): String =
             lines.indices.firstOrNull { lines[it] == shown && lines.getOrNull(it + 1)?.contains('^') == true }
                 ?.let { lines[it + 1] } ?: "no underline under <<$shown>> in:\n$out"
-        assertEquals("                                      ^^^", under(" 3 | let u = { s = \"é😀\", n = f { a = \"s\" } }"))
-        assertEquals("                         ^^^", under(" 4 |     let t = f { a = \"s\" }"))
-        assertEquals("                  ^^^^^^^^^^", under(" 5 | let m: Int = match 1 is"))
-        assertEquals("       ^^^^^^^^", under(" 7 |   _ -> \"b\""))
-        assertEquals("                     ^", under(" 2 | let x = f { a = y }"))
+        assertEquals("   |                                  ^^^", under(" 3 | let u = { s = \"é😀\", n = f { a = \"s\" } }"))
+        assertEquals("   |                     ^^^", under(" 4 |     let t = f { a = \"s\" }"))
+        assertEquals("   |              ^^^^^^^^^^", under(" 5 | let m: Int = match 1 is"))
+        assertEquals("   |   ^^^^^^^^", under(" 7 |   _ -> \"b\""))
+        assertEquals("   |                 ^", under(" 2 | let x = f { a = y }"))
     }
 
     /**

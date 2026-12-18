@@ -2,6 +2,8 @@ package com.mezze.language.langservice.printing
 
 import com.mezze.language.parsedast.Loc
 import com.mezze.language.parsedast.diagnostics.ErrorCode
+import com.mezze.language.parsedast.diagnostics.FixHint
+import com.mezze.language.parsedast.diagnostics.Label
 import com.mezze.language.parsedast.diagnostics.display
 import com.mezze.language.typechecker.*
 import com.mezze.language.typechecker.module.ModuleError
@@ -47,39 +49,23 @@ object ErrorFormatter {
         for (hint in warning.hints) appendLine("  = hint: $hint")
     }.trim()
 
-        fun format(
+    /**
+     * A check result's diagnostic against [sourceCode] (the text of the file its
+     * `loc` is in): headline, where, the code frame with its labels, hints, fixes.
+     * A label in another file is shown from that file when [sourceOf] can read it.
+     */
+    fun format(
         error: TypeChecker.TypeCheckError,
         sourceCode: String? = null,
-        colorize: Boolean = false
+        colorize: Boolean = false,
+        sourceOf: (String) -> String? = { null },
     ): String {
-        return buildString {
-            val migratedCode = error.code.takeIf {
-                it != ErrorCode.UNCATEGORIZED
-            }
-            val bracket = if (migratedCode != null) {
-                "[${migratedCode.display()}]"
-            } else {
-                "[${error.phase}]"
-            }
-            appendLine(errorHead("error$bracket: ${error.message}"))
-
-            // Bind to a local: `loc` is a nullable public property on a type in
-            // another module (:typechecker), so Kotlin won't smart-cast it after
-            // the null check across the module boundary.
-            val loc = error.loc
-            if (loc != null) {
-                val fileInfo = loc.file.ifEmpty { "<input>" }
-                appendLine("  --> $fileInfo:${loc.startLine}:${loc.startCol}")
-            }
-
-            if (sourceCode != null && loc != null) {
-                append(SourceContext.formatCodeSnippet(sourceCode, loc))
-            }
-
-            for (hint in error.hints) {
-                appendLine("  = hint: $hint")
-            }
-        }.trim()
+        val migratedCode = error.code.takeIf { it != ErrorCode.UNCATEGORIZED }
+        val bracket = if (migratedCode != null) "[${migratedCode.display()}]" else "[${error.phase}]"
+        return render(
+            "error$bracket: ${error.message}", error.loc, error.allLabels(), error.hints, error.fixHints,
+            sourceCode, sourceOf, { it }, style(colorize),
+        )
     }
 
     /**
@@ -98,10 +84,14 @@ object ErrorFormatter {
         }
         val own = error.origin == null
         val loc = error.loc
-        return format(
-            TypeCheckError(error.message, loc?.let { if (own) it else it.copy(file = displayPath(it.file)) }, error.errorType, error.metadata, error.code, error.hints),
+        val migratedCode = error.code.takeIf { it != ErrorCode.UNCATEGORIZED }
+        return render(
+            "error${migratedCode?.let { "[${it.display()}]" } ?: codeSlot(error.errorType)}: ${error.message}",
+            loc, error.allLabels(), error.hints, error.fixHints,
             if (own || loc == null) sourceCode else read(loc.file),
-            related = error.related.map { it.copy(file = displayPath(it.file)) to read(it.file) },
+            ::read,
+            { file -> if (own && file == loc?.file) file else displayPath(file) },
+            style(false),
         )
     }
 
@@ -114,80 +104,123 @@ object ErrorFormatter {
         file
     }
 
-        fun format(
+    /**
+     * A diagnostic thrown as a [TypeCheckError] against [sourceCode] (the text of
+     * the file its `loc` is in): headline, where, the code frame with its labels,
+     * hints, fixes. [related] are further unlabelled places, each with its file's
+     * text when known; a label in another file is read through [sourceOf].
+     */
+    fun format(
         error: TypeCheckError,
         sourceCode: String? = null,
         colorize: Boolean = false,
         /** Further places the diagnostic is about, each with its file's text when known. */
         related: List<Pair<Loc, String?>> = emptyList(),
+        sourceOf: (String) -> String? = { null },
     ): String {
-        return buildString {
-            val migratedCode = error.code.takeIf {
-                it != ErrorCode.UNCATEGORIZED
-            }
-            val codeSlot = when {
-                migratedCode != null -> "[${migratedCode.display()}]"
-                error.errorType == ErrorType.GENERAL -> ""
-                else -> {
-                    val human = error.errorType.name.split('_').joinToString(" ") {
-                        it.lowercase().replaceFirstChar { c -> c.uppercase() }
-                    }
-                    "[$human]"
-                }
-            }
-            appendLine(errorHead("error$codeSlot: ${error.message}"))
-
-            val location = error.loc
-            if (location != null) {
-                val fileInfo = location.file.ifEmpty { "<input>" }
-                appendLine("  --> $fileInfo:${location.startLine}:${location.startCol}")
-            }
-
-            if (sourceCode != null && location != null) {
-                append(SourceContext.formatCodeSnippet(sourceCode, location))
-            }
-
-            for ((at, text) in related) {
-                appendLine("  --> ${at.file.ifEmpty { "<input>" }}:${at.startLine}:${at.startCol}")
-                if (text != null) append(SourceContext.formatCodeSnippet(text, at))
-            }
-
-            for (hint in error.hints) {
-                appendLine("  = hint: $hint")
-            }
-        }.trim()
+        val migratedCode = error.code.takeIf { it != ErrorCode.UNCATEGORIZED }
+        val texts = related.associate { (at, text) -> at.file to text }
+        return render(
+            "error${migratedCode?.let { "[${it.display()}]" } ?: codeSlot(error.errorType)}: ${error.message}",
+            error.loc, error.labels + related.map { Label(it.first) }, error.hints, error.fixHints,
+            sourceCode, { texts[it] ?: sourceOf(it) }, { it }, style(colorize),
+        )
     }
 
-        fun formatDiagnostic(
+    /** The bracket after `error` of a diagnostic without a code: its kind, unless that is GENERAL. */
+    private fun codeSlot(errorType: ErrorType): String = if (errorType == ErrorType.GENERAL) "" else
+        "[" + errorType.name.split('_').joinToString(" ") { it.lowercase().replaceFirstChar { c -> c.uppercase() } } + "]"
+
+    internal fun style(colorize: Boolean) = if (colorize || useColor) SourceContext.Style.ERROR else SourceContext.Style.PLAIN
+
+    /**
+     * The one layout of every diagnostic with a place, Rust's:
+     *
+     *     error[T0201]: <headline>
+     *       --> file:line:col
+     *        |
+     *      5 |   let n = "4"
+     *        |           --- secondary label
+     *      6 |   f { x = n }
+     *        |           ^ primary label
+     *        |
+     *       --> other.mz:3:3          (a label in another file: a frame of its own)
+     *        |
+     *        ...
+     *       = hint: <prose hint>
+     *     help: <a fix's message>
+     *        |
+     *      6 |   f { x = int::from_str { s = n } }
+     *        |           ~~~~~~~~~~~~~~~~~~~~~~~
+     *
+     * [loc] is the primary span, underlined `^` whether or not a primary label
+     * says something at it. A frame needs its file's text: [source] for [loc]'s
+     * file, [sourceOf] for any other; without it the `-->` line stands alone.
+     * [display] is how a file is named in a `-->` line. Only a
+     * [FixHint.Suggestion] is printed; the other fixes are an editor's.
+     */
+    internal fun render(
+        headline: String,
+        loc: Loc?,
+        labels: List<Label>,
+        hints: List<String>,
+        fixHints: List<FixHint>,
+        source: String?,
+        sourceOf: (String) -> String?,
+        display: (String) -> String,
+        style: SourceContext.Style,
+        /** The place the `-->` line names, when not [loc]: a parse error's own, beside its "end of file" span. */
+        arrow: Loc? = loc,
+    ): String = buildString {
+        appendLine(errorHead(headline))
+        val home = loc?.file
+        fun inHome(at: Loc) = home == null || at.file == home || at.file.isEmpty()
+        fun textOf(file: String): String? = if (home != null && file == home) source else sourceOf(file)
+        fun lines(text: String) = SourceContext.Lines.of(SourceContext.linesOf(text))
+        // A file under the working directory is named from it, whoever reported it: parse, type and import errors alike.
+        fun where(at: Loc) = "  --> ${displayPath(display(at.file)).ifEmpty { "<input>" }}:${at.startLine}:${at.startCol}"
+        if (loc != null) {
+            appendLine(where(arrow ?: loc))
+            if (source != null) {
+                val own = labels.filter { inHome(it.loc) }
+                val primary = if (own.any { it.primary && it.loc == loc }) emptyList() else listOf(Label.primary(loc))
+                append(SourceContext.formatFrame(lines(source), primary + own, style = style))
+            }
+        }
+        // Each other file's labels: a frame of their own, in the order they are first met.
+        for ((file, theirs) in labels.filterNot { loc != null && inHome(it.loc) }.groupBy { it.loc.file }) {
+            appendLine(where(theirs.first().loc))
+            val text = textOf(file) ?: continue
+            append(SourceContext.formatFrame(lines(text), theirs, contextLines = 0, style = style))
+        }
+        for (hint in hints) appendLine("  = hint: $hint")
+        for (fix in fixHints.filterIsInstance<FixHint.Suggestion>()) {
+            val text = if (loc != null && inHome(fix.loc)) source else textOf(fix.loc.file)
+            // The edits in the fix's own file; an edit elsewhere is an editor's to make.
+            val here = fix.edits.filter { it.loc.file == fix.loc.file || it.loc.file.isEmpty() }
+            val shown = text?.let { SourceContext.formatSuggestion(lines(it), here, style) }.orEmpty()
+            if (shown.isEmpty()) appendLine("${style.help("help")}: ${fix.message}: `${fix.edits.first().newText}`")
+            else {
+                appendLine("${style.help("help")}: ${fix.message}")
+                append(shown)
+            }
+        }
+    }.trim()
+
+    /**
+     * A [com.mezze.language.parsedast.diagnostics.MezzeDiagnostic], in the layout
+     * of [render]: its labels in the frame, and each note as a secondary label at
+     * its place (in its own file's frame when [sourceOf] can read that file).
+     */
+    fun formatDiagnostic(
         diag: com.mezze.language.parsedast.diagnostics.MezzeDiagnostic,
         sourceCode: String? = null,
-    ): String = buildString {
-        val codeStr = diag.code.display()
-        appendLine(errorHead("error[$codeStr]: ${diag.message}"))
-
-        val loc = diag.loc
-        val fileInfo = loc.file.ifEmpty { "<input>" }
-        appendLine("  --> $fileInfo:${loc.startLine}:${loc.startCol}")
-
-        if (sourceCode != null) {
-            append(SourceContext.formatCodeSnippet(sourceCode, loc))
-        }
-
-        if (diag.hints.isNotEmpty() || diag.notes.isNotEmpty()) {
-            for (hint in diag.hints) {
-                appendLine("  = hint: $hint")
-            }
-            for (note in diag.notes) {
-                val sameFile = note.loc.file == loc.file
-                val locStr = if (sameFile) {
-                    ":${note.loc.startLine}:${note.loc.startCol}"
-                } else {
-                    "${note.loc.file}:${note.loc.startLine}:${note.loc.startCol}"
-                }
-                appendLine("  = note: ${note.message} ($locStr)")
-            }
-        }
-    }.trimEnd()
+        sourceOf: (String) -> String? = { null },
+    ): String = render(
+        "error[${diag.code.display()}]: ${diag.message}", diag.loc,
+        diag.labels + diag.notes.map { Label.secondary(it.loc, it.message) }, diag.hints, diag.fixHints,
+        sourceCode, sourceOf, { it }, style(false),
+    )
 
         fun formatModuleError(error: ModuleError): String {
         return when (error) {
@@ -216,7 +249,7 @@ object ErrorFormatter {
         appendLine(errorHead("error[${error.code.display()}]: ${error.message}"))
 
         if (loc != null) {
-            val fileInfo = loc.file.ifEmpty { "<input>" }
+            val fileInfo = displayPath(loc.file).ifEmpty { "<input>" }
             appendLine("  --> $fileInfo:${loc.startLine}:${loc.startCol}")
 
             if (loc.file.isNotEmpty()) {

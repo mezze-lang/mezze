@@ -4291,6 +4291,67 @@ class LspFeaturesTest {
     }
 
     /** Open a single-file project and return (uri, source). */
+    // ===== Labels and fixes as code ======================================
+    //
+    // What `mez check` draws as `---` under the code, the editor lists as the
+    // diagnostic's related information; what it prints as `help:` with code,
+    // the editor offers as a quick fix making exactly those edits.
+
+    @Test
+    fun `a duplicate's first declaration is its related information, in this document`() {
+        val (uri, _) = openSingleFile("let x = 1\nlet x = 2\npub let main = {} -> x")
+        val d = client.awaitDiagnostics(uri, 10_000)?.diagnostics?.firstOrNull { it.code?.left == "V0701" }
+            ?: fail("expected the V0701 diagnostic")
+        assertEquals(Range(Position(1, 4), Position(1, 5)), d.range)
+        val related = d.relatedInformation ?: fail("expected related information on ${d.message}")
+        val first = related.firstOrNull { it.message == "`x` is first declared here" }
+            ?: fail("expected the first declaration, got: ${related.map { it.message }}")
+        assertEquals(uri, first.location.uri)
+        assertEquals(Range(Position(0, 4), Position(0, 5)), first.location.range)
+    }
+
+    @Test
+    fun `a misspelled argument's fix is a quick fix writing the name the function takes`() {
+        val (uri, _) = openSingleFile("let greet = { name } -> \"hi \${name}\"\npub let main = {} -> greet { nmae = \"x\" }")
+        val d = client.awaitDiagnostics(uri, 10_000)?.diagnostics?.firstOrNull { it.code?.left == "T0203" }
+            ?: fail("expected the T0203 diagnostic")
+        val actions = server.textDocumentService.codeAction(CodeActionParams().apply {
+            textDocument = TextDocumentIdentifier(uri)
+            range = d.range
+            context = CodeActionContext(listOf(d))
+        }).get(5, TimeUnit.SECONDS) ?: emptyList()
+        val fix = actions.mapNotNull { if (it.isRight) it.right else null }.firstOrNull { it.title == "Pass it as `name`" }
+            ?: fail("expected 'Pass it as `name`', got: ${actions.mapNotNull { if (it.isRight) it.right.title else null }}")
+        assertEquals(listOf(TextEdit(Range(Position(1, 29), Position(1, 33)), "name")), fix.edit?.changes?.get(uri))
+    }
+
+    @Test
+    fun `an operator fault through a call relates where the value is made and where it is used, and fixes with its import`() {
+        val (uri, _) = openSingleFile(
+            "let price = { qty } -> do\n  let unit = 3\n  unit * qty\npub let main = {} -> do\n  let n = \"4\"\n  let total = price { qty = n }\n  total",
+        )
+        val d = client.awaitDiagnostics(uri, 10_000)?.diagnostics?.firstOrNull { it.code?.left == "V0402" }
+            ?: fail("expected the V0402 diagnostic")
+        assertEquals(Range(Position(5, 28), Position(5, 29)), d.range)
+        val related = d.relatedInformation?.associate { it.message to it.location.range } ?: fail("expected related information")
+        assertEquals(Range(Position(4, 10), Position(4, 13)), related["`n` is Str here"], "$related")
+        assertEquals(Range(Position(2, 2), Position(2, 12)), related["here `Int * …` takes Float, Int or Nat on the right"], "$related")
+        val actions = server.textDocumentService.codeAction(CodeActionParams().apply {
+            textDocument = TextDocumentIdentifier(uri)
+            range = d.range
+            context = CodeActionContext(listOf(d))
+        }).get(5, TimeUnit.SECONDS) ?: emptyList()
+        val fix = actions.mapNotNull { if (it.isRight) it.right else null }.firstOrNull { it.title.startsWith("If `n` holds a number") }
+            ?: fail("expected the parse fix, got: ${actions.mapNotNull { if (it.isRight) it.right.title else null }}")
+        assertEquals(
+            listOf(
+                TextEdit(Range(Position(5, 28), Position(5, 29)), "int::from_str { s = n }.get_or { def = 0 }"),
+                TextEdit(Range(Position(0, 0), Position(0, 0)), "use std::int\n"),
+            ),
+            fix.edit?.changes?.get(uri),
+        )
+    }
+
     private fun openSingleFile(source: String): Pair<String, String> {
         val ws = mkProject("app.mz" to source)
         openProject(ws)

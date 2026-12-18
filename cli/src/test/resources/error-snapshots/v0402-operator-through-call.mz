@@ -1,0 +1,7 @@
+let price = { qty } -> do
+  let unit = 3
+  unit * qty
+pub let main = {} -> do
+  let n = "4"
+  let total = price { qty = n }
+  total

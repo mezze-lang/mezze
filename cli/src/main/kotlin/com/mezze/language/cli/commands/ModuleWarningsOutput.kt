@@ -177,7 +177,8 @@ internal object ModuleWarningsOutput {
             out.add(NL)
             if (n == errorLine) {
                 val underline = if (c.startLine == c.endLine && c.endCol >= c.startCol) c.endCol - c.startCol + 1 else 1
-                out.spaces(width + 4)
+                // Under the gutter, as SourceContext.formatFrame draws an underline: `   | ^^^`.
+                out.spaces(width + 2); out.add('|'.code); out.add(' '.code)
                 out.spaces(maxOf(0, visual - 1))
                 repeat(maxOf(1, underline)) { out.add('^'.code) }
                 out.add(NL)

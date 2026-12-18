@@ -461,4 +461,39 @@ class JsonDiagnosticFormatterTest {
         val bare = JsonDiagnosticFormatter.render(JsonDiagnosticFormatter.errors(null, null, listOf(DiagnosticJson(Severity.ERROR, message = "x"))))
         assertFalse(bare.contains("\"fixes\""), bare)
     }
+
+    @Test
+    fun `labels are written with their exact spans, what they say, and which is primary`() {
+        val at = Loc("f.mz", 6, 29, 6, 29)
+        val labels = listOf(
+            com.mezze.language.parsedast.diagnostics.Label.primary(at, "`price` uses `qty` with `*`"),
+            com.mezze.language.parsedast.diagnostics.Label.secondary(Loc("f.mz", 5, 11, 5, 13), "`n` is Str here"),
+        )
+        val obj = parseJson(JsonDiagnosticFormatter.render(JsonDiagnosticFormatter.errors("f.mz", null, listOf(
+            JsonDiagnosticFormatter.fromTypeCheckError(TypeCheckError("m", at, labels = labels)),
+            JsonDiagnosticFormatter.fromTypeCheckError(com.mezze.language.typechecker.TypeChecker.TypeCheckError("Check", "m", at, labels = labels)),
+        ))))
+        for (d in obj["diagnostics"] as JsonArray) assertEquals(
+            """[{"location":{"file":"f.mz","startLine":6,"startCol":29,"endLine":6,"endCol":29},"message":"`price` uses `qty` with `*`","primary":true},""" +
+                """{"location":{"file":"f.mz","startLine":5,"startCol":11,"endLine":5,"endCol":13},"message":"`n` is Str here","primary":false}]""",
+            (d as JsonObject)["labels"].toString(),
+        )
+        // None: no `labels` key.
+        assertFalse(JsonDiagnosticFormatter.render(JsonDiagnosticFormatter.errors(null, null, listOf(
+            JsonDiagnosticFormatter.fromTypeCheckError(TypeCheckError("m", at))))).contains("\"labels\""))
+    }
+
+    @Test
+    fun `a suggestion's edits are its fix, made together, each exact`() {
+        val at = Loc("f.mz", 6, 29, 6, 29)
+        val fix = FixHint.Suggestion(at, "int::from_str { s = n }", "parse it")
+            .and(FixHint.Edit(Loc("f.mz", 1, 1, 1, 1), "use std::int\n", FixHint.Placement.BEFORE))
+            .and(FixHint.Edit(Loc("f.mz", 2, 3, 2, 5), ";", FixHint.Placement.AFTER))
+        assertEquals(listOf("parse it: 6:29-6:30 'int::from_str { s = n }' + 1:1-1:1 'use std::int\n' + 2:6-2:6 ';'"),
+            edits(TypeCheckError("m", at, fixHints = listOf(fix))))
+        val d = JsonDiagnosticFormatter.fromTypeCheckError(TypeCheckError("m", at, fixHints = listOf(fix)))
+        val hint = d.fixHints.single() as FixHintJson.Suggestion
+        assertEquals("parse it", hint.message)
+        assertEquals(d.fixes.single().edits, hint.edits)
+    }
 }

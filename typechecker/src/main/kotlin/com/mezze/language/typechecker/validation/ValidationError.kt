@@ -22,6 +22,10 @@ sealed interface ValidationError {
     val fixHints: List<FixHint>
         get() = emptyList()
 
+    /** Spans with what to say at each — see [com.mezze.language.parsedast.diagnostics.Label]. */
+    val labels: List<com.mezze.language.parsedast.diagnostics.Label>
+        get() = emptyList()
+
     /**
      * A cycle of pure type aliases: `type Loop = Loop`, or `type A = B` with
      * `type B = A`.

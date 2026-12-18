@@ -4,7 +4,7 @@ error[T0201]: `x` must be Int, but this is Str
  1 | let greet: { x: Int } -> Str = { x } -> "hi"
  2 | 
  3 | let main = {} -> greet { x = "dasd" }
-                                  ^^^^^^
+   |                              ^^^^^^
  4 | 
    |
   = hint: `greet` takes `x` as Int

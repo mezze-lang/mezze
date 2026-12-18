@@ -95,6 +95,7 @@ class MezzeDiagnosticTest {
             notes = listOf(DiagnosticNote(message = "previous declaration was here", loc = firstLoc)),
         )
         val out = ErrorFormatter.formatDiagnostic(diag, source)
-        assertTrue("= note: previous declaration was here" in out, "note missing, got:\n$out")
+        // A note at a place is a secondary label there, in the frame.
+        assertTrue("   |     - previous declaration was here" in out, "note missing, got:\n$out")
     }
 }

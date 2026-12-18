@@ -1,9 +1,10 @@
 error[V0701]: Duplicate variable declaration: 'x' is already defined in this scope
-  --> v0701-duplicate-decl.mz:2:9
+  --> v0701-duplicate-decl.mz:2:5
    |
  1 | let x = 1
+   |     - `x` is first declared here
  2 | let x = 2
-             ^
+   |     ^ `x` declared again here
  3 | 
    |
 

@@ -1,0 +1,14 @@
+error[V0701]: Duplicate type declaration: type 'Color' is already declared
+  --> v0701-duplicate-type.mz:2:1
+   |
+ 1 | type Color = |Red, Green|
+   | ------------------------- `Color` is first declared here
+ 2 | type Color = |Blue|
+   | ^^^^^^^^^^^^^^^^^^^
+ 3 | pub let main = {} -> 1
+ 4 | 
+   |
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `mez --explain V0701`.

@@ -1,0 +1,25 @@
+error[V0402]: Cannot use '*' on Int and Str
+  --> v0402-operator-through-call.mz:6:29
+   |
+ 3 |   unit * qty
+   |   ---------- here `Int * …` takes Float, Int or Nat on the right
+ 4 | pub let main = {} -> do
+ 5 |   let n = "4"
+   |           --- `n` is Str here
+ 6 |   let total = price { qty = n }
+   |                             ^ `price` uses `qty` with `*`
+ 7 |   total
+ 8 | 
+   |
+help: if `n` holds a number, parse it (here 0 when it does not)
+   |
+ 1 | use std::int
+   | ++++++++++++
+ 2 | let price = { qty } -> do
+   ...
+ 7 |   let total = price { qty = int::from_str { s = n }.get_or { def = 0 } }
+   |                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `mez --explain V0402`.

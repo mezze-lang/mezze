@@ -1,0 +1,17 @@
+error[T0203]: `greet` takes `name`, not `nmae`
+  --> t0203-misspelled-argument.mz:2:30
+   |
+ 1 | let greet = { name } -> "hi ${name}"
+ 2 | pub let main = {} -> greet { nmae = "x" }
+   |                              ^^^^
+ 3 | 
+   |
+  = hint: `greet` takes `name`
+help: pass it as `name`
+   |
+ 2 | pub let main = {} -> greet { name = "x" }
+   |                              ~~~~
+
+error: aborting due to 1 previous error
+
+For more information about this error, try `mez --explain T0203`.

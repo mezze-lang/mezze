@@ -3,6 +3,7 @@ package com.mezze.language.typechecker
 import com.mezze.language.parsedast.Loc
 import com.mezze.language.parsedast.diagnostics.ErrorCode
 import com.mezze.language.parsedast.diagnostics.FixHint
+import com.mezze.language.parsedast.diagnostics.Label
 
 class TypeCheckError(
     override val message: String,
@@ -11,9 +12,13 @@ class TypeCheckError(
     val metadata: Map<String, Any> = emptyMap(),
     /** Stable error code — see ErrorCode. */
     val code: ErrorCode = ErrorCode.UNCATEGORIZED,
-    /** Zero or more "what to do next" hints. */
+    /** Zero or more "what to do next" hints, in prose: each renders as `= hint: …`. */
     val hints: List<String> = emptyList(),
-        val fixHints: List<FixHint> = emptyList(),
+    /**
+     * Fixes as data: an editor's quick fixes, `mez check --json`'s `fixes`. A
+     * [FixHint.Suggestion] is also printed by `mez check` as `help:` with its code.
+     */
+    val fixHints: List<FixHint> = emptyList(),
     /**
      * The underlying throwable, when this diagnostic REPORTS one rather than
      * describing the program — an internal compiler failure (I0003). The CLI
@@ -38,6 +43,12 @@ class TypeCheckError(
      * this list.
      */
     val additional: List<TypeCheckError> = emptyList(),
+    /**
+     * Spans with what to say at each: where each side of a conflict came from,
+     * the first declaration of a duplicate. See [Label]. [loc] stays the primary
+     * span; these are drawn in its code frame (secondary `---`, primary `^^^`).
+     */
+    val labels: List<Label> = emptyList(),
 ) : Exception(message, cause) {
 
     /** This error and everything found alongside it, first one first. */

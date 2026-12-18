@@ -22,18 +22,21 @@ import com.mezze.language.parsedast.Loc
  *   so users can run `mez --explain T0042` for a long-form explanation,
  *   and LSP clients can keyed lookups for code actions.
  *
- * Rendering shape (see ErrorFormatter):
+ * Rendering shape (see ErrorFormatter), shared with parse and type errors:
  *
  *     error[T0201]: <message>
  *       --> file:line:col
  *        |
+ *      3 | <source line>
+ *        |   ---- <a secondary label, or a note at its place>
  *      4 | <source line>
- *        |       ^^^^^
+ *        |       ^^^^^ <the primary label's message, if any>
  *        |
- *        = hint: <hint 1>
- *        = hint: <hint 2>
- *        = note: <note message>
- *           --> file:line:col       (if note has a different loc)
+ *       = hint: <hint 1>
+ *     help: <a FixHint.Suggestion's message>
+ *        |
+ *      4 | <the line as the fix makes it>
+ *        |       ~~~~~
  */
 data class MezzeDiagnostic(
     /** Stable identifier — see [ErrorCode]. */
@@ -65,10 +68,15 @@ data class MezzeDiagnostic(
      * Not user-visible; LSP-only consumer for now.
      */
     val metadata: Map<String, Any> = emptyMap(),
+    /** Spans with what to say at each — see [Label]. Rendered in the code frame. */
+    val labels: List<Label> = emptyList(),
+    /** Fixes; a [FixHint.Suggestion] renders as `help:` with its code. */
+    val fixHints: List<FixHint> = emptyList(),
 )
 
 /**
- * A related-span annotation on a diagnostic. The note's [loc] is required,
+ * A related-span annotation on a diagnostic. Prefer a secondary [Label], which is
+ * shown in the code frame; a note is rendered as one. The note's [loc] is required,
  * matching the parent diagnostic's contract: if you don't have a real
  * location, don't make a note.
  */

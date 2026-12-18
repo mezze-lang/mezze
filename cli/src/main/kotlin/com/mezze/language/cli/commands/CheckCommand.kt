@@ -235,7 +235,7 @@ class CheckCommand {
                         }
                         if (parseResult.errors.isNotEmpty()) println()
                         for ((i, d) in entryErrors.withIndex()) { if (i > 0) println(); println(d.render(source)) }
-                        printExplainHint(entryErrors.map { it.code })
+                        printExplainHint(parseResult.errors.map { it.code } + entryErrors.map { it.code })
                         if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
                         println(CheckReport.summary(modulesRead(file), CheckReport.Counts(parseResult.errors.size + entryErrors.size, result.warnings.size, result.warnings.size)))
                         exit(if (parseResult.errors.isNotEmpty()) 3 else 4)
@@ -257,6 +257,8 @@ class CheckCommand {
                         // ParseErrorFormatter.formatAll already says it;
                         // exit non-zero so callers see a failure.
                         // A file with errors shows its warnings beside them.
+                        // A parse error is `--explain`ed as a type error is.
+                        printExplainHint(parseResult.errors.map { it.code })
                         println()
                         printWarnings(result.warnings, source)
                         println(CheckReport.summary(modulesRead(file), CheckReport.Counts(parseResult.errors.size, result.warnings.size, result.warnings.size)))
@@ -294,7 +296,7 @@ class CheckCommand {
                         kinds.merge(ErrorKind.SYNTAX, parseResult.errors.size, Int::plus)
                         println("($total errors: ${ErrorKind.breakdown(kinds)})")
                     }
-                    printExplainHint(result.errors.map { it.code })
+                    printExplainHint(parseResult.errors.map { it.code } + result.errors.map { it.code })
                     // A file with errors shows its warnings beside them.
                     if (result.warnings.isNotEmpty()) { println(); printWarnings(result.warnings, source) } else println()
                     val errors = parseResult.errors.size + result.errors.size
@@ -336,6 +338,7 @@ class CheckCommand {
             // Should be rare now (parseWithRecovery doesn't throw), but
             // keep as a safety net for unrecoverable lex errors.
             println(ParseErrorFormatter.format(e))
+            printExplainHint(listOf(e.code))
             exit(3)
         }
     }
@@ -776,6 +779,7 @@ class CheckCommand {
                 jsonExitWith(null, appConfig.name, JsonDiagnosticFormatter.fromParseException(e), exitCode = 3)
             }
             println(ParseErrorFormatter.format(e))
+            printExplainHint(listOf(e.code))
             exit(3)
         }
     }

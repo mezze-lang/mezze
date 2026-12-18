@@ -15,8 +15,8 @@ import kotlinx.serialization.json.jsonPrimitive
  * A warning's hints and fixes as its kept row holds them ([com.mezze.language.store.WarningRow.extra]), so a warning
  * `mez check` prints from the store says what a freshly checked one says, and an editor offers the same fixes.
  *
- * Only the fixes a warning gives are written ([FixHint.RemoveRange], [FixHint.Rename]); another kind is left out, as
- * a row cannot say what it would mean.
+ * Only the fixes a warning gives are written ([FixHint.RemoveRange], [FixHint.Rename], [FixHint.Suggestion]); another
+ * kind is left out, as a row cannot say what it would mean.
  */
 object WarningExtras {
     private val json = Json
@@ -49,6 +49,10 @@ object WarningExtras {
     private fun fix(h: FixHint): JsonObject? = when (h) {
         is FixHint.RemoveRange -> JsonObject(mapOf("k" to JsonPrimitive("remove"), "at" to loc(h.loc), "label" to JsonPrimitive(h.label)))
         is FixHint.Rename -> JsonObject(mapOf("k" to JsonPrimitive("rename"), "at" to loc(h.loc), "to" to JsonArray(h.candidates.map(::JsonPrimitive))))
+        is FixHint.Suggestion -> JsonObject(mapOf(
+            "k" to JsonPrimitive("suggest"), "at" to loc(h.loc), "m" to JsonPrimitive(h.message),
+            "e" to JsonArray(h.edits.map { e -> JsonArray(listOf(loc(e.loc), JsonPrimitive(e.newText), JsonPrimitive(e.at.name))) }),
+        ))
         else -> null
     }
 
@@ -57,6 +61,10 @@ object WarningExtras {
         return when (o["k"]?.jsonPrimitive?.content) {
             "remove" -> FixHint.RemoveRange(at, o["label"]!!.jsonPrimitive.content)
             "rename" -> FixHint.Rename(at, o["to"]!!.jsonArray.map { it.jsonPrimitive.content })
+            "suggest" -> FixHint.Suggestion(o["m"]!!.jsonPrimitive.content, o["e"]!!.jsonArray.map { e ->
+                val (l, text, p) = e.jsonArray
+                FixHint.Edit(unloc(l.jsonArray), text.jsonPrimitive.content, FixHint.Placement.valueOf(p.jsonPrimitive.content))
+            })
             else -> null
         }
     }

@@ -3,7 +3,7 @@ error[T0201]: `r` has a field `y` that `take` does not take
    |
  1 | let take = { r: { x: Int } } -> r.x
  2 | let go = {} -> take { r = { x = 1, y = 2 } }
-                                        ^^^^^
+   |                                    ^^^^^
  3 | 
    |
   = hint: `take` takes `r` as exactly { x: Int }

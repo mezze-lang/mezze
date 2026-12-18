@@ -890,18 +890,25 @@ object DuplicateDeclarationValidator {
             }
         }
 
-        val declaredVariables = mutableSetOf<String>()
+        // Each name declared so far, and where: the name itself when the `let` binds it alone, else its value.
+        val declaredVariables = mutableMapOf<String, Loc>()
 
         for (item in module.decls.filterIsInstance<ParsedLetDecl>()) {
             val boundNames = item.pattern.extractBindings()
+            val at = (item.pattern as? ParsedVariablePattern)?.loc ?: item.value.loc
 
             for (name in boundNames) {
                 rejectReservedName(name, item.value.loc)
-                if (name in declaredVariables) {
+                val first = declaredVariables[name]
+                if (first != null) {
                     throw TypeCheckError(
                         "Duplicate variable declaration: '$name' is already defined in this scope",
-                        item.value.loc,
+                        at,
                         code = ErrorCode.V0701_DUPLICATE_DECLARATION,
+                        labels = listOf(
+                            com.mezze.language.parsedast.diagnostics.Label.primary(at, "`$name` declared again here"),
+                            com.mezze.language.parsedast.diagnostics.Label.secondary(first, "`$name` is first declared here"),
+                        ),
                     )
                 }
                 if (name in performerNames) {
@@ -920,7 +927,7 @@ object DuplicateDeclarationValidator {
                         code = ErrorCode.V0701_DUPLICATE_DECLARATION,
                     )
                 }
-                declaredVariables.add(name)
+                declaredVariables[name] = at
             }
         }
 
@@ -936,10 +943,14 @@ object DuplicateDeclarationValidator {
         code: ErrorCode,
         message: (String) -> String
     ) {
-        val seen = mutableSetOf<String>()
+        val seen = mutableMapOf<String, Loc>()
         for (item in items) {
             val n = name(item)
-            if (!seen.add(n)) throw TypeCheckError(message(n), loc(item), code = code)
+            val first = seen.putIfAbsent(n, loc(item))
+            if (first != null) throw TypeCheckError(
+                message(n), loc(item), code = code,
+                labels = listOf(com.mezze.language.parsedast.diagnostics.Label.secondary(first, "`$n` is first declared here")),
+            )
         }
     }
 

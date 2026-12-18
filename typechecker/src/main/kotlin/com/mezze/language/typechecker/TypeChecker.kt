@@ -204,9 +204,15 @@ class TypeChecker(
          * null for the checked module's own, set for one an import reported.
          */
         val origin: com.mezze.language.typechecker.module.ErrorOrigin? = null,
-        /** The other places it is about, after [loc]: an import cycle's further `use`s. */
+        /** The other places it is about, after [loc]: an import cycle's further `use`s. Rendered as unlabelled secondary spans. */
         val related: List<Loc> = emptyList(),
+        /** Spans with what to say at each — see [com.mezze.language.parsedast.diagnostics.Label]. */
+        val labels: List<com.mezze.language.parsedast.diagnostics.Label> = emptyList(),
     ) {
+        /** [labels], and each [related] place as a secondary label without words: everything the frame shows beside [loc]. */
+        fun allLabels(): List<com.mezze.language.parsedast.diagnostics.Label> =
+            labels + related.map { com.mezze.language.parsedast.diagnostics.Label(it) }
+
         /**
          * The same diagnostic as the exception the compiler throws.
          *
@@ -230,6 +236,7 @@ class TypeChecker(
                 hints = hints,
                 fixHints = fixHints,
                 additional = additional,
+                labels = labels,
             )
     }
 
@@ -597,7 +604,7 @@ class TypeChecker(
             val own = (listOf(e) + e.additional).map { d ->
                 TypeCheckError(
                     phase = "Context", message = d.message, loc = d.loc,
-                    code = d.code, hints = d.hints, fixHints = d.fixHints, metadata = d.metadata,
+                    code = d.code, hints = d.hints, fixHints = d.fixHints, metadata = d.metadata, labels = d.labels,
                 )
             }
             return TypeCheckResult.Failure(
@@ -756,7 +763,7 @@ class TypeChecker(
                 }
                 TypeCheckError(
                     phase = "Validation", message = error.message(), loc = error.location(),
-                    code = error.code, hints = error.hints, fixHints = error.fixHints,
+                    code = error.code, hints = error.hints, fixHints = error.fixHints, labels = error.labels,
                 )
             }
             if (own.isNotEmpty()) {
@@ -1276,7 +1283,7 @@ class TypeChecker(
                 errors.addAll(result.errors.map { error ->
                     TypeCheckError(
                         phase = "Validation", message = error.message(), loc = error.location(),
-                        code = error.code, hints = error.hints, fixHints = error.fixHints,
+                        code = error.code, hints = error.hints, fixHints = error.fixHints, labels = error.labels,
                     )
                 })
             }

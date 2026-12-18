@@ -376,8 +376,8 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     com.mezze.language.typechecker.validation.EffectValidator(context).validateEffectImpl(d, effect)
         .filter { it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0413_MISSING_ASSOCIATED_TYPE_BINDING || it.code == com.mezze.language.parsedast.diagnostics.ErrorCode.V0414_EXTRA_ASSOCIATED_TYPE_BINDING }
         .let { faults ->
-            if (faults.isNotEmpty()) throw faults.map { com.mezze.language.typechecker.TypeCheckError(it.message(), it.location() ?: d.loc, code = it.code, hints = it.hints, fixHints = it.fixHints) }
-                .let { all -> com.mezze.language.typechecker.TypeCheckError(all[0].message, all[0].loc, code = all[0].code, hints = all[0].hints, fixHints = all[0].fixHints, additional = all.drop(1)) }
+            if (faults.isNotEmpty()) throw faults.map { com.mezze.language.typechecker.TypeCheckError(it.message(), it.location() ?: d.loc, code = it.code, hints = it.hints, fixHints = it.fixHints, labels = it.labels) }
+                .let { all -> com.mezze.language.typechecker.TypeCheckError(all[0].message, all[0].loc, code = all[0].code, hints = all[0].hints, fixHints = all[0].fixHints, additional = all.drop(1), labels = all[0].labels) }
         }
     var initialize: ParsedPerformerOp? = null
     var finalize: ParsedPerformerOp? = null

@@ -863,9 +863,9 @@ class MezzeTextDocumentService(
                     // this file (an import cycle's `use`s) — the rest belong to the
                     // files that have them, and this one has the line at its `use`.
                     result.errors.forEach { error ->
-                        if (error.origin == null) diagnostics.add(createDiagnosticFromRecoveryError(error))
+                        if (error.origin == null) diagnostics.add(createDiagnosticFromRecoveryError(error, uri, filePath))
                         else (listOfNotNull(error.loc) + error.related).filter { isThisFile(it.file, filePath) }.forEach { at ->
-                            diagnostics.add(createDiagnosticFromRecoveryError(error.copy(loc = at, related = emptyList())))
+                            diagnostics.add(createDiagnosticFromRecoveryError(error.copy(loc = at, related = emptyList()), uri, filePath))
                         }
                     }
                     // An imported module with syntax errors fails this one with errors that are all in
@@ -927,7 +927,7 @@ class MezzeTextDocumentService(
 
         } catch (e: TypeCheckError) {
             // Fallback for unexpected exceptions
-            diagnostics.add(createDiagnosticFromTypeError(e))
+            diagnostics.add(createDiagnosticFromTypeError(e, uri, filePath))
         } catch (e: com.mezze.language.typechecker.ModuleError) {
             // Module-level failures (missing module, private import, typo'd
             // export name, etc.) used to fall through to the catch-all
@@ -1100,14 +1100,50 @@ class MezzeTextDocumentService(
         false
     }
 
-    private fun createDiagnosticFromRecoveryError(error: TypeChecker.TypeCheckError): Diagnostic {
+    private fun createDiagnosticFromRecoveryError(
+        error: TypeChecker.TypeCheckError,
+        uri: String? = null,
+        doc: java.nio.file.Path? = null,
+    ): Diagnostic {
         // Route through the shared JsonDiagnosticFormatter so the editor squiggle
         // is derived exactly like `mez check --json`. Code-action payload
         // (metadata + fixHints) is attached separately — see attachCodeActionData.
         val diag = JsonDiagnosticFormatter.fromTypeCheckError(error)
             .toLspDiagnostic(codeFallback = errorTypeFallback(error.errorType))
         attachCodeActionData(diag, error.metadata, error.fixHints)
+        attachRelatedInformation(diag, error.labels, uri, doc)
         return diag
+    }
+
+    /**
+     * A diagnostic's labels that say something ([com.mezze.language.parsedast.diagnostics.Label]),
+     * as its related information: each a place — in this document [uri] (at [doc]) or in
+     * the file it names — and what the diagnostic says there. What `mez check` draws
+     * as `---` under the code, an editor lists under the diagnostic, each a link.
+     */
+    private fun attachRelatedInformation(
+        diag: Diagnostic,
+        labels: List<com.mezze.language.parsedast.diagnostics.Label>,
+        uri: String?,
+        doc: java.nio.file.Path?,
+    ) {
+        val related = labels.filter { it.message.isNotBlank() }.mapNotNull { label ->
+            val at = label.loc
+            val target = when {
+                at.file.isEmpty() || isThisFile(at.file, doc) || (doc != null && at.file == doc.fileName?.toString()) -> uri
+                else -> try {
+                    com.mezze.language.parsedast.SourcePaths.resolve(at.file, doc?.let { com.mezze.language.parsedast.SourcePaths.projectRootOf(it) })
+                        .toAbsolutePath().normalize().toUri().toString()
+                } catch (_: Exception) {
+                    null
+                }
+            } ?: return@mapNotNull null
+            DiagnosticRelatedInformation(
+                Location(target, Range(Position(at.startLine - 1, at.startCol - 1), Position(at.endLine - 1, at.endCol))),
+                label.message,
+            )
+        }
+        if (related.isNotEmpty()) diag.relatedInformation = related
     }
 
     /**
@@ -1176,6 +1212,24 @@ class MezzeTextDocumentService(
                 "loc" to loc,
                 "methods" to hint.methods,
             )
+            is com.mezze.language.parsedast.diagnostics.FixHint.Suggestion -> mapOf(
+                "kind" to "Suggestion",
+                "loc" to loc,
+                "message" to hint.message,
+                // Each edit as the range it changes (an insertion's empty) and its text.
+                "edits" to hint.edits.map { e ->
+                    val (sl, sc) = when (e.at) {
+                        com.mezze.language.parsedast.diagnostics.FixHint.Placement.AFTER -> e.loc.endLine to e.loc.endCol + 1
+                        else -> e.loc.startLine to e.loc.startCol
+                    }
+                    val (el, ec) = when (e.at) {
+                        com.mezze.language.parsedast.diagnostics.FixHint.Placement.BEFORE -> e.loc.startLine to e.loc.startCol
+                        else -> e.loc.endLine to e.loc.endCol + 1
+                    }
+                    // 0-based, end exclusive, as an LSP range is.
+                    mapOf("startLine" to sl - 1, "startCol" to sc - 1, "endLine" to el - 1, "endCol" to ec - 1, "newText" to e.newText)
+                },
+            )
         }
     }
 
@@ -1214,7 +1268,7 @@ class MezzeTextDocumentService(
     /**
      * Create a diagnostic from a type error.
      */
-    private fun createDiagnosticFromTypeError(error: TypeCheckError): Diagnostic {
+    private fun createDiagnosticFromTypeError(error: TypeCheckError, uri: String? = null, doc: java.nio.file.Path? = null): Diagnostic {
         // #98: the typechecker's span-less advice strings (error.hints) are
         // appended to the message by toLspDiagnostic — the shared model keeps
         // them in a separate `hints` field, but LSP has no hints channel.
@@ -1222,6 +1276,7 @@ class MezzeTextDocumentService(
         val diag = JsonDiagnosticFormatter.fromTypeCheckError(error)
             .toLspDiagnostic(codeFallback = errorTypeFallback(error.errorType))
         attachCodeActionData(diag, error.metadata, error.fixHints)
+        attachRelatedInformation(diag, error.labels, uri, doc)
         return diag
     }
 
@@ -4402,6 +4457,15 @@ class MezzeTextDocumentService(
                                 actions.add(Either.forRight(action))
                             }
                         }
+                        is FixHintData.Suggestion -> {
+                            // The fix as code, exactly where it goes: what `mez check` prints as `help:`.
+                            val action = CodeAction(hint.message.replaceFirstChar { it.uppercase() })
+                            action.kind = CodeActionKind.QuickFix
+                            action.isPreferred = true
+                            action.diagnostics = listOf(diagnostic)
+                            action.edit = WorkspaceEdit(mapOf(uri to hint.edits))
+                            actions.add(Either.forRight(action))
+                        }
                         is FixHintData.WrapInMethodCall -> {
                             // Append a conversion: `expr` → `expr.<method> {}`.
                             // One action per candidate method (to_str preferred).
@@ -5576,6 +5640,19 @@ class MezzeTextDocumentService(
                         ?: return@mapNotNull null
                     FixHintData.WrapInMethodCall(loc, methods)
                 }
+                "Suggestion" -> {
+                    val message = entry["message"] as? String ?: return@mapNotNull null
+                    val edits = dataAsList(entry["edits"])?.mapNotNull { raw ->
+                        val e = dataAsMap(raw) ?: return@mapNotNull null
+                        fun n(k: String) = (e[k] as? Number)?.toInt()
+                        TextEdit(
+                            Range(Position(n("startLine") ?: return@mapNotNull null, n("startCol") ?: return@mapNotNull null),
+                                Position(n("endLine") ?: return@mapNotNull null, n("endCol") ?: return@mapNotNull null)),
+                            e["newText"] as? String ?: return@mapNotNull null,
+                        )
+                    }?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    FixHintData.Suggestion(loc, message, edits)
+                }
                 else -> null
             }
         }
@@ -5649,6 +5726,7 @@ class MezzeTextDocumentService(
         data class RemoveRange(val loc: Range, val label: String) : FixHintData()
         data class WrapInConstructor(val loc: Range, val constructor: String) : FixHintData()
         data class WrapInMethodCall(val loc: Range, val methods: List<String>) : FixHintData()
+        data class Suggestion(val loc: Range, val message: String, val edits: List<TextEdit>) : FixHintData()
     }
 
     /**

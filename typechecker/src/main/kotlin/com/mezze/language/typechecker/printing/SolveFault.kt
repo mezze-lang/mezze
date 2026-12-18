@@ -34,6 +34,8 @@ internal class SolveFault(
     val fallbackCode: ErrorCode = ErrorCode.UNCATEGORIZED,
     /** What the fault is about, for a reader of diagnostics rather than of their text ([TypeChecker.TypeCheckError.metadata]). */
     val metadata: Map<String, Any> = emptyMap(),
+    /** Spans with what to say at each ([TypeChecker.TypeCheckError.labels]). */
+    val labels: List<com.mezze.language.parsedast.diagnostics.Label> = emptyList(),
 )
 
 internal fun classifyFault(
@@ -138,6 +140,7 @@ internal fun classifyFault(
         hints = error.hints + hints + abilityHintLines,
         fixHints = error.fixHints + solverFixHints + abilityFixHints,
         metadata = error.metadata,
+        labels = error.labels,
     )
 }
 

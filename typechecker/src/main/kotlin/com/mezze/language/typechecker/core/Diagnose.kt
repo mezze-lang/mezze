@@ -103,7 +103,7 @@ internal class Diagnosis(private val c: Checker) {
     fun noted(fault: com.mezze.language.typechecker.TypeCheckError, kind: String) {
         val f = TypeChecker.TypeCheckError(
             phase = "Constraint Solving", message = fault.message, loc = fault.loc, errorType = fault.errorType,
-            code = fault.code, hints = fault.hints, fixHints = fault.fixHints,
+            code = fault.code, hints = fault.hints, fixHints = fault.fixHints, labels = fault.labels,
         )
         inOperation(f, f.loc)?.let { throw it }
         family(kind)
@@ -447,7 +447,7 @@ internal class Diagnosis(private val c: Checker) {
             .let { f -> if (left is FunctionType) curried(site.loc)?.let { f.copy(hints = listOf(it) + f.hints) } ?: f else f }
         // What an impl's operation returns against what its ability declares is worded as that already, where it is returned.
         if (site.errorContext is ErrorContext.ImplOperationResult) throw com.mezze.language.typechecker.TypeCheckError(
-            fault.message, fault.loc, errorType = fault.errorType, code = fault.code, hints = fault.hints, fixHints = fault.fixHints,
+            fault.message, fault.loc, errorType = fault.errorType, code = fault.code, hints = fault.hints, fixHints = fault.fixHints, labels = fault.labels,
         )
         // An operation's body is typed alone, and its first fault reported as the operation's.
         inOperation(fault, site.loc)?.let { throw it }
@@ -658,9 +658,14 @@ internal class Diagnosis(private val c: Checker) {
         }
         val worded =operatorFaults().fault(op, o.ability.name, classParams, args.last(), if (classParams > 0) args.first() else null,
             leftLacks = if (classParams == 0) true else null) ?: return false
+        val (head, reason) = worded.message.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+        if (owner == name) labelledThroughCall(call, name, op, classParams, args, head, reason, worded.hints, worded.code)?.let { error ->
+            family("Ability")
+            solving += Entry(group, 3, seq++, error)
+            return true
+        }
         val param = (op.left as? ParsedIdentifier)?.localName
         val given = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>()?.firstOrNull { it.name == param }
-        val (head, reason) = worded.message.split(": ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
         // A function that is another one given some of its arguments (`let add_five = add { x = 5 }`) uses that one's operator.
         val via = if (owner == name) "`$name` uses" else "`$name` is `$owner` given some of its arguments, and `$owner` uses"
         val uses = if (given != null) "$via `${op.op.symbol}` on `$param` (line ${op.loc.startLine}, col ${op.loc.startCol}), and here `$param` is"
@@ -674,6 +679,63 @@ internal class Diagnosis(private val c: Checker) {
             phase = "Constraint Solving", message = message, loc = given?.value?.loc ?: call?.loc ?: o.site, code = worded.code, hints = worded.hints,
         ))
         return true
+    }
+
+    /**
+     * [operatorThroughCall]'s fault where a side of [op] is a parameter that [call] passes by name: headlined as the
+     * operator ([head] of what [OperatorFaults] words), placed at the argument, with labels at where the argument's
+     * value is made and where [name]'s body uses it ([reason] there) — and, for text where a number is asked, the
+     * parse that makes one. Null when no side of [op] is a parameter the call passes.
+     */
+    private fun labelledThroughCall(
+        call: ParsedFunctionCall?, name: String, op: ParsedBinaryOp, classParams: Int, args: List<MezzeType>,
+        head: String, reason: String, hints: List<String>, code: ErrorCode,
+    ): TypeChecker.TypeCheckError? {
+        val fields = (call?.arguments as? ParsedRecordLit)?.entries?.filterIsInstance<ParsedRecordEntry.Field>() ?: return null
+        fun passed(side: ParsedExpr) = (side as? ParsedIdentifier)?.takeIf { it.qualifier == null }?.localName
+            ?.let { p -> fields.firstOrNull { it.name == p } }
+        val onLeft = passed(op.left)
+        val given = onLeft ?: (if (classParams > 0) passed(op.right) else null) ?: return null
+        // The ability's own type is the left side's; its one class parameter the right side's.
+        val givenType = if (onLeft != null) args.last() else args.first()
+        val otherType = if (onLeft != null) args.first() else args.last()
+        val at = given.value?.loc ?: given.loc
+        val shown = prettyPrint(givenType)
+        val sym = op.op.symbol
+        // A value passed by a name a `let` bound: where that value is written.
+        val variable = (given.value as? ParsedIdentifier)?.takeIf { it.qualifier == null }
+        val made = variable?.let { c.boundTo[it.loc] }?.loc
+        // `Int * …` takes Float, Int or Nat on the right: what the operator takes, said where it is used.
+        val takes = reason.substringBefore(", and the").takeIf { it != reason && it.isNotBlank() }
+        val labels = listOfNotNull(
+            com.mezze.language.parsedast.diagnostics.Label.primary(
+                at, if (made != null) "`$name` uses `${given.name}` with `$sym`" else "this is $shown, and `$name` uses `${given.name}` with `$sym`",
+            ),
+            made?.let { com.mezze.language.parsedast.diagnostics.Label.secondary(it, "`${variable.localName}` is $shown here") },
+            com.mezze.language.parsedast.diagnostics.Label.secondary(op.loc, takes?.let { "here $it" } ?: "`$sym` is used here"),
+        )
+        // Text where a number is asked: parse it, a number's module's `from_str` — none when the text is not one.
+        val number = mapOf("Int" to "int", "Float" to "float", "Nat" to "nat")[prettyPrint(otherType)]
+        val fix = if (givenType == MezzeType.StringType && number != null && variable != null) {
+            val parse = com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(
+                at, "$number::from_str { s = ${variable.localName} }.get_or { def = 0 }",
+                "if `${variable.localName}` holds a number, parse it (here 0 when it does not)",
+            )
+            // `int::…` names the module only where it is imported: the import, after the module's last, when it is not.
+            val uses = c.input.module.decls.filterIsInstance<ParsedUseDecl>()
+            val module = "std::$number"
+            val last = uses.maxWithOrNull(compareBy({ it.loc.endLine }, { it.loc.endCol }))
+            listOf(when {
+                uses.any { (it.path as? ParsedUsePath.Module)?.path?.toString() == module } -> parse
+                last != null -> parse.and(com.mezze.language.parsedast.diagnostics.FixHint.Edit(
+                    last.loc, "\nuse $module", com.mezze.language.parsedast.diagnostics.FixHint.Placement.AFTER))
+                else -> parse.and(com.mezze.language.parsedast.diagnostics.FixHint.Edit(
+                    Loc(at.file, 1, 1, 1, 1), "use $module\n", com.mezze.language.parsedast.diagnostics.FixHint.Placement.BEFORE))
+            })
+        } else emptyList()
+        return TypeChecker.TypeCheckError(
+            phase = "Constraint Solving", message = head, loc = at, code = code, hints = hints, labels = labels, fixHints = fix,
+        )
     }
 
     /** Top-level functions named where they are written as values, not called (`g = add`): by where each is written. */
@@ -979,7 +1041,7 @@ internal class Diagnosis(private val c: Checker) {
         family("thrown")
         for (e in x.all()) typing += Entry(group, 0, seq++, TypeChecker.TypeCheckError(
             phase = "Type Checking", message = e.message, loc = e.loc ?: decl?.loc, errorType = e.errorType, metadata = e.metadata,
-            code = e.code, hints = e.hints, fixHints = e.fixHints,
+            code = e.code, hints = e.hints, fixHints = e.fixHints, labels = e.labels,
         ))
     }
 

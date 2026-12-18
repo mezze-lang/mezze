@@ -1,9 +1,10 @@
 error[P0001]: Unterminated string
   --> p0001-unterminated-string.mz:1:18
-  |
-1 | let main = {} -> "bye
-  |                  ^
-  |
+   |
+ 1 | let main = {} -> "bye
+   |                  ^
+ 2 | 
+   |
   = hint: add a closing `"` to terminate the string literal
 
 error: aborting due to 1 previous parse error

@@ -51,8 +51,8 @@ class MutatedProgramDiagnosticsTest {
 
     @Test
     fun `a function whose operator has no impl at the call, its result's method called`() = assertEquals(
-        "V0402 @2:19-2:19 Cannot use '+' on Int and Str: `inc` uses `+` on `x` (line 1, col 20), and here `x` is Int. " +
-            "`Int + …` takes Float, Int or Nat on the right, and the right side is Str.",
+        // The headline is the operator's; the use in `inc` and what `Int + …` takes are the frame's labels.
+        "V0402 @2:19-2:19 Cannot use '+' on Int and Str",
         once(
             """
             let inc = { x } -> x + "1"

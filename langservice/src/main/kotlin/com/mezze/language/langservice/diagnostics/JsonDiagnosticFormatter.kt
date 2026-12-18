@@ -80,8 +80,10 @@ object JsonDiagnosticFormatter {
             endCol = e.column + e.length.coerceAtLeast(1) - 1,
         ),
         hints = e.hints,
-        fixHints = emptyList(),
+        fixHints = e.fixHints.map { it.toJson() },
         metadata = null,
+        labels = labelsOf(e.labels),
+        fixes = fixesOf(e.fixHints),
     )
 
     fun fromTypeCheckError(e: TypeCheckError): DiagnosticJson = DiagnosticJson(
@@ -93,6 +95,7 @@ object JsonDiagnosticFormatter {
         fixHints = e.fixHints.map { it.toJson() },
         metadata = if (e.metadata.isEmpty()) null else coerceMetadata(e.metadata),
         fixes = fixesOf(e.fixHints),
+        labels = labelsOf(e.labels),
     )
 
     /**
@@ -112,6 +115,7 @@ object JsonDiagnosticFormatter {
         metadata = if (e.metadata.isEmpty()) null else coerceMetadata(e.metadata),
         related = e.related.takeIf { it.isNotEmpty() }?.map { it.toJson() },
         fixes = fixesOf(e.fixHints),
+        labels = labelsOf(e.labels),
     )
 
     fun fromModuleError(e: ModuleError): DiagnosticJson = DiagnosticJson(
@@ -202,6 +206,13 @@ object JsonDiagnosticFormatter {
         endCol = endCol,
     )
 
+    /** [this] edit as a text edit: its span replaced, or its text put just before or after it. */
+    private fun FixHint.Edit.toJson(): TextEditJson = when (at) {
+        FixHint.Placement.REPLACE -> loc.replaceWith(newText)
+        FixHint.Placement.BEFORE -> loc.insertBefore(newText)
+        FixHint.Placement.AFTER -> loc.insertAfter(newText)
+    }
+
     /** Just after [this] span: the exclusive end an edit of it is written with. */
     private fun Loc.after(): PositionJson = PositionJson(endLine, endCol + 1)
     private fun Loc.start(): PositionJson = PositionJson(startLine, startCol)
@@ -224,6 +235,7 @@ object JsonDiagnosticFormatter {
                 FixJson("Wrap in `${h.constructor}`", listOf(h.loc.insertBefore("${h.constructor} { "), h.loc.insertAfter(" }"))),
             )
             is FixHint.WrapInMethodCall -> h.methods.map { m -> FixJson("Append `.$m {}`", listOf(h.loc.insertAfter(".$m {}"))) }
+            is FixHint.Suggestion -> listOf(FixJson(h.message, h.edits.map { it.toJson() }))
             is FixHint.Import, is FixHint.WrapInPerform, is FixHint.AddEffectToAnnotation,
             is FixHint.AddPub, is FixHint.FillMatchArms -> emptyList()
         }
@@ -239,7 +251,12 @@ object JsonDiagnosticFormatter {
         is FixHint.RemoveRange -> FixHintJson.RemoveRange(loc.toJson(), label)
         is FixHint.WrapInConstructor -> FixHintJson.WrapInConstructor(loc.toJson(), constructor)
         is FixHint.WrapInMethodCall -> FixHintJson.WrapInMethodCall(loc.toJson(), methods)
+        is FixHint.Suggestion -> FixHintJson.Suggestion(loc.toJson(), message, edits.map { it.toJson() })
     }
+
+    /** [labels] as written: each span (inclusive, as a `location`), what it says, and whether it is the primary one. */
+    fun labelsOf(labels: List<com.mezze.language.parsedast.diagnostics.Label>): List<LabelJson>? =
+        labels.takeIf { it.isNotEmpty() }?.map { LabelJson(it.loc.toJson(), it.message, it.primary) }
 
     /**
      * Coerce `TypeCheckError.metadata: Map<String, Any>` values to
@@ -362,6 +379,17 @@ data class DiagnosticJson(
     /** Ready-to-apply fixes: each a title and the exact edits that make it.
      *  Omitted when there are none. See [JsonDiagnosticFormatter.fixesOf]. */
     val fixes: List<FixJson> = emptyList(),
+    /** Spans with what the diagnostic says at each (`"`n` is Str here"`), the
+     *  primary one marked. Omitted when there are none. */
+    val labels: List<LabelJson>? = null,
+)
+
+/** One labelled span of a diagnostic: where (inclusive, as a location), what it says there, and whether it is the span that is wrong. */
+@Serializable
+data class LabelJson(
+    val location: SourceLocationJson,
+    val message: String,
+    val primary: Boolean,
 )
 
 /** A place to edit at: 1-based line and column, the column in UTF-16 code units. */
@@ -466,6 +494,15 @@ sealed class FixHintJson {
     data class WrapInMethodCall(
         override val loc: SourceLocationJson,
         val methods: List<String>,
+    ) : FixHintJson()
+
+    /** A fix as code: what it does, and its exact [edits] (as in `fixes`), made together. [loc] is the first edit's span. */
+    @Serializable
+    @SerialName("Suggestion")
+    data class Suggestion(
+        override val loc: SourceLocationJson,
+        val message: String,
+        val edits: List<TextEditJson>,
     ) : FixHintJson()
 }
 

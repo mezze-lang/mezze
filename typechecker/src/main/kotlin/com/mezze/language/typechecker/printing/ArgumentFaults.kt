@@ -209,15 +209,22 @@ internal object ArgumentFaults {
         val left = params.filter { it !in given }
         val names = extra.joinToString(", ") { "`$it`" }
         val takes = if (params.isEmpty()) "$who takes no arguments" else "$who takes ${params.joinToString(", ") { "`$it`" }}"
+        // Only a parameter the call does not pass already can be the one meant.
+        val meant = if (extra.size == 1 && left.size == 1) left[0]
+            else if (extra.size == 1) com.mezze.language.typechecker.util.StringDistance.findSimilar(extra[0], left, 3, maxResults = 1).firstOrNull()
+            else null
         val message = if (extra.size == 1 && left.size == 1) "$who takes `${left[0]}`, not `${extra[0]}`"
-        else {
-            // Only a parameter the call does not pass already can be the one meant.
-            val meant = if (extra.size == 1) com.mezze.language.typechecker.util.StringDistance.findSimilar(extra[0], left, 3, maxResults = 1).firstOrNull() else null
-            "$who does not take $names" + (meant?.let { " — did you mean `$it`?" } ?: "")
-        }
+        else "$who does not take $names" + (meant?.let { " — did you mean `$it`?" } ?: "")
+        val name = nameOf(call, extra[0])
+        // `{ nmae }` passes the variable `nmae`: renamed, it is still that variable's value that is passed.
+        val punned = ((call as? ParsedRecordLit)?.entries?.firstOrNull { it is ParsedRecordEntry.Field && it.name == extra[0] } as? ParsedRecordEntry.Field)?.value == null
         return com.mezze.language.typechecker.TypeCheckError(
-            message, nameOf(call, extra[0]) ?: call?.loc ?: fallback,
+            message, name ?: call?.loc ?: fallback,
             errorType = ErrorType.TYPE_MISMATCH, code = ErrorCode.T0203_RECORD_EXTRA_FIELDS, hints = listOf(takes),
+            // The name as the function takes it, in place of the one written.
+            fixHints = if (name != null && meant != null) listOf(
+                com.mezze.language.parsedast.diagnostics.FixHint.Suggestion(name, if (punned) "$meant = ${extra[0]}" else meant, "pass it as `$meant`"),
+            ) else emptyList(),
         )
     }
 

@@ -2,7 +2,7 @@ error[V0702]: Undefined variable or function: foo_bar
   --> v0702-undefined-variable.mz:1:18
    |
  1 | let main = {} -> foo_bar
-                      ^^^^^^^
+   |                  ^^^^^^^
  2 | 
    |
 

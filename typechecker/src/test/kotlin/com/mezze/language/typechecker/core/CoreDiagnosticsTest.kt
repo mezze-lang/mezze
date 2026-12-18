@@ -504,10 +504,28 @@ class CoreDiagnosticsTest {
 
     @Test
     fun `an operator a generic function uses is reported at the argument that reaches it`() = assertEquals(
-        "V0402 @2:17-2:19 Cannot use '+' on Str: `f` uses `+` on `a` (line 1, col 22), and here `a` is Str. " +
-            "`+` works on Float, Frac, Int and Nat.",
+        // The headline is the operator's; where `a` is used, and what `+` works on, are the frame's labels (CLI snapshot v0402-*).
+        "V0402 @2:17-2:19 Cannot use '+' on Str",
         once("let f = { a: 'a } -> a + 1\nlet y = f { a = \"s\" }"),
     )
+
+    @Test
+    fun `an operator through a call labels where the value is made and where the operator uses it, and fixes text with a parse`() {
+        val e = check(
+            "let price = { qty } -> do\n  let unit = 3\n  unit * qty\npub let main = {} -> do\n  let n = \"4\"\n  let total = price { qty = n }\n  total",
+        ).errors.single()
+        assertEquals("Cannot use '*' on Int and Str", e.message)
+        assertEquals(
+            listOf(
+                "6:29-6:29 primary `price` uses `qty` with `*`",
+                "5:11-5:13 secondary `n` is Str here",
+                "3:3-3:12 secondary here `Int * …` takes Float, Int or Nat on the right",
+            ),
+            e.labels.map { "${it.loc.startLine}:${it.loc.startCol}-${it.loc.endLine}:${it.loc.endCol} ${if (it.primary) "primary" else "secondary"} ${it.message}" },
+        )
+        val fix = e.fixHints.single() as com.mezze.language.parsedast.diagnostics.FixHint.Suggestion
+        assertEquals(listOf("int::from_str { s = n }.get_or { def = 0 }", "use std::int\n"), fix.edits.map { it.newText })
+    }
 
     @Test
     fun `an operator over two lines is reported at the side at fault`() = assertEquals(
