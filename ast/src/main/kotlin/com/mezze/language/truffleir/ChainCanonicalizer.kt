@@ -646,6 +646,7 @@ object ChainCanonicalizer {
             val fLambda = asMakeLambda(f) ?: return null
             if (!isFoldLambdaEmittable(fLambda, allFunctions)) return null
             val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
+            if (stages.isNotEmpty() && !isFoldLambdaInline(fLambda, allFunctions)) return null
             val effectiveSource = promoteOpaqueSource(source, node.ownerKind, stages.isNotEmpty()) ?: return null
             val candidate = FusedChainIR(effectiveSource, stages, SinkIR.Fold(initExpr, fLambda), node.src)
             return if (isEffectSafe(candidate, allFunctions)) candidate else null
@@ -757,7 +758,34 @@ object ChainCanonicalizer {
         // refused, 971 let through. So a two-parameter folder with locals is accepted
         // and the emitter chooses; `isEffectSafe` still gates the candidate.
         if (fn.localSlots.isNotEmpty()) return true
-        return isFoldBodyEmittable(fn.body)
+        // AND SO IS ANY OTHER TWO-PARAMETER FOLDER. The shapes `isFoldBodyEmittable`
+        // lists are the ones the emitter can write INLINE; they were also, until
+        // 2026-12-18, the only ones allowed to fuse at all, so every body outside the
+        // list fell off the same cliff the folder with locals did. `collfold` k29,
+        // `if x >= 3 && x <= 150000 then acc + 1 else acc` over 200 000 Ints: 7 682
+        // ps/elem, because `&&` is not lowered to an inline AND and so the condition
+        // matched nothing — against ~800 for the same count written with a nested
+        // `if`. The emitter's last resort (`classifyFolderCall`) needs only two named
+        // parameters; it takes captures too. Whether a body is a formula now decides
+        // HOW it is emitted, never WHETHER the chain fuses.
+        return true
+    }
+
+    /**
+     * Whether the folder is a FORMULA the emitter writes inline — and therefore pure.
+     *
+     * A folder that is merely CALLED from the fused loop may do anything, including
+     * perform effects, and that is fine on its own. It is not fine once STAGES are
+     * merged into the same loop: `seq::fold { xs = xs.map { f = spawn }, f = await }`
+     * means "spawn all, then await each", and one merged loop does "spawn one, await
+     * it, spawn the next". CAUGHT 2026-12-18 by `ForeignThreadParkTest`: three 60 ms
+     * sleeps took 187 ms instead of ~60 the moment such a folder was allowed to fuse.
+     * There is no effect analysis here to tell a pure called folder from an effectful
+     * one, so a called folder fuses only over a source with NO stages.
+     */
+    private fun isFoldLambdaInline(fLambda: MakeLambdaIR, allFunctions: Map<Hash, FunctionIR>): Boolean {
+        val fn = allFunctions[fLambda.functionHash] ?: return false
+        return fn.localSlots.isEmpty() && isFoldBodyEmittable(fn.body)
     }
 
     private fun isFoldBodyEmittable(body: NodeIR): Boolean = when (body) {
@@ -1496,6 +1524,7 @@ object ChainCanonicalizer {
             val fLambda = asMakeLambda(f) ?: return null
             if (!isFoldLambdaEmittable(fLambda, allFunctions)) return null
             val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
+            if (stages.isNotEmpty() && !isFoldLambdaInline(fLambda, allFunctions)) return null
             val effectiveSource = promoteOpaqueSource(source, node.ownerKind, stages.isNotEmpty()) ?: return null
             val candidate = FusedChainIR(effectiveSource, stages, SinkIR.Fold(initExpr, fLambda), node.src)
             return if (isEffectSafe(candidate, allFunctions)) candidate else null

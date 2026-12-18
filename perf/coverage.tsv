@@ -1774,3 +1774,6 @@ iter	fold_cmp_sum_range_no_mod	528	2e5	200000	collfold:27	2026-12-18
 iter	fold_cond_sum_range_mod2	660	2e5	200000	collfold:26	2026-12-18
 seq	count_if_predicate_called	752	2e5	200000	collfold:18	2026-12-18
 seq	count_if_written_as_fold_tree	919	2e5	200000	collfold:28	2026-12-18
+# ANY TWO-PARAMETER FOLDER FUSES over a source with no stages, 2026-12-18. collfold k29, before 7 682.
+seq	fold_and_in_condition	822	2e5	200000	collfold:29	2026-12-18
+seq	fold_body_calls_helper_in_if	970	2e5	200000	collfold:30	2026-12-18

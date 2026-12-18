@@ -80,11 +80,10 @@ class ConditionalFoldFusionTest {
     }
 
     /**
-     * NOT FUSED YET, and pinned as such so the day it starts fusing is noticed. The
-     * grammar admits `and`/`or` of comparisons, but this body does not arrive with the
-     * `&&` as an inline AND node (the first run of this test asserted it fused and
-     * failed with nothing emitted); how it is lowered was not investigated. The
-     * ANSWER must be right on whichever path runs.
+     * `&&` does not arrive as an inline AND node, so this body is not one the emitter
+     * writes inline. It used to decline the whole chain; since 2026-12-18 any
+     * two-parameter folder fuses by being called from the loop — pinned, with the
+     * short-circuit, in `AnyFolderFusesTest`. Here only the answer.
      */
     @Test
     fun `a condition joined with and gives the right answer, fused or not`() {

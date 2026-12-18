@@ -360,3 +360,26 @@ tree. The count-with-`if` predicate is still called per element.
 
 What is left of the 1.5-2x on conditional loops is the scalar loop itself (range max
 441 against Java 411 is level; the sequence read adds ~190).
+
+## Any folder fuses — over a source with no stages (2026-12-18)
+
+`collfold` k29, `if x >= 3 && x <= 150000 then acc + 1 else acc`: **7 682 → 822**
+ps/elem. `&&` is not lowered to an inline AND, so the body matched none of the shapes
+the fusion pass accepted and the chain was declined. The pass now accepts any
+two-parameter folder; the emitter calls it from the fused loop when it cannot write it
+inline.
+
+**Narrowed the same day, by a failing test.** `ForeignThreadParkTest`: `[1,2,3].map {
+spawn }` then a fold that awaits went from ~60 ms to 187, because the map STAGE was
+merged into the fold's loop — spawn one, await it, spawn the next. (Explicit spawns and
+the same fold: 63-92 ms.) A folder that is CALLED may perform effects, so it now fuses
+only when there are no stages (`isFoldLambdaInline`). That also closes the same exposure
+in the folder-with-locals change made earlier the same day.
+
+**Open:**
+- a called folder after stages: needs a purity analysis of the folder or the stages, or
+  at least letting lazy `iter` pipelines through, whose interleaving IS their meaning;
+- PRE-EXISTING, to probe: an eager `seq.map` with an effectful callback, bound by a
+  `let`, is merged into a later loop even under a formula folder — its effects move
+  from the `let` to the fold site;
+- `&&` / `||` evaluate both sides everywhere today (asked of the user).

@@ -137,7 +137,7 @@
 
 `average`, `binary_search_by`, `binary_search_insert_point`, `cartesian_product`, `chunks_exact`, `combinations`, `compare`, `contains`, `count_element`, `dedup_by`, `distinct`, `drop`, `drop_while`, `empty`, `ends_with`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `first`, `flatten`, `for_each`, `from_deque`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_consecutive`, `group_consecutive_by`, `head`, `index_of`, `init`, `is_sorted_descending`, `last`, `last_index_of`, `lower_bound`, `max`, `max_float`, `median`, `min`, `min_float`, `none`, `nth`, `of`, `partition`, `permutations`, `product`, `product_float`, `push_front`, `range_step`, `reduce`, `remove`, `remove_at`, `replace`, `replace_all`, `reverse`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `sliding`, `span`, `split`, `split_at`, `starts_with`, `stddev`, `subsequences`, `sum_float`, `swap`, `tail`, `take`, `take_while`, `to_deque`, `to_list`, `to_map`, `to_sorted_map`, `to_sorted_set`, `unzip`, `update`, `upper_bound`, `variance`, `zip3`, `zip4`, `zip_with`, `zip_with_index`
 
-## Rows that bind to no declared op (21)
+## Rows that bind to no declared op (25)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -149,11 +149,15 @@ real; the name needs a home.
 | `seq::any_plain` | 196 | collfold:15 |
 | `seq::count_if_in_predicate` | 936 | collfold:18 |
 | `seq::count_if_in_predicate_vs_java_452` | 963 | collfold:18 |
+| `seq::count_if_predicate_called` | 752 | collfold:18 |
+| `seq::count_if_written_as_fold_tree` | 919 | collfold:28 |
 | `seq::count_plain` | 140 | collfold:17 |
 | `seq::count_plain_mod2_sign_correct` | 211 | collfold:17 |
 | `seq::filter_sum_PLAIN_OPEN` | 10 276 | collfold:21 |
 | `seq::filter_sum_let_in_predicate` | 1 113 | collfold:22 |
 | `seq::filter_sum_plain_mod3` | 751 | collfold:21 |
+| `seq::fold_and_in_condition` | 822 | collfold:29 |
+| `seq::fold_body_calls_helper_in_if` | 970 | collfold:30 |
 | `seq::fold_cond_sum_seq` | 926 | collfold:25 |
 | `seq::fold_elem` | 403 | collfold |
 | `seq::fold_max_seq` | 644 | collfold:10 |

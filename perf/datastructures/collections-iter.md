@@ -44,7 +44,7 @@
 
 `cursor`, `cursor_next`, `drop`, `drop_while`, `empty`, `first`, `for_each`, `from_list`, `last`, `once`, `range_step`, `sum`, `take`, `take_while`, `to_list`
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (4)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -52,5 +52,7 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `iter::fold_cmp_sum_range_no_mod` | 528 | collfold:27 |
 | `iter::fold_cond_sum_range` | 675 | collfold:26 |
+| `iter::fold_cond_sum_range_mod2` | 660 | collfold:26 |
 | `iter::fold_max_range` | 457 | collfold:24 |
