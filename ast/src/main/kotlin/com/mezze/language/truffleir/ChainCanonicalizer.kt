@@ -1847,7 +1847,22 @@ object ChainCanonicalizer {
         // emitter refuses any OTHER bytes shape, so a chain that cannot reach
         // that path falls back to the native fold instead of the generic loop.
         owner == CollectionKind.BYTES -> SourceIR.RawBytes(source.expr)
-        !hasStages -> null  // a copy with nothing to fuse is pure loss
+        // A copy with nothing to fuse is pure loss — RE-MEASURED 2026-12-18 for the one
+        // case where it looked wrong. A set fold with a real callback is slow natively
+        // (12 ns/elem: a non-inlined call and two boxings per element), so promoting
+        // the set and running a compiled loop was tried behind a switch,
+        // `bench/cases/setprobe` k11/k12, sums equal:
+        //
+        //                         native fold    promoted
+        //   set, 200 000 elems     2 461 µs      3 416 µs     1.39x WORSE
+        //   sorted_set, 200 000    2 086 µs      3 648 µs     1.75x WORSE
+        //   set, 2 000 elems       22.7 µs       17.7 µs      1.28x better
+        //   sorted_set, 2 000      21.2 µs       22.2 µs      no change
+        //
+        // The copy boxes every element into a new sequence, and at 200 000 that
+        // outweighs the inlined callback. So this stays; the fix for the set fold is
+        // to walk the set IN the compiled loop (a cursor source), not to copy it.
+        !hasStages -> null
         owner == CollectionKind.SET ->
             wrapAsSeqSource(source.expr, NativeHofNames.native(NativeHofNames.SET,
                 NativeHofNames.OP_TO_SEQ), NativeHofNames.S)

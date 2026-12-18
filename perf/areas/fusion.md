@@ -119,3 +119,36 @@ end is the SOURCE, which is also the end a protocol would generalise.
   test lowers the stdlib FROM SOURCE where it fuses either way. Neither can tell
   a fused chain from a native one, so the only honest evidence is a real
   `mez build` A/B.
+
+## Set folds: what the 12 ns per element is, and a fix that did NOT work (2026-12-18)
+
+`setprobe`, 200 000 elements, re-measured and unchanged from 2026-12-12: `set::fold`
+with a real callback 12 ns/elem, `set::count` 9.4, `set::any` 8.5, `sorted_set::fold`
+10.4.
+
+A JFR profile of the fold: `LongTrieSetStorage.walkAll` 45%, and
+`OptimizedCallTarget.profileArguments` + `doInvoke` 40% under
+`ScalarCall.call2 ← SetNatives.fold`. The native walk calls the Mezze callback as a
+NON-INLINED Truffle call per element, and boxes the element and the accumulator each
+time — 17 GB of `Long` and 432 collections in the profiled run. The set's own storage is
+unboxed longs; the boxing is the call.
+
+TRIED AND REJECTED: promoting the set to a sequence so the existing fused fold can run
+with the callback inlined (`promoteOpaqueSource` refuses that with no stages). A/B
+behind a compile-time switch, sums equal:
+
+| | native fold | promoted |
+|---|---|---|
+| set, 200 000 elems | 2 461 µs | 3 416 µs — 1.39x worse |
+| sorted_set, 200 000 | 2 086 µs | 3 648 µs — 1.75x worse |
+| set, 2 000 elems | 22.7 µs | 17.7 µs — 1.28x better |
+| sorted_set, 2 000 | 21.2 µs | 22.2 µs — no change |
+
+The copy boxes every element into a new sequence; at 200 000 that costs more than the
+inlined callback saves. The rule stays and the numbers are in its comment.
+
+WHAT WOULD WORK, not built: a fusion SOURCE that walks the set in the compiled loop — an
+iterative cursor over `LongTrieSetStorage` yielding unboxed longs — so the callback is
+inlined and nothing is copied or boxed. That is a new source kind in the fusion IR plus
+its emission, and the storage needs a non-recursive walk. NO JAVA COMPARAND exists for
+set traversal yet; one is owed before a ratio is quoted.
