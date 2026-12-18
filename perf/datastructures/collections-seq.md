@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | `add` | — | | | | called in polyglot_array_read, no number |
 | `all` | — | | | | called in seq_fusion, no number |
-| `any` | — | | | | called in ds_matrix, seq_fusion, no number |
+| `any` | — | | | | called in collfold, ds_matrix, seq_fusion, no number |
 | `average` | **UNMEASURED** | | | | |
 | `binary_search` | 121 162 | 100 | 1 211 | 5.7x walk | seqsurface:18 |
 | `binary_search_by` | **UNMEASURED** | | | | |
@@ -22,7 +22,7 @@
 | `compare` | **UNMEASURED** | | | | |
 | `concat` | — | | | | called in qsort_pure, no number |
 | `contains` | **UNMEASURED** | | | | |
-| `count` | — | | | | called in ds_matrix, fusegaps, no number |
+| `count` | — | | | | called in collfold, ds_matrix, fusegaps, no number |
 | `count_element` | **UNMEASURED** | | | | |
 | `dedup` | 2 049 522 | 100 | 20 495 | 96.7x walk | seqsurface:2 |
 | `dedup_by` | **UNMEASURED** | | | | |
@@ -36,7 +36,7 @@
 | `equals` | **UNMEASURED** | | | | |
 | `fill` | **UNMEASURED** | | | | |
 | `fill_with` | **UNMEASURED** | | | | |
-| `filter` | — | | | | called in capthresh, ds_matrix, fusegaps, iter_perf_compare, list_ops_compare, qsort_pure, seq_fusion, no number |
+| `filter` | — | | | | called in capthresh, collfold, ds_matrix, fusegaps, iter_perf_compare, list_ops_compare, qsort_pure, seq_fusion, no number |
 | `find` | — | | | | called in codec-decode, seq_fusion, no number |
 | `find_index` | **UNMEASURED** | | | | |
 | `first` | **UNMEASURED** | | | | |
@@ -137,7 +137,7 @@
 
 `average`, `binary_search_by`, `binary_search_insert_point`, `cartesian_product`, `chunks_exact`, `combinations`, `compare`, `contains`, `count_element`, `dedup_by`, `distinct`, `drop`, `drop_while`, `empty`, `ends_with`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `first`, `flatten`, `for_each`, `from_deque`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_consecutive`, `group_consecutive_by`, `head`, `index_of`, `init`, `is_sorted_descending`, `last`, `last_index_of`, `lower_bound`, `max`, `max_float`, `median`, `min`, `min_float`, `none`, `nth`, `of`, `partition`, `permutations`, `product`, `product_float`, `push_front`, `range_step`, `reduce`, `remove`, `remove_at`, `replace`, `replace_all`, `reverse`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `sliding`, `span`, `split`, `split_at`, `starts_with`, `stddev`, `subsequences`, `sum_float`, `swap`, `tail`, `take`, `take_while`, `to_deque`, `to_list`, `to_map`, `to_sorted_map`, `to_sorted_set`, `unzip`, `update`, `upper_bound`, `variance`, `zip3`, `zip4`, `zip_with`, `zip_with_index`
 
-## Rows that bind to no declared op (7)
+## Rows that bind to no declared op (16)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -145,6 +145,12 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `seq::any_let_in_predicate` | 953 | collfold:16 |
+| `seq::any_plain` | 196 | collfold:15 |
+| `seq::count_if_in_predicate` | 936 | collfold:18 |
+| `seq::count_plain` | 140 | collfold:17 |
+| `seq::filter_sum_PLAIN_OPEN` | 10 276 | collfold:21 |
+| `seq::filter_sum_let_in_predicate` | 1 117 | collfold:22 |
 | `seq::fold_elem` | 403 | collfold |
 | `seq::fold_real_add_init1` | 85 | collfold:9 |
 | `seq::fold_real_calls_helper` | 846 | collfold:13 |
@@ -152,3 +158,6 @@ real; the name needs a home.
 | `seq::fold_real_max` | 730 | collfold:10 |
 | `seq::fold_real_max_before_conditional_fusion` | 9 400 | collfold:10 |
 | `seq::fold_sum_rewritten` | 205 | collfold:2 |
+| `seq::map_sum_if_in_mapper` | 901 | collfold:23 |
+| `seq::map_sum_let_in_mapper` | 1 069 | collfold:20 |
+| `seq::map_sum_plain` | 146 | collfold:19 |

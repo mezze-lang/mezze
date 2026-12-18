@@ -1744,3 +1744,14 @@ fold	HOST_linkedlist_add	4797	4e8	200000	java:Baseline:20	2026-12-18
 # k14 `{ acc, x } -> do let y = x * 2; acc + y - x`: 8 727 refused. k13 calls a small helper: 934 before.
 seq	fold_real_let_in_callback	960	2e5	200000	collfold:14	2026-12-18
 seq	fold_real_calls_helper	846	2e5	200000	collfold:13	2026-12-18
+# STAGE / PREDICATE LAMBDAS WITH LOCALS take the classifiers' call shape, 2026-12-18. collfold k15-k23,
+# 200 000 Ints, bounded, capped, sums equal. Before: any+let 5 131, map+let+sum 12 082, filter+let+sum 10 348.
+seq	any_plain	196	2e5	200000	collfold:15	2026-12-18
+seq	any_let_in_predicate	953	2e5	200000	collfold:16	2026-12-18
+seq	count_plain	140	2e5	200000	collfold:17	2026-12-18
+seq	count_if_in_predicate	936	2e5	200000	collfold:18	2026-12-18
+seq	map_sum_plain	146	2e5	200000	collfold:19	2026-12-18
+seq	map_sum_let_in_mapper	1069	2e5	200000	collfold:20	2026-12-18
+seq	filter_sum_PLAIN_OPEN	10276	2e5	200000	collfold:21	2026-12-18
+seq	filter_sum_let_in_predicate	1117	2e5	200000	collfold:22	2026-12-18
+seq	map_sum_if_in_mapper	901	2e5	200000	collfold:23	2026-12-18

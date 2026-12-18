@@ -276,3 +276,26 @@ So a real fold over a sequence today: add 85, max 730, with a `let` 960 — from
 8 727 for the last two this morning. STILL OPEN in this family: `&&` in a condition, and
 the same question for the OTHER callback sinks (for_each, any/all/find/count, map and
 filter stages) which have not been measured with an `if` or a `let` in the callback.
+
+## Stage and predicate lambdas with a `let` (2026-12-18)
+
+The same cliff as the folder, one layer down: the EMITTER's classifiers for a mapper
+(`classifyUnaryLiteralLambda`) and a predicate (`classifyUnaryPredicateLambda`) returned
+null for any lambda with locals, before reaching their own catch-all shape that calls
+the lambda from the fused loop. They now go straight to it (capture-free lambdas only).
+
+| `collfold`, 200 000 Ints, ps/elem | plain | with a `let`, before | after |
+|---|---|---|---|
+| `seq::any` | 196 | 5 131 | **953** |
+| map then sum | 146 | 12 082 | **1 069** |
+| filter then sum | **10 276 — see below** | 10 348 | **1 117** |
+| `seq::count` with an `if` | 140 | 936 | 936 (not this change) |
+| map with an `if`, then sum | 146 | 901 | 901 (not this change) |
+
+**OPEN, and it is a plain callback:** filter then sum with `x % 3 == 0` is 10 276
+ps/elem — ten times the same chain with a `let` in the predicate, and 70x a count with
+an equivalent predicate. Not a refused lambda (those now fall to the call shape and are
+fast); something in the path a classified compound filter takes. Next.
+
+Also open: the ~900 ps of a callback with an `if` or a `let` against ~150 plain — the
+call shape. The conditional grammar could take the `if` cases to the inline form.

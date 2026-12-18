@@ -166,6 +166,69 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  ## 15-23. THE OTHER CALLBACK SINKS AND STAGES, each as a plain callback and with a
+  ## `let` or an `if` in it. The fold had three cliffs of this kind (2026-12-18); these
+  ## ask whether predicates and map/filter stages have them too.
+  else if k == 15 then do
+    let f = {} -> (if seq::any { xs = base, p = { x } -> x < 0 } then 1 else 0)
+    thrice { f = f }
+    report { name = "15 any, plain     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 any, plain     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 any, plain     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 16 then do
+    let f = {} -> (if seq::any { xs = base, p = { x } -> do
+      let y = x * 2
+      y < 0 } then 1 else 0)
+    thrice { f = f }
+    report { name = "16 any, let       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 any, let       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 any, let       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 17 then do
+    let f = {} -> seq::count { xs = base, p = { x } -> x % 2 == 0 }
+    thrice { f = f }
+    report { name = "17 count, plain   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 count, plain   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 count, plain   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 18 then do
+    let f = {} -> seq::count { xs = base, p = { x } -> if x % 2 == 0 then x > 10 else False }
+    thrice { f = f }
+    report { name = "18 count, if      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 count, if      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 count, if      ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 19 then do
+    let f = {} -> seq::sum { xs = seq::map { xs = base, f = { x } -> x * 2 } }
+    thrice { f = f }
+    report { name = "19 map+sum, plain ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 map+sum, plain ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 map+sum, plain ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 20 then do
+    let f = {} -> seq::sum { xs = seq::map { xs = base, f = { x } -> do
+      let y = x + 1
+      y * 2 } }
+    thrice { f = f }
+    report { name = "20 map+sum, let   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 map+sum, let   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 map+sum, let   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 21 then do
+    let f = {} -> seq::sum { xs = seq::filter { xs = base, p = { x } -> x % 3 == 0 } }
+    thrice { f = f }
+    report { name = "21 filter+sum, pl ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 filter+sum, pl ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 filter+sum, pl ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 22 then do
+    let f = {} -> seq::sum { xs = seq::filter { xs = base, p = { x } -> do
+      let y = x % 3
+      y == 0 } }
+    thrice { f = f }
+    report { name = "22 filter+sum, let", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 filter+sum, let", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 filter+sum, let", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 23 then do
+    let f = {} -> seq::sum { xs = seq::map { xs = base, f = { x } -> if x % 2 == 0 then x else 0 } }
+    thrice { f = f }
+    report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 map+sum, if    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

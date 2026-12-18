@@ -9081,7 +9081,18 @@ public final class BytecodeCompiler {
         if (fnIR == null) return null;
         if (fnIR.getCaptureSlots().size() != caps.size()) return null;
         if (fnIR.getParamSlots().size() != 1) return null;
-        if (!fnIR.getLocalSlots().isEmpty()) return null;
+        // A PREDICATE WITH LOCALS — `{ x } -> do let y = x * 2; y < 0` — is no shape the
+        // matchers below know, and it used to be refused HERE, before they ran. A
+        // refusal declines the whole chain: MEASURED 2026-12-18, `bench/cases/collfold`
+        // kernels 15/16, `seq::any` over 200 000 Ints — 233 ps/elem with a plain
+        // predicate, 5 131 with a `let` in it. Shape F below already handles any
+        // capture-free predicate by calling it from the fused loop; a lambda with
+        // locals goes straight there.
+        if (!fnIR.getLocalSlots().isEmpty()) {
+            return caps.isEmpty()
+                ? new PredShape(ml.getFunctionHash(), /*callScalarABI=*/ true, /*callFieldName=*/ null)
+                : null;
+        }
         // Zero captures + one param → param slot = 0.
         // N captures + one param → param slot = captureCount (frame layout
         //   is [captures..., params..., locals...]). Adjust below.
@@ -9490,7 +9501,17 @@ public final class BytecodeCompiler {
         if (fnIR == null) return null;
         if (fnIR.getCaptureSlots().size() != caps.size()) return null;
         if (fnIR.getParamSlots().size() != 1) return null;
-        if (!fnIR.getLocalSlots().isEmpty()) return null;
+        // A MAPPER WITH LOCALS — `{ x } -> do let y = x + 1; y * 2` — refused here
+        // before any shape was tried, and the whole chain with it: `collfold` kernels
+        // 19/20, map then sum over 200 000 Ints, 161 ps/elem plain against 12 082 with a
+        // `let`. Shape F at the end of this method calls any capture-free mapper from
+        // the fused loop; a lambda with locals goes straight there. Not for the
+        // enumerate record form, whose parameter is never built.
+        if (!fnIR.getLocalSlots().isEmpty()) {
+            return caps.isEmpty() && elemSynth == SynthRec.NONE
+                ? new UnaryLitShape(ml.getFunctionHash(), /*callScalarABI=*/ true, /*callFieldName=*/ null)
+                : null;
+        }
         // Frame layout: [captures..., params..., locals...] so the single
         // param sits at slot equal to captures.size().
         int paramSlot = caps.size();
