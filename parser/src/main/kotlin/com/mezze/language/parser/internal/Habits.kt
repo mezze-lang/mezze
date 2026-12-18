@@ -33,7 +33,9 @@ internal class Habit(
     val code: ErrorCode = ErrorCode.P0139_NOT_MEZZE_SYNTAX,
 ) {
     private fun length(): Int =
-        if (tokenEndLine(last) == first.line && last.line == first.line) maxOf(1, tokenEndCol(last) - first.column + 1)
+        // A lexer error's text is its message, not what was written: it covers one character.
+        if (first.type == TokenType.ERROR && first === last) 1
+        else if (tokenEndLine(last) == first.line && last.line == first.line) maxOf(1, tokenEndCol(last) - first.column + 1)
         else maxOf(1, first.text.substringBefore('\n').length)
 
     /**
@@ -1121,11 +1123,21 @@ private val TYPE_TOKENS = setOf(TokenType.IDENTIFIER, TokenType.COMMA, TokenType
  * character alone says enough.
  */
 internal fun foreignCharacter(t: Token, source: String): Habit? {
-    if (t.text.length != 1) return null
     val at = t.position
+    val c = source.getOrNull(at) ?: return null
+    if (t.text.length != 1 && c != '!') return null
     val lineEnd = source.indexOf('\n', at).let { if (it < 0) source.length else it }
     val rest = source.substring(at + 1, lineEnd)
-    return when (t.text[0]) {
+    return when (c) {
+        '!' -> {
+            // `!b`, `!(a == b)`: C's and JavaScript's negation.
+            val operand = Regex("""^([A-Za-z_][A-Za-z0-9_.]*|\([^()]*\))""").find(rest)?.value
+            Habit(
+                "Mezze has no `!`: negate a Bool with its `.not {}` method",
+                listOf("write `${operand ?: "b"}.not {}`; `!=` is not-equal"),
+                t,
+            )
+        }
         '\\' -> {
             val m = Regex("""^\s*([A-Za-z_][A-Za-z0-9_]*(?:\s+[A-Za-z_][A-Za-z0-9_]*)*)\s*->""").find(rest) ?: return null
             val ps = m.groupValues[1].trim().split(Regex("\\s+"))

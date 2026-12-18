@@ -69,7 +69,7 @@ object ForeignSyntax {
         val written = first.value
         // Its column, when the text before it is the string's first part and has nothing escaped.
         val head = lit.parts.firstOrNull() as? ParsedStringPart.Literal
-        val prefix = head?.value?.let { v -> if (DOLLAR_BRACE.find(v) == first) v.substring(0, first.range.first) else null }
+        val prefix = head?.value?.let { v -> if (DOLLAR_BRACE.find(v)?.range == first.range && literals.first() === head) v.substring(0, first.range.first) else null }
         val loc = if (prefix != null && lit.loc.startLine == lit.loc.endLine && prefix.none { it == '\\' || it == '"' || it == '\n' || it == '\t' || it == '$' }) {
             val col = lit.loc.startCol + 1 + prefix.length
             Loc(lit.loc.file, lit.loc.startLine, col, lit.loc.startLine, col + written.length - 1)

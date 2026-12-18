@@ -248,6 +248,13 @@ class ForeignHabitsTest {
         "write `n.neg {}`; only a number literal takes a sign: `-5`",
     )
 
+    @Test
+    fun `a bang is not`() = habit(
+        "let f = { b: Bool } -> !b\n",
+        p0139, "Mezze has no `!`: negate a Bool with its `.not {}` method", 1, 24, 1,
+        "write `b.not {}`; `!=` is not-equal",
+    )
+
     // ─── Comments and strings ───────────────────────────────────────────────
 
     @Test
