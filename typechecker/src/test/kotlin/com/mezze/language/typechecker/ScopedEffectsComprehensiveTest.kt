@@ -679,7 +679,7 @@ class ScopedEffectsComprehensiveTest {
         )
         assertTrue(
             error.message?.contains("pool") == true ||
-            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
+            ((error as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()).any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'pool': ${error.message}"
         )
     }
@@ -706,7 +706,7 @@ class ScopedEffectsComprehensiveTest {
         )
         assertTrue(
             error.message?.contains("count") == true ||
-            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
+            ((error as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()).any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'count': ${error.message}"
         )
     }
@@ -736,7 +736,7 @@ class ScopedEffectsComprehensiveTest {
         )
         assertTrue(
             error.message?.contains("pool_id") == true ||
-            error.hints.any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
+            ((error as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()).any { it.contains("`count`") || it.contains("`pool`") || it.contains("`pool_id`") },
             "Expected suggestion for 'pool_id': ${error.message}"
         )
     }
@@ -765,7 +765,7 @@ class ScopedEffectsComprehensiveTest {
         assertTrue(
             error.message?.contains("cache_id") == true ||
             error.message?.contains("max_size") == true ||
-            error.hints.any { it.contains("cache_id") },
+            ((error as? com.mezze.language.typechecker.TypeCheckError)?.hints.orEmpty()).any { it.contains("cache_id") },
             "Expected available fields to be shown: ${error.message}"
         )
     }
