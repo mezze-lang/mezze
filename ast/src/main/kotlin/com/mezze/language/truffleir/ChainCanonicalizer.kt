@@ -746,7 +746,17 @@ object ChainCanonicalizer {
     ): Boolean {
         val fn = allFunctions[fLambda.functionHash] ?: return false
         if (fn.captureSlots.size != fLambda.captures.size) return false
-        if (fn.paramSlots.size != 2 || fn.localSlots.isNotEmpty()) return false
+        if (fn.paramSlots.size != 2) return false
+        // A FOLDER WITH LOCALS — `{ acc, x } -> do let y = x * 2; acc + y - x` — is not
+        // a formula, so none of the shapes below matches it, and it used to be refused
+        // here. Refusing declines the whole chain, and the fold then runs natively with
+        // a non-inlined call and two boxings per element. But the emitter does not need
+        // a formula: its last resort keeps the fused loop and CALLS the folder
+        // (`classifyFolderCall`), which the compiler then inlines. MEASURED 2026-12-18,
+        // `bench/cases/collfold` k14, 200 000 elements, sums equal: 8 727 ps/elem
+        // refused, 971 let through. So a two-parameter folder with locals is accepted
+        // and the emitter chooses; `isEffectSafe` still gates the candidate.
+        if (fn.localSlots.isNotEmpty()) return true
         return isFoldBodyEmittable(fn.body)
     }
 

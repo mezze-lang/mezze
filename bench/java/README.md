@@ -66,6 +66,7 @@ kept below with their dates; several were pessimistic for the reason in the last
 | map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
 | fold, `acc + x`, sequence vs `long[]` | 85 ps/elem | 169 | **0.5x** | Mezze ahead |
 | fold, max, sequence vs `long[]` | 730 ps/elem | 412 | 1.8x | was 9 400 this morning: an `if` in the callback kept the fold from fusing, then its elements were read boxed |
+| fold with a `let` in its callback, sequence | 960 ps/elem | — | — | was 8 727: a folder with locals was refused by fusion and ran natively |
 | fold, `acc + x`, list vs `LinkedList<Long>` | 1 235 ps/elem | 4 797 | **0.26x** | Mezze ahead |
 | fold, `acc + x`, set vs `HashSet<Long>` | 12 764 ps/elem | 3 423 | **3.7x** | a non-inlined call and two boxings per element; open |
 | function call | 623 ps | 208 ps | 3.0x | re-measured 2026-12-18, unchanged. The bare loop is 220: ~220 of the gap is the loop FORM (a loop with a call in it is not on the fused tier), ~184 the call |

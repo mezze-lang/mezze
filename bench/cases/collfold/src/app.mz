@@ -40,6 +40,9 @@ let time_it = { f } -> perform SystemTime in do
   let t1 = monotonic {}
   { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
 
+## Kernel 13's helper: enough in it that it is not folded into a formula.
+let keep_even = { v } -> if v % 2 == 0 then v else 0
+
 let report = { name, n, reps, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result / reps })" }
 
@@ -146,6 +149,23 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "12 list, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  ## 13-14. A FOLD WHOSE CALLBACK IS NOT A FORMULA: it calls a helper, or binds a
+  ## `let`. Neither is in the fold-tree grammar, so both are refused by the fusion
+  ## pass and run natively, a call per element. Added 2026-12-18 to price that.
+  else if k == 13 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + keep_even { v = x } }
+    thrice { f = f }
+    report { name = "13 seq, calls helper", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 seq, calls helper", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 seq, calls helper", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> do
+      let y = x * 2
+      acc + y - x }
+    thrice { f = f }
+    report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 seq, let in body", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

@@ -1740,3 +1740,7 @@ fold	HOST_long_array_add	169	4e8	200000	java:Baseline:17	2026-12-18
 fold	HOST_long_array_max	412	4e8	200000	java:Baseline:18	2026-12-18
 fold	HOST_hashset_add	3423	4e8	200000	java:Baseline:19	2026-12-18
 fold	HOST_linkedlist_add	4797	4e8	200000	java:Baseline:20	2026-12-18
+# A FOLDER WITH LOCALS FUSES, 2026-12-18. collfold, 200 000 elems, steady passes, sums equal.
+# k14 `{ acc, x } -> do let y = x * 2; acc + y - x`: 8 727 refused. k13 calls a small helper: 934 before.
+seq	fold_real_let_in_callback	960	2e5	200000	collfold:14	2026-12-18
+seq	fold_real_calls_helper	846	2e5	200000	collfold:13	2026-12-18

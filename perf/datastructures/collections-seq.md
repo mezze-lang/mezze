@@ -137,7 +137,7 @@
 
 `average`, `binary_search_by`, `binary_search_insert_point`, `cartesian_product`, `chunks_exact`, `combinations`, `compare`, `contains`, `count_element`, `dedup_by`, `distinct`, `drop`, `drop_while`, `empty`, `ends_with`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `first`, `flatten`, `for_each`, `from_deque`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_consecutive`, `group_consecutive_by`, `head`, `index_of`, `init`, `is_sorted_descending`, `last`, `last_index_of`, `lower_bound`, `max`, `max_float`, `median`, `min`, `min_float`, `none`, `nth`, `of`, `partition`, `permutations`, `product`, `product_float`, `push_front`, `range_step`, `reduce`, `remove`, `remove_at`, `replace`, `replace_all`, `reverse`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `sliding`, `span`, `split`, `split_at`, `starts_with`, `stddev`, `subsequences`, `sum_float`, `swap`, `tail`, `take`, `take_while`, `to_deque`, `to_list`, `to_map`, `to_sorted_map`, `to_sorted_set`, `unzip`, `update`, `upper_bound`, `variance`, `zip3`, `zip4`, `zip_with`, `zip_with_index`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (7)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -147,6 +147,8 @@ real; the name needs a home.
 |---|---|---|
 | `seq::fold_elem` | 403 | collfold |
 | `seq::fold_real_add_init1` | 85 | collfold:9 |
+| `seq::fold_real_calls_helper` | 846 | collfold:13 |
+| `seq::fold_real_let_in_callback` | 960 | collfold:14 |
 | `seq::fold_real_max` | 730 | collfold:10 |
 | `seq::fold_real_max_before_conditional_fusion` | 9 400 | collfold:10 |
 | `seq::fold_sum_rewritten` | 205 | collfold:2 |

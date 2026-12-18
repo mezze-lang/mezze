@@ -249,3 +249,30 @@ compiled loop, callback inlined) would remove the call and the boxing but not th
 — perhaps 2x, not 4x. The larger lever is the trie's memory layout, which is a
 data-structure change and out of scope for a fusion fix. NOT BUILT; recorded so the
 next reader does not repeat either experiment.
+
+## A folder with a `let` fuses — 8 727 → 960 ps/elem (2026-12-18)
+
+The third fold cliff of the day, and the last in this grammar: a folder that binds a
+local. It is not a formula, so `isFoldLambdaEmittable` refused it (it required zero
+locals), the chain was declined, and the fold ran natively. But the emitter does not
+need a formula — its last resort keeps the fused loop and CALLS the folder
+(`classifyFolderCall`), which the compiler inlines. A two-parameter folder with locals
+is now accepted and the emitter chooses; `isEffectSafe` still gates the candidate.
+
+| `collfold`, 200 000 elems | before | after |
+|---|---|---|
+| k14, `let` in the callback | 8 727 | **960** |
+| k13, callback calls a small helper | 934 | 846 |
+
+(k13 was already fast: the helper is inlined at lowering and what is left is a
+conditional, which fuses since the earlier commit.)
+
+`FolderWithLocalsFusionTest`, 7, pins VALUES — accepting more folders is where a wrong
+one would come from: a `let`, two dependent `let`s, a local that must not leak between
+iterations, a `let` beside a capture, after a stage, a record accumulator, and an
+effectful folder with an order-sensitive accumulator.
+
+So a real fold over a sequence today: add 85, max 730, with a `let` 960 — from 9 400 /
+8 727 for the last two this morning. STILL OPEN in this family: `&&` in a condition, and
+the same question for the OTHER callback sinks (for_each, any/all/find/count, map and
+filter stages) which have not been measured with an `if` or a `let` in the callback.
