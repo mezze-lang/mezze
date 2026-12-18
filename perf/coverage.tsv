@@ -1611,3 +1611,11 @@ calls	defunc_stdlib_fold	899	2e8	1	defunc:6	2026-12-18
 # RETRACTS two "open" items on perf/areas/function-calls.md: "row 3 own HOF 12 050" and
 # "a HOF with two polymorphic callbacks costs 11.6x (10 279)". Today they are 861 and 885,
 # within 1.15x of the inline form. Closed by earlier work; the page was never updated.
+# RECORD SPREAD, re-measured 2026-12-18, bounded regime, capped, 2e8 iterations, sums equal.
+records	carried_explicit_update	427	2e8	1	recsplit:4	2026-12-18
+records	carried_spread_update_toplevel	3214	2e8	1	recsplit:5	2026-12-18
+records	carried_spread_update_LOCAL_lambda	3199	2e8	1	recsplit:13	2026-12-18
+records	arity_control_3_params	446	2e8	1	recsplit:6	2026-12-18
+# `{ ...r, a = i }` is 7.5x `{ a = i, b = r.b }`, and it is NOT about where the loop is
+# declared (row 13, a local lambda, is the same). Third timed pass of both spread rows is
+# ~9 000 (recompilation), as before.

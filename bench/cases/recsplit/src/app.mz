@@ -91,6 +91,18 @@ let time_it = { f } -> perform SystemTime in do
   let t1 = monotonic {}
   { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
 
+## 13. KERNEL 5 WITH THE LOOP AS A LOCAL LAMBDA. `go_u` is a TOP-LEVEL declaration, and
+##     ParamScalarizer — the pass that dissolves a record parameter into one parameter
+##     per field, spread and all — refuses top-level declarations because something
+##     outside the program might call them. Most real loops are written like this one,
+##     local to the function that runs them. If this row sits at the control and row 5
+##     does not, the spread's cost is a property of where the loop is DECLARED.
+let k_spread_local = { n } -> do
+  let go = { i, acc, r } ->
+    if i <= 0 then acc + r.a
+    else go { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+  go { i = n, acc = 0, r = { a = 0, b = 7 } }
+
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
@@ -324,6 +336,13 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
     report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
     report { name = "11 spread, dropped ", n = n, r = time_it { f = {} -> k_spread_dropped { n = n } } }
+  else if k == 13 then do
+    k_spread_local { n = n }
+    k_spread_local { n = n }
+    k_spread_local { n = n }
+    report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
+    report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
+    report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
   else do
     k_spread_const { n = n }
     k_spread_const { n = n }

@@ -432,3 +432,37 @@ is the work the directive selects.
 Remaining, in the same spirit but unpriced: the ~1 000 natives still on the record
 ABI, where a declaration moves them to the scalar one (1.17-1.57x, no static
 property predicts which).
+
+## Carried spread: why it is 7.5x, and the plan (2026-12-18)
+
+Re-measured: explicit update 427 ps, spread update 3 214, arity control 446. The spread is
+executed by the runtime `SpreadRecord` op (variadic, shape-cached, all-object result); the
+explicit form is scalar-replaced to nothing. Years of tuning went into the op. The fix
+that removes the cost belongs earlier, in `ParamScalarizer`, which already dissolves a
+record PARAMETER into one parameter per field — and declines this loop for two reasons,
+both read off the source:
+
+1. **Single-parameter functions only** (`fn.paramSlots.size != 1 -> null`). The loop is
+   `go { i, acc, r }`: a record carried ALONGSIDE other parameters, at least as common as
+   the all-state-in-one-record style the pass was written for. Row 13 confirms it is not
+   about top-level versus local: a local lambda with three parameters is just as slow.
+2. **Dead spreads only.** `paramUse` allows `{ ...st, i = …, acc = … }` only when every
+   field is overridden beside the spread. `{ ...r, a = i }` keeps `b` from `r`, so it is
+   refused even with one parameter.
+
+Plan, in order:
+- field set from the CALL SITES, not from the fields read (a field that is only ever
+  carried through a spread is never read): every non-self call site must pass a literal
+  record with the same field names; that set, which must contain every field read, is F;
+- LIVE spread: in a self call, a field of F not written beside the spread is supplied by
+  the parameter that now holds it;
+- expand the record parameter IN PLACE among the others, renumbering later parameters
+  (still refusing functions with locals, as today);
+- `Plan` gains the parameter's index, which `FinalPrograms` persists — that schema change
+  is part of the work, as are the direct, indirect-scalar and indirect-record call forms;
+- `ParamScalarizationTest` is the existing guard and gets the new shapes.
+
+Field ORDER is not an obstacle: a probe showed literals keep their written order,
+equality ignores order, and the result of spreading a record PARAMETER already prints in a
+canonical order rather than the source's — because this pass, where it applies, already
+rebuilds the record.
