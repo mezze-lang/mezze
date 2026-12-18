@@ -47,6 +47,43 @@ abort is **30x** — still the largest gap on the surface, and two orders of
 magnitude smaller than the figure this file first carried. Kernel 9 is kept only
 to show what elision is worth (47x) and as the cautionary example.
 
+## Where it stands, 2026-12-18 (evening) — read this table first
+
+Bounded regime, every bench through `bench/capped.sh`, results checked. Older rows are
+kept below with their dates; several were pessimistic for the reason in the last line.
+
+| what | Mezze | Java / host | ratio | note |
+|---|---|---|---|---|
+| counted loop (honest comparand) | 208 ps | 782 ps | **0.27x** | Mezze ahead |
+| string concat | 4 362 ps | 5 898 ps | **0.74x** | JVM launcher; native image keeps its boundary |
+| string interpolation, one value | 4 317 ps | — | at concat | was 9 748 this morning |
+| effect operation, no arguments | 507 ps | — | — | |
+| effect operation, 1 / 2 arguments | 567 / 597 ps | — | — | were 9 950 / 2 500 |
+| buried `perform H in E.op {…}` | 3 ns | — | — | was 36 ns: no handler install when the body is only H's operations |
+| carried record, spread, LOCAL loop | 431 ps | 210 ps | 2.1x | was 3 199 |
+| carried record, spread, TOP-LEVEL loop | ~3 250 ps | 210 ps | **15x** | needs a design decision — `perf/areas/records.md` |
+| random draw, wide | 4 463 ps | 2 334 ps | 1.9x | was 15 942 this morning |
+| map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
+| function call | 634 ps | 210 ps | 3.0x | NOT re-measured since 2026-12-13 |
+| python attribute read | 30 ns | 16 ns | 1.9x | was 190 ns yesterday |
+| python method invoke | 58 ns | 28 ns | 2.1x | was 220 |
+| JVM host read / invoke | 3 / 29 ns | — | — | were reported as 105 / 166 — harness |
+| JS property read | 130 ns | 9.3 ns | **14x** | inner context by decision (JS contexts are single-threaded) |
+| JS method invoke | 161 ns | 23 ns | 7x | same |
+| spawn + await | 5.8 ms | 5.4 ms | 1.07x | 2026-12-15 |
+| abort | 69 043 ps | 2 284 ps | **30x** | parked by the user until the rest is done |
+
+**A harness flaw found today, which made interop rows pessimistic:** a loop function
+called once to warm up and once to time is only ever compiled by on-stack replacement,
+so the single timed call started in the interpreter. The three polyglot cases now time
+each row three times per process and report pass 3. Cases that call their kernel several
+times (`effectsurface`, `recsplit`, `allocsurface`, `random_cost`) were not affected in
+the same way — their passes agree with each other.
+
+**Native image:** the blocklist analysis is clean for everything above; no image has been
+built on this machine (the build runs out of heap after the compile stage), so no row
+here is a native measurement.
+
 ## Mezze against Java, JVM, 2026-12-13
 
 | what | Mezze | Java | ratio | Mezze kernel |
