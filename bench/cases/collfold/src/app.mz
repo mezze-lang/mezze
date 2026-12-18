@@ -306,6 +306,34 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "35 set, max       ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 36 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> map::fold { m = m1, init = 1, f = { acc, k, v } -> acc + v }
+    thrice { f = f }
+    report { name = "36 map, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 map, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 map, init=1    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 37 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> iter::zip { a = iter::from_seq { xs = map::keys_seq { m = m1 } }, b = iter::from_seq { xs = map::values_seq { m = m1 } } }.fold { init = 1, f = { acc, x } -> acc + x.snd }
+    thrice { f = f }
+    report { name = "37 map zip fold   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 map zip fold   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 map zip fold   ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 38 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> seq::fold { xs = map::values_seq { m = m1 }, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "38 map values fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 map values fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 map values fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 39 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> seq::size { xs = map::keys_seq { m = m1 } } + seq::size { xs = map::values_seq { m = m1 } }
+    thrice { f = f }
+    report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 map k+v copies ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

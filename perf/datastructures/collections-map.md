@@ -4,7 +4,7 @@
 
 # map
 
-`std::collections::map` · 53 operations · 20 with a bench row · 17 with a number · point floor `map::size` = 415 ps · walk floor `map::sum_values` = 3 034 ps/elem
+`std::collections::map` · 53 operations · 22 with a bench row · 17 with a number · point floor `map::size` = 415 ps · walk floor `map::sum_values` = 3 034 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -33,7 +33,7 @@
 | `invert` | **UNMEASURED** | | | | |
 | `is_empty` | 310 |  |  | 0.7x | mapsurface:14 |
 | `keys` | 4 269 129 | 1000 | 4 269 | 1.4x walk | mapsurface:18 |
-| `keys_seq` | **UNMEASURED** | | | | |
+| `keys_seq` | — | | | | called in collfold, no number |
 | `map_keys` | **UNMEASURED** | | | | |
 | `map_values` | 9 824 931 | 1000 | 9 824 | 3.2x walk | mapsurface:21 |
 | `max_key` | **UNMEASURED** | | | | |
@@ -59,14 +59,14 @@
 | `to_sorted_map` | **UNMEASURED** | | | | |
 | `update` | 59 481 |  |  | 143.3x | mapsurface:17 |
 | `values` | 6 564 528 | 1000 | 6 564 | 2.2x walk | mapsurface:19 |
-| `values_seq` | **UNMEASURED** | | | | |
+| `values_seq` | — | | | | called in collfold, no number |
 | `zip_maps` | **UNMEASURED** | | | | |
 
-## Unmeasured (33 of 53)
+## Unmeasured (31 of 53)
 
-`all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `keys_seq`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `values_seq`, `zip_maps`
+`all`, `any`, `diff_maps`, `equals`, `filter_keys`, `filter_values`, `find`, `flat_map`, `from_keys`, `group_by_value`, `intersect_maps`, `invert`, `map_keys`, `max_key`, `max_value`, `merge_with`, `min_key`, `min_value`, `none`, `of`, `partition`, `reduce`, `reject_keys`, `remove_all`, `select_keys`, `singleton`, `sum_values`, `symmetric_diff_maps`, `to_list`, `to_sorted_map`, `zip_maps`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (12)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,8 +74,15 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `map::fold_real` | 21 620 | collfold:36 |
+| `map::fold_real_small` | 14 946 | collfold:36 |
 | `map::fold_values_vs_java_2195` | 6 311 | collfold:7 |
 | `map::get_miss` | 5 976 | mapsurface:2 |
 | `map::java_hashmap_entries_to_kv` | 3 710 103 | scratch MB.java:3 |
 | `map::java_hashmap_keys_handfilled` | 1 780 525 | scratch MB.java:2 |
 | `map::java_hashmap_keyset_toarray` | 1 932 103 | scratch MB.java:1 |
+| `map::keys_seq_plus_values_seq_copies` | 13 142 | collfold:39 |
+| `map::sum_values_walk` | 5 107 | collfold:7 |
+| `map::sum_values_walk_small` | 1 789 | collfold:7 |
+| `map::values_seq_then_fold` | 8 179 | collfold:38 |
+| `map::zip_keys_values_fold_by_hand` | 56 086 | collfold:37 |

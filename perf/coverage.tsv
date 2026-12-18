@@ -1800,3 +1800,11 @@ seq	sum_via_fold_rewrite	132	2e5	200000	collfold:2	2026-12-18
 seq	sum_via_fold_rewrite_small	241	3e7	100	collfold:2	2026-12-18
 # Java comparand: HashMap<Long,Long> folded by entry with a 3-arg lambda (Baseline 25) = 2 195. Mezze map::fold:
 map	fold_values_vs_java_2195	6311	2e5	200000	collfold:7	2026-12-18
+# MAP FOLDS, 2026-12-18, collfold, one regime. Java HashMap<Long,Long> by entry through a lambda (Baseline 25): 2 195.
+map	sum_values_walk	5107	2e5	200000	collfold:7	2026-12-18
+map	sum_values_walk_small	1789	2e7	2000	collfold:7	2026-12-18
+map	fold_real	21620	2e5	200000	collfold:36	2026-12-18
+map	fold_real_small	14946	2e7	2000	collfold:36	2026-12-18
+map	values_seq_then_fold	8179	2e5	200000	collfold:38	2026-12-18
+map	keys_seq_plus_values_seq_copies	13142	2e5	200000	collfold:39	2026-12-18
+map	zip_keys_values_fold_by_hand	56086	2e5	200000	collfold:37	2026-12-18
