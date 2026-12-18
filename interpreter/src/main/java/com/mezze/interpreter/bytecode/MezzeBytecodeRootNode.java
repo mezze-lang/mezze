@@ -4003,13 +4003,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         // was 2x there (`allocsurface` k3, 9 839 -> 4 392 ps), and this kernel (k4)
         // sat at 9 748 beside it. `TruffleOptions.AOT` is a build-time constant, so
         // the image keeps only the boundary call.
+        //
+        // THE LITERAL MUST BE A CONSTANT TO THE COMPILER, and `parts[0]` is not: the
+        // operand array is constant but its ELEMENTS are ordinary array loads. With
+        // the inline concat alone this kernel stopped at 7 521 against concat's 4 300,
+        // both making the same two allocations — the difference was that `"a" + "b"`
+        // had two constant operands (length and coder folded) while here the literal
+        // was a string read at run time, so `concat` ran its general path. Hence the
+        // `dimensions = 1` cache of the same array: per call site, and its elements
+        // fold.
         @Specialization
-        public static String doOne(String[] parts, Object value) {
-            if (!com.oracle.truffle.api.TruffleOptions.AOT && parts.length == 2 && value instanceof String v) {
-                String first = parts[0];
-                return first == null ? v.concat(parts[1]) : first.concat(v);
+        public static String doOne(String[] parts, Object value,
+                @Cached(value = "parts", dimensions = 1, allowUncached = true, neverDefault = true) String[] constParts) {
+            if (!com.oracle.truffle.api.TruffleOptions.AOT && constParts.length == 2 && value instanceof String v) {
+                String first = constParts[0];
+                return first == null ? v.concat(constParts[1]) : first.concat(v);
             }
-            return buildInterpolatedString1(parts, value);
+            return buildInterpolatedString1(constParts, value);
         }
     }
 

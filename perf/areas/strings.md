@@ -94,6 +94,10 @@ characters, now 2.2x the concat it used to equal. Next string row.
 the commonest shape — one literal, one value already a Str — as an inline concat on the
 JVM, taking `buildInterpolatedString1`'s boundary only otherwise and on native image.
 
-OPEN: it is still ~3 ns above `str::concat` of the same two characters (4 300), and the
-two now do the same copy. Not yet profiled; the cause is not known.
+CLOSED the same day: **7 521 → 4 317 ps, equal to concat (4 362).** A profile showed the
+same two allocations in both kernels; the difference was that concat's operands are
+both CONSTANTS, so length and coder fold, while interpolation's literal was `parts[0]` —
+the operand array is constant, its elements are ordinary array loads — and
+`String.concat` ran its general path. `InterpolateString1` now reads the literal through
+a `@Cached(dimensions = 1)` copy of the same array, whose elements do fold.
 Native image unverified, as for concat.
