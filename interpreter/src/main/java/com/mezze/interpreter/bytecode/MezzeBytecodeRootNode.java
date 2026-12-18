@@ -4584,7 +4584,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // sink predicate of their own and never had one here.
                     && (sinkPredCmpOp < 0
                         || sinkKind == FLP_SINK_ANY || sinkKind == FLP_SINK_ALL
-                        || sinkKind == FLP_SINK_FIND || sinkKind == FLP_SINK_NONE)) {
+                        || sinkKind == FLP_SINK_FIND || sinkKind == FLP_SINK_NONE)
+                    // No divide, and no remainder except by a power of two: see
+                    // FlpSimd.vectorisable for what the vector path costs otherwise.
+                    && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
+                            filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
                 return FlpSimd.flpArraySimd(data, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
@@ -4959,7 +4963,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // sink predicate of their own and never had one here.
                     && (sinkPredCmpOp < 0
                         || sinkKind == FLP_SINK_ANY || sinkKind == FLP_SINK_ALL
-                        || sinkKind == FLP_SINK_FIND || sinkKind == FLP_SINK_NONE)) {
+                        || sinkKind == FLP_SINK_FIND || sinkKind == FLP_SINK_NONE)
+                    // No divide, and no remainder except by a power of two: see
+                    // FlpSimd.vectorisable for what the vector path costs otherwise.
+                    && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
+                            filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
                 return FlpSimd.flpRangeSimd(start, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,

@@ -539,8 +539,15 @@ final class FlpSimdKernels {
         // All lanes of b are the same value (broadcast).
         long divisor = b.lane(0);
         if (divisor > 0 && (divisor & (divisor - 1)) == 0) {
-            // Power of 2: a % divisor == a & (divisor - 1)
-            return a.and(divisor - 1);
+            // Power of 2. `a & (divisor - 1)` is the remainder only for a >= 0: the
+            // language's `%` takes the sign of the dividend, so -3 % 2 is -1 where
+            // -3 & 1 is 1. This returned the mask alone until 2026-12-18, so
+            // `x % 2 == 1` over negative elements counted lanes the scalar loop does
+            // not (`SimdRemainderTest`). A negative lane with a non-zero masked value
+            // has `divisor` subtracted.
+            LongVector r = a.and(divisor - 1);
+            var fix = a.lt(0).and(r.eq(0).not());
+            return r.sub(b, fix);
         }
         // General case: a - (a/b)*b
         LongVector q = a.div(b);

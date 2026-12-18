@@ -1755,3 +1755,8 @@ seq	map_sum_let_in_mapper	1069	2e5	200000	collfold:20	2026-12-18
 seq	filter_sum_PLAIN_OPEN	10276	2e5	200000	collfold:21	2026-12-18
 seq	filter_sum_let_in_predicate	1117	2e5	200000	collfold:22	2026-12-18
 seq	map_sum_if_in_mapper	901	2e5	200000	collfold:23	2026-12-18
+# DIVIDES AND GENERAL REMAINDERS KEPT OFF THE SIMD KERNEL (FlpSimd.vectorisable), 2026-12-18. collfold,
+# 200 000 Ints, sums equal. k21 before: 10 276. k17 (x % 2, stays vector) pays for the corrected sign: 140 -> 211.
+seq	filter_sum_plain_mod3	751	2e5	200000	collfold:21	2026-12-18
+seq	count_plain_mod2_sign_correct	211	2e5	200000	collfold:17	2026-12-18
+seq	filter_sum_let_in_predicate	1113	2e5	200000	collfold:22	2026-12-18

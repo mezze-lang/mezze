@@ -292,10 +292,32 @@ the lambda from the fused loop. They now go straight to it (capture-free lambdas
 | `seq::count` with an `if` | 140 | 936 | 936 (not this change) |
 | map with an `if`, then sum | 146 | 901 | 901 (not this change) |
 
-**OPEN, and it is a plain callback:** filter then sum with `x % 3 == 0` is 10 276
-ps/elem — ten times the same chain with a `let` in the predicate, and 70x a count with
-an equivalent predicate. Not a refused lambda (those now fall to the call shape and are
-fast); something in the path a classified compound filter takes. Next.
+**The plain filter then sum at 10 276 ps/elem is DONE — see the next section:** it was
+on the vector kernel, running an integer divide lane by lane.
 
 Also open: the ~900 ps of a callback with an `if` or a `let` against ~150 plain — the
 call shape. The conditional grammar could take the `if` cases to the inline form.
+
+## The SIMD kernel was dividing lane by lane, and getting `% 2^k` wrong (2026-12-18)
+
+`collfold` k21, `filter { x % 3 == 0 }` then `sum`, 200 000 Ints: 10 276 ps/elem. A
+profile: `FlpSimdKernels.flpArray`, with 11 GB of `long[]` allocated inside
+`Long512Vector.bOp` and 371 collections. There is no vector integer divide on x86, and
+the general remainder is `a - (a / b) * b`; the Vector API runs that divide as per-lane
+scalar code with a fresh array per vector. The kernel's own comment says "disastrous
+for throughput" — and had a fast path only for a power-of-two divisor.
+
+1. **Routing.** `FlpSimd.vectorisable` — no DIV anywhere, MOD only by a positive power
+   of two, never with the element itself as divisor — is now part of both routing
+   conditions (array and range). Anything else takes the scalar compiled loop.
+   k21: **10 276 → 751**.
+2. **A wrong answer, older than today.** The power-of-two path computed `x % 2^k` as
+   `x & (2^k - 1)`, which is the remainder only for x >= 0; the language's `%` takes the
+   dividend's sign (-3 % 2 is -1). So `x % 2 == 1` over negative elements matched lanes
+   the scalar loop does not. A negative lane with a non-zero masked value now has the
+   divisor subtracted. It costs the `% 2` rows a little: k17 140 → 211.
+
+`SimdRemainderTest`, 8: each runs the fused chain and an explicit recursive loop over
+the same range in ONE program and requires them to agree — negative and positive
+ranges, divisors 2, 3, 4 and 8 — so it does not depend on what `%` is defined to do.
+The vector path was present in the test JVM (the availability test did not skip).

@@ -48,6 +48,47 @@ final class FlpSimd {
      */
     static final int SIMD_THRESHOLD = AVAILABLE ? FlpSimdKernels.vectorLength() * 4 : Integer.MAX_VALUE;
 
+    private static final int OP_DIV = 3, OP_MOD = 4;
+
+    /**
+     * Whether EVERY arithmetic step of the chain has a vector form worth taking.
+     *
+     * <p>There is no vector integer division on x86, so a lane-wise divide — and the
+     * general remainder, which is built from one — runs as per-lane scalar code with a
+     * fresh array per vector. MEASURED 2026-12-18, `bench/cases/collfold` kernel 21,
+     * `filter { x % 3 == 0 }` then `sum` over 200 000 Ints: 10 276 ps/elem on this
+     * path (11 GB of `long[]` allocated inside `Long512Vector.bOp`, 371 collections)
+     * against ~1 100 for the SAME chain kept out of it. The kernel's own comment calls
+     * the divide "disastrous for throughput"; nothing stopped a chain reaching it.
+     *
+     * <p>So: no DIV anywhere, and MOD only by a positive power of two, which the
+     * kernel does with a mask. A step whose operand is the element itself
+     * (`selfMap`) has no constant divisor and is refused for both.
+     */
+    static boolean vectorisable(int mapOp, long mapOperand, boolean selfMap,
+                                int extraOps, long[] extraLits,
+                                int filterPreOp, long filterPreRhs,
+                                int foldOp,
+                                int sinkPredPreOp, long sinkPredPreRhs) {
+        if (!stepOk(mapOp, mapOperand, selfMap)) return false;
+        if (!stepOk(filterPreOp, filterPreRhs, false)) return false;
+        if (!stepOk(sinkPredPreOp, sinkPredPreRhs, false)) return false;
+        if (foldOp == OP_DIV || foldOp == OP_MOD) return false;
+        for (int s = 0; s < MezzeBytecodeRootNode.FLP_MAX_EXTRA_MAPS; s++) {
+            int field = (extraOps >>> (s * 5)) & 0x1F;
+            if (field == 0) break;
+            long lit = extraLits != null && s < extraLits.length ? extraLits[s] : 0L;
+            if (!stepOk((field & 0xF) - 1, lit, (field & 0x10) != 0)) return false;
+        }
+        return true;
+    }
+
+    private static boolean stepOk(int op, long rhs, boolean self) {
+        if (op == OP_DIV) return false;
+        if (op == OP_MOD) return !self && rhs > 0 && (rhs & (rhs - 1)) == 0;
+        return true;
+    }
+
     /** Delegates to the kernels. Callers gate on {@link #AVAILABLE} first. */
     static Object flpRangeSimd(long start, int n, int sinkKind,
                                int mapOp, long mapOperand, boolean selfMap,
