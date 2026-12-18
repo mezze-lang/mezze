@@ -375,8 +375,8 @@ class DidYouMeanAndHabitsTest {
 
     @Test
     fun `a comptime thunk that captures a parameter is found by check`() {
-        val e = only(ErrorCode.V0802_COMPTIME_NOT_CLOSED, errorsOf(
-            """
+        // As `mez check` checks it: a program, whose validation runs before anything is lowered.
+        val src = """
             use std::comptime::{ Comptime, ComptimeEval }
             use std::effects::noop::{ noop }
 
@@ -384,9 +384,12 @@ class DidYouMeanAndHabitsTest {
               noop {}
               n * 2
             }
-            """,
-        ))
-        assertTrue(e.message.startsWith("`comptime` cannot capture `n`"), e.message)
+            """
+        val errors = try { errorsOf(src, strict = true).map { it.code to it.message } }
+            catch (e: com.mezze.language.typechecker.TypeCheckError) { listOf(e.code to (e.message ?: "")) }
+        assertEquals(1, errors.size, errors.toString())
+        assertEquals(ErrorCode.V0802_COMPTIME_NOT_CLOSED, errors[0].first)
+        assertTrue(errors[0].second.startsWith("`comptime` cannot capture `n`"), errors[0].second)
     }
 
     @Test
