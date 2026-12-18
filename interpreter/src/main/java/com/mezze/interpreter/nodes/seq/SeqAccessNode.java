@@ -34,6 +34,33 @@ import com.oracle.truffle.api.profiles.InlinedBranchProfile;
 public abstract class SeqAccessNode extends MezzeNode {
 
     /**
+     * A sequence of Ints read as a `long`, with no box.
+     *
+     * <p>{@link #accessSeq} returns `seq.get(i)`, an Object: for long storage that is
+     * `Long.valueOf` behind an interface call the compiler does not see through, so
+     * the box is real. MEASURED 2026-12-18, `bench/cases/collfold` kernel 10 — a fused
+     * max over 200 000 Ints: 97% of the samples in the loop, 27.9 GB of `Long`
+     * allocated in `MezzeSeq.get`, 716 collections, 2 715 ps an element against 107
+     * for the fold that reads its elements through the long-sum path. The loop had
+     * fused; its element read had not been specialised.
+     */
+    @Specialization(guards = "seq.isLongStorage()")
+    public static long accessLongSeq(
+            VirtualFrame frame,
+            MezzeSeq seq,
+            long index,
+            @Bind Node node,
+            @Cached @Shared("boundsError") InlinedBranchProfile boundsErrorProfile
+    ) {
+        int idx = (int) index;
+        if (idx < 0 || idx >= seq.size()) {
+            boundsErrorProfile.enter(node);
+            throw new ArrayIndexOutOfBoundsException("Index " + index + " out of bounds for sequence of length " + seq.size());
+        }
+        return seq.getLong(idx);
+    }
+
+    /**
      * MezzeSeq (persistent vector) access - O(log32 n) ≈ O(1)
      */
     @Specialization

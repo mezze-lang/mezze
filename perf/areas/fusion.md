@@ -173,11 +173,37 @@ grammar now admits `if <comparison of trees> then <tree> else <tree>`, at the ro
 nested, in both `ChainCanonicalizer` and the emitter (`emitFoldTree`'s `IfIR` case).
 
 OPEN, in the order they will be taken:
-- **2 715 is not ~300.** The fused conditional is still ~25x a plain add. Not profiled;
-  a boxed accumulator or conditional result is the first suspect.
+- ~~2 715 is not ~300~~ — DONE the same day, see the next section: the loop was
+  reading every element boxed. Now 730.
 - **`&&` in the condition does not fuse** — the body does not arrive with an inline AND
   node. `ConditionalFoldFusionTest` pins its ANSWER and says so.
 - the list fold (1 297) and the set fold (12 764; see the section above — promotion is
   measured worse, it needs a cursor source);
 - folds whose callback is a call, a `let` or a record accumulator: still refused here,
   though the emitter has a "keep the loop and call the folder" mode.
+
+## A fused loop was reading Int elements BOXED — max fold 2 715 → 730 ps/elem (2026-12-18)
+
+A profile of the fused max fold (`collfold` k10): 97% of the samples in the loop,
+**27.9 GB of `Long` allocated in `MezzeSeq.get`**, 716 collections. The loop had fused;
+its element read had not been specialised. `SeqAccessNode.accessSeq` returned
+`seq.get(i)` as an Object, and for long storage that is `Long.valueOf` behind an
+interface call the compiler does not see through.
+
+`SeqAccessNode.accessLongSeq` (guard `seq.isLongStorage()`, returns `long`) is now the
+first specialization. `SeqAccessNode` is the element read of every fused loop over a
+sequence, so this is not specific to folds.
+
+| `collfold`, 200 000 elems | before | after |
+|---|---|---|
+| seq, max | 2 715 | **730** |
+| seq, `acc + x`, `init = 1` | 107 | 85 |
+| seq, sum-rewritten | 226 | 205 |
+| list, `acc + x`, `init = 1` | 1 297 | 1 235 |
+
+The max over the day: 9 400 → 2 715 (the fold fuses) → 730 (its element is not boxed).
+It is still ~8x the plain add, which is presumably vectorised where a data-dependent
+select is not; no Java comparand exists yet to say what the floor is.
+
+OWED: re-measure the other fused chains over Int sequences (map / filter / any / count),
+which share this read.

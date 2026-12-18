@@ -1729,3 +1729,8 @@ seq	fold_real_max_before_conditional_fusion	9400	2e5	200000	collfold:10	2026-12-
 seq	fold_real_max	2715	2e5	200000	collfold:10	2026-12-18
 list	fold_left_real_add_init1	1297	2e5	200000	collfold:12	2026-12-18
 set	fold_real_add_init1	12764	2e5	200000	collfold:11	2026-12-18
+# SeqAccessNode.accessLongSeq — a fused loop reads an Int sequence's element unboxed, 2026-12-18.
+# collfold, 200 000 elems, steady passes. Before: max 2 715, add 107, sum-rewritten 226.
+seq	fold_real_max	730	2e5	200000	collfold:10	2026-12-18
+seq	fold_real_add_init1	85	2e5	200000	collfold:9	2026-12-18
+seq	fold_sum_rewritten	205	2e5	200000	collfold:2	2026-12-18
