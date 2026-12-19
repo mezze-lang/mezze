@@ -8,130 +8,130 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add` | 3 107 | 200 | 15 | — | seqops:1 |
-| `all` | 76 | 200 | 0 | — | seqops:2 |
-| `any` | 19 105 | 200 | 95 | — | seqops:3 |
-| `average` | 11 898 | 200 | 59 | — | seqops:4 |
-| `binary_search` | 14 741 | 200 | 73 | — | seqops:5 |
-| `binary_search_by` | 12 338 | 200 | 61 | — | seqops:6 |
-| `binary_search_insert_point` | 3 777 | 200 | 18 | — | seqops:7 |
-| `cartesian_product` | 1 488 632 | 200 | 7 443 | — | seqops:8 |
-| `chunk` | 1 788 | 200 | 8 | — | seqops:9 |
-| `chunks_exact` | 2 386 | 200 | 11 | — | seqops:10 |
-| `combinations` | 2 235 482 | 200 | 11 177 | — | seqops:11 |
-| `compare` | 15 241 | 20000 | 0 | — | seqops:12 |
-| `concat` | 4 768 | 200 | 23 | — | seqops:13 |
-| `contains` | 11 472 | 200 | 57 | — | seqops:14 |
-| `count` | 735 | 200 | 3 | — | seqops:15 |
-| `count_element` | 207 | 200 | 1 | — | seqops:16 |
-| `dedup` | 22 144 | 20000 | 1 | — | seqops:17 |
-| `dedup_by` | 31 621 | 20000 | 1 | — | seqops:18 |
-| `distinct` | 10 383 | 20000 | 0 | — | seqops:19 |
-| `drop` | 743 | 200 | 3 | — | seqops:20 |
-| `drop_while` | 924 | 200 | 4 | — | seqops:21 |
-| `empty` | 183 | 200 | 0 | — | seqops:22 |
-| `ends_with` | 16 303 | 20000 | 0 | — | seqops:23 |
-| `enumerate` | 632 | 200 | 3 | — | seqops:24 |
+| `add` | 529 | 20000 | 0 | — | seqops:1 |
+| `all` | 48 | 20000 | 0 | — | seqops:2 |
+| `any` | 30 | 20000 | 0 | — | seqops:3 |
+| `average` | 2 182 | 20000 | 0 | — | seqops:4 |
+| `binary_search` | 22 | 20000 | 0 | — | seqops:5 |
+| `binary_search_by` | 23 | 20000 | 0 | — | seqops:6 |
+| `binary_search_insert_point` | 15 | 20000 | 0 | — | seqops:7 |
+| `cartesian_product` | 1 545 510 | 200 | 7 727 | — | seqops:8 |
+| `chunk` | 1 150 | 20000 | 0 | — | seqops:9 |
+| `chunks_exact` | 1 106 | 20000 | 0 | — | seqops:10 |
+| `combinations` | 2 241 235 | 200 | 11 206 | — | seqops:11 |
+| `compare` | 16 430 | 20000 | 0 | — | seqops:12 |
+| `concat` | 1 159 | 20000 | 0 | — | seqops:13 |
+| `contains` | 41 | 20000 | 0 | — | seqops:14 |
+| `count` | 706 | 20000 | 0 | — | seqops:15 |
+| `count_element` | 60 | 20000 | 0 | — | seqops:16 |
+| `dedup` | 23 008 | 20000 | 1 | — | seqops:17 |
+| `dedup_by` | 32 887 | 20000 | 1 | — | seqops:18 |
+| `distinct` | 10 043 | 20000 | 0 | — | seqops:19 |
+| `drop` | 679 | 20000 | 0 | — | seqops:20 |
+| `drop_while` | 833 | 20000 | 0 | — | seqops:21 |
+| `empty` | 34 | 20000 | 0 | — | seqops:22 |
+| `ends_with` | 17 727 | 20000 | 0 | — | seqops:23 |
+| `enumerate` | 530 | 20000 | 0 | — | seqops:24 |
 | `equal_range` | **UNMEASURED** | | | | |
-| `equals` | 16 359 | 20000 | 0 | — | seqops:25 |
-| `fill` | 1 136 | 200 | 5 | — | seqops:26 |
-| `fill_with` | 13 203 | 20000 | 0 | — | seqops:27 |
-| `filter` | 812 | 200 | 4 | — | seqops:28 |
-| `find` | 15 405 | 200 | 77 | — | seqops:29 |
-| `find_index` | 93 | 200 | 0 | — | seqops:30 |
-| `first` | 55 | 200 | 0 | — | seqops:31 |
-| `flat_map` | 26 080 | 20000 | 1 | — | seqops:32 |
-| `flatten` | 4 491 | 20000 | 0 | — | seqops:33 |
-| `fold` | 237 | 200 | 1 | — | seqops:34 |
-| `for_each` | 685 | 200 | 3 | — | seqops:35 |
-| `from_deque` | 2 466 | 200 | 12 | — | seqops:36 |
-| `from_list` | 5 654 | 20000 | 0 | — | seqops:37 |
-| `from_map` | 9 719 | 20000 | 0 | — | seqops:38 |
-| `from_set` | 3 731 | 200 | 18 | — | seqops:39 |
-| `from_sorted_map` | 5 669 | 20000 | 0 | — | seqops:40 |
-| `from_sorted_set` | 3 544 | 20000 | 0 | — | seqops:41 |
-| `get` | 285 | 200 | 1 | — | seqops:42 |
-| `group_by` | 61 876 | 20000 | 3 | — | seqops:43 |
-| `group_consecutive` | 27 456 | 20000 | 1 | — | seqops:44 |
-| `group_consecutive_by` | 40 992 | 20000 | 2 | — | seqops:45 |
-| `head` | 313 | 200 | 1 | — | seqops:46 |
-| `index_of` | 736 | 200 | 3 | — | seqops:47 |
-| `init` | 287 | 200 | 1 | — | seqops:48 |
-| `insert_at` | 3 838 | 20000 | 0 | — | seqops:49 |
-| `intersperse` | 5 178 | 20000 | 0 | — | seqops:50 |
-| `is_empty` | 82 | 200 | 0 | — | seqops:51 |
-| `is_sorted` | 12 127 | 20000 | 0 | — | seqops:52 |
-| `is_sorted_by` | 15 786 | 20000 | 0 | — | seqops:53 |
-| `is_sorted_descending` | 1 028 | 200 | 5 | — | seqops:54 |
+| `equals` | 16 060 | 20000 | 0 | — | seqops:25 |
+| `fill` | 796 | 20000 | 0 | — | seqops:26 |
+| `fill_with` | 14 610 | 20000 | 0 | — | seqops:27 |
+| `filter` | 687 | 20000 | 0 | — | seqops:28 |
+| `find` | 0 | 20000 | 0 | — | seqops:29 |
+| `find_index` | 44 | 20000 | 0 | — | seqops:30 |
+| `first` | 4 | 20000 | 0 | — | seqops:31 |
+| `flat_map` | 35 401 | 20000 | 1 | — | seqops:32 |
+| `flatten` | 4 588 | 20000 | 0 | — | seqops:33 |
+| `fold` | 56 | 20000 | 0 | — | seqops:34 |
+| `for_each` | 662 | 20000 | 0 | — | seqops:35 |
+| `from_deque` | 1 351 | 20000 | 0 | — | seqops:36 |
+| `from_list` | 5 380 | 20000 | 0 | — | seqops:37 |
+| `from_map` | 12 777 | 20000 | 0 | — | seqops:38 |
+| `from_set` | 1 617 | 20000 | 0 | — | seqops:39 |
+| `from_sorted_map` | 6 295 | 20000 | 0 | — | seqops:40 |
+| `from_sorted_set` | 3 745 | 20000 | 0 | — | seqops:41 |
+| `get` | 2 | 20000 | 0 | — | seqops:42 |
+| `group_by` | 62 578 | 20000 | 3 | — | seqops:43 |
+| `group_consecutive` | 26 243 | 20000 | 1 | — | seqops:44 |
+| `group_consecutive_by` | 55 974 | 20000 | 2 | — | seqops:45 |
+| `head` | 45 | 20000 | 0 | — | seqops:46 |
+| `index_of` | 310 | 20000 | 0 | — | seqops:47 |
+| `init` | 33 | 20000 | 0 | — | seqops:48 |
+| `insert_at` | 4 479 | 20000 | 0 | — | seqops:49 |
+| `intersperse` | 5 631 | 20000 | 0 | — | seqops:50 |
+| `is_empty` | 30 | 20000 | 0 | — | seqops:51 |
+| `is_sorted` | 10 182 | 20000 | 0 | — | seqops:52 |
+| `is_sorted_by` | 17 052 | 20000 | 0 | — | seqops:53 |
+| `is_sorted_descending` | 13 | 20000 | 0 | — | seqops:54 |
 | `join` | 937 582 | 100 | 9 375 | — | seqsurface:3 |
-| `last` | 711 | 200 | 3 | — | seqops:55 |
-| `last_index_of` | 7 414 | 20000 | 0 | — | seqops:56 |
-| `lower_bound` | 4 157 | 200 | 20 | — | seqops:57 |
-| `map` | 128 | 200 | 0 | — | seqops:58 |
-| `max` | 5 906 | 20000 | 0 | — | seqops:59 |
-| `max_by` | 820 | 200 | 4 | — | seqops:60 |
-| `max_float` | 644 | 200 | 3 | — | seqops:61 |
-| `median` | 3 618 | 20000 | 0 | — | seqops:62 |
-| `min` | 7 934 | 20000 | 0 | — | seqops:63 |
-| `min_by` | 818 | 200 | 4 | — | seqops:64 |
-| `min_float` | 584 | 200 | 2 | — | seqops:65 |
-| `none` | 71 | 200 | 0 | — | seqops:66 |
-| `nth` | 619 | 200 | 3 | — | seqops:67 |
-| `of` | 1 381 | 200 | 6 | — | seqops:68 |
-| `partition` | 7 338 | 20000 | 0 | — | seqops:69 |
+| `last` | 559 | 20000 | 0 | — | seqops:55 |
+| `last_index_of` | 7 983 | 20000 | 0 | — | seqops:56 |
+| `lower_bound` | 15 | 20000 | 0 | — | seqops:57 |
+| `map` | 3 | 20000 | 0 | — | seqops:58 |
+| `max` | 6 049 | 20000 | 0 | — | seqops:59 |
+| `max_by` | 725 | 20000 | 0 | — | seqops:60 |
+| `max_float` | 2 107 | 20000 | 0 | — | seqops:61 |
+| `median` | 3 726 | 20000 | 0 | — | seqops:62 |
+| `min` | 5 994 | 20000 | 0 | — | seqops:63 |
+| `min_by` | 732 | 20000 | 0 | — | seqops:64 |
+| `min_float` | 1 748 | 20000 | 0 | — | seqops:65 |
+| `none` | 0 | 20000 | 0 | — | seqops:66 |
+| `nth` | 9 | 20000 | 0 | — | seqops:67 |
+| `of` | 401 | 20000 | 0 | — | seqops:68 |
+| `partition` | 7 316 | 20000 | 0 | — | seqops:69 |
 | `permutations` | — | | | | called in seqops, no number |
-| `product` | 730 | 200 | 3 | — | seqops:71 |
-| `product_float` | 3 554 | 200 | 17 | — | seqops:72 |
-| `push` | 3 215 | 200 | 16 | — | seqops:73 |
-| `push_front` | 1 624 | 200 | 8 | — | seqops:74 |
-| `range` | 2 286 | 200 | 11 | — | seqops:75 |
-| `range_step` | 520 | 200 | 2 | — | seqops:76 |
-| `reduce` | 16 802 | 200 | 84 | — | seqops:77 |
-| `remove` | 15 329 | 200 | 76 | — | seqops:78 |
-| `remove_at` | 3 392 | 200 | 16 | — | seqops:79 |
-| `replace` | 10 978 | 20000 | 0 | — | seqops:80 |
-| `replace_all` | 19 153 | 20000 | 0 | — | seqops:81 |
-| `reverse` | 1 170 | 200 | 5 | — | seqops:82 |
-| `rotate_left` | 3 703 | 200 | 18 | — | seqops:83 |
-| `rotate_right` | 4 616 | 200 | 23 | — | seqops:84 |
-| `scan` | 6 703 | 20000 | 0 | — | seqops:85 |
-| `set` | 17 472 | 200 | 87 | — | seqops:86 |
-| `singleton` | 437 | 200 | 2 | — | seqops:87 |
-| `size` | 7 904 | 200 | 39 | — | seqops:88 |
-| `slice` | 329 | 200 | 1 | — | seqops:89 |
-| `sliding` | 4 707 | 20000 | 0 | — | seqops:90 |
-| `sort` | 779 | 200 | 3 | — | seqops:91 |
-| `sort_by` | 12 973 | 20000 | 0 | — | seqops:92 |
-| `sort_by_key` | 22 808 | 20000 | 1 | — | seqops:93 |
-| `span` | 2 161 | 200 | 10 | — | seqops:94 |
-| `split` | 12 272 | 20000 | 0 | — | seqops:95 |
-| `split_at` | 1 528 | 200 | 7 | — | seqops:96 |
-| `starts_with` | 16 313 | 20000 | 0 | — | seqops:97 |
-| `stddev` | 4 379 | 20000 | 0 | — | seqops:98 |
-| `subsequences` | 335 028 | 200 | 1 675 | — | seqops:99 |
-| `sum` | 741 | 200 | 3 | — | seqops:100 |
-| `sum_float` | 3 843 | 200 | 19 | — | seqops:101 |
-| `swap` | 3 575 | 20000 | 0 | — | seqops:102 |
-| `tail` | 295 | 200 | 1 | — | seqops:103 |
-| `take` | 97 | 200 | 0 | — | seqops:104 |
-| `take_while` | 837 | 200 | 4 | — | seqops:105 |
-| `to_deque` | 8 779 | 20000 | 0 | — | seqops:106 |
-| `to_list` | 8 808 | 20000 | 0 | — | seqops:107 |
-| `to_map` | 103 113 | 20000 | 5 | — | seqops:108 |
-| `to_set` | 81 967 | 20000 | 4 | — | seqops:109 |
-| `to_sorted_map` | 280 780 | 20000 | 14 | — | seqops:110 |
-| `to_sorted_set` | 19 312 | 20000 | 0 | — | seqops:111 |
-| `unique` | 9 307 | 20000 | 0 | — | seqops:112 |
-| `unzip` | 15 346 | 20000 | 0 | — | seqops:113 |
-| `update` | 2 224 | 200 | 11 | — | seqops:114 |
-| `upper_bound` | 3 440 | 200 | 17 | — | seqops:115 |
-| `variance` | 3 713 | 20000 | 0 | — | seqops:116 |
-| `windows` | 5 281 | 20000 | 0 | — | seqops:117 |
-| `zip` | 8 558 | 20000 | 0 | — | seqops:118 |
-| `zip3` | 10 554 | 20000 | 0 | — | seqops:119 |
-| `zip4` | 12 985 | 20000 | 0 | — | seqops:120 |
-| `zip_with` | 21 372 | 20000 | 1 | — | seqops:121 |
-| `zip_with_index` | 8 627 | 20000 | 0 | — | seqops:122 |
+| `product` | 654 | 20000 | 0 | — | seqops:71 |
+| `product_float` | 3 266 | 20000 | 0 | — | seqops:72 |
+| `push` | 524 | 20000 | 0 | — | seqops:73 |
+| `push_front` | 477 | 20000 | 0 | — | seqops:74 |
+| `range` | 253 | 20000 | 0 | — | seqops:75 |
+| `range_step` | 126 | 20000 | 0 | — | seqops:76 |
+| `reduce` | 57 | 20000 | 0 | — | seqops:77 |
+| `remove` | 534 | 20000 | 0 | — | seqops:78 |
+| `remove_at` | 553 | 20000 | 0 | — | seqops:79 |
+| `replace` | 13 157 | 20000 | 0 | — | seqops:80 |
+| `replace_all` | 19 050 | 20000 | 0 | — | seqops:81 |
+| `reverse` | 512 | 20000 | 0 | — | seqops:82 |
+| `rotate_left` | 523 | 20000 | 0 | — | seqops:83 |
+| `rotate_right` | 542 | 20000 | 0 | — | seqops:84 |
+| `scan` | 6 717 | 20000 | 0 | — | seqops:85 |
+| `set` | 529 | 20000 | 0 | — | seqops:86 |
+| `singleton` | 6 | 20000 | 0 | — | seqops:87 |
+| `size` | 14 | 20000 | 0 | — | seqops:88 |
+| `slice` | 6 | 20000 | 0 | — | seqops:89 |
+| `sliding` | 4 392 | 20000 | 0 | — | seqops:90 |
+| `sort` | 805 | 20000 | 0 | — | seqops:91 |
+| `sort_by` | 13 809 | 20000 | 0 | — | seqops:92 |
+| `sort_by_key` | 26 919 | 20000 | 1 | — | seqops:93 |
+| `span` | 13 | 20000 | 0 | — | seqops:94 |
+| `split` | 14 318 | 20000 | 0 | — | seqops:95 |
+| `split_at` | 50 | 20000 | 0 | — | seqops:96 |
+| `starts_with` | 17 398 | 20000 | 0 | — | seqops:97 |
+| `stddev` | 3 540 | 20000 | 0 | — | seqops:98 |
+| `subsequences` | 2 544 | 20000 | 0 | — | seqops:99 |
+| `sum` | 646 | 20000 | 0 | — | seqops:100 |
+| `sum_float` | 3 316 | 20000 | 0 | — | seqops:101 |
+| `swap` | 3 755 | 20000 | 0 | — | seqops:102 |
+| `tail` | 2 | 20000 | 0 | — | seqops:103 |
+| `take` | 1 | 20000 | 0 | — | seqops:104 |
+| `take_while` | 23 | 20000 | 0 | — | seqops:105 |
+| `to_deque` | 9 790 | 20000 | 0 | — | seqops:106 |
+| `to_list` | 9 057 | 20000 | 0 | — | seqops:107 |
+| `to_map` | 105 832 | 20000 | 5 | — | seqops:108 |
+| `to_set` | 80 159 | 20000 | 4 | — | seqops:109 |
+| `to_sorted_map` | 290 474 | 20000 | 14 | — | seqops:110 |
+| `to_sorted_set` | 19 089 | 20000 | 0 | — | seqops:111 |
+| `unique` | 9 060 | 20000 | 0 | — | seqops:112 |
+| `unzip` | 15 853 | 20000 | 0 | — | seqops:113 |
+| `update` | 426 | 20000 | 0 | — | seqops:114 |
+| `upper_bound` | 18 | 20000 | 0 | — | seqops:115 |
+| `variance` | 3 767 | 20000 | 0 | — | seqops:116 |
+| `windows` | 4 948 | 20000 | 0 | — | seqops:117 |
+| `zip` | 8 296 | 20000 | 0 | — | seqops:118 |
+| `zip3` | 11 139 | 20000 | 0 | — | seqops:119 |
+| `zip4` | 12 748 | 20000 | 0 | — | seqops:120 |
+| `zip_with` | 23 397 | 20000 | 1 | — | seqops:121 |
+| `zip_with_index` | 9 446 | 20000 | 0 | — | seqops:122 |
 
 ## Unmeasured (1 of 124)
 
@@ -172,4 +172,4 @@ real; the name needs a home.
 | `seq::map_sum_plain` | 146 | collfold:19 |
 | `seq::sum_via_fold_rewrite` | 132 | collfold:2 |
 | `seq::sum_via_fold_rewrite_small` | 241 | collfold:2 |
-| `seq::walk_floor_fold` | 148 | seqops:0 |
+| `seq::walk_floor_fold` | 57 | seqops:0 |

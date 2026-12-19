@@ -18,51 +18,65 @@ Rows are ps per ELEMENT of an n-element Int input. Two rules learned the hard wa
 - **An O(1) operation's row is its cost per CALL divided by n.** Read `size` at 7 904
   ps/elem over 200 elements as 1.6 µs a call.
 
-## seq (2026-12-19): 122 of 124 operations
+## The third rule, learned on the first sweep
 
-Walk floor 148 ps/elem at 200 elements, 244 at 20 000. `map` 128, `sum` 741, `filter`
-812, `fold` 237.
+- **A number is believed only when the last two timed passes agree.** The first seq
+  sweep recorded each kernel's last pass and committed it. Four rows looked absurd —
+  `size` at 1.6 µs a call, `any` and `find` at 3-4 µs, `reduce` 70x `fold` — and were:
+  with 10x the repetitions `any` reads 57 ps/elem (was 19 105), `find` 75 (15 405),
+  `reduce` 139 (16 802), `size` 16 ns a call. Each kernel's three passes were still
+  falling (any: 7 049 / 2 027 / 45). `scripts/run-opbench.py` now re-runs a kernel with
+  6x the repetitions until its last two passes agree within 1.3x, and that block of
+  `coverage.tsv` was replaced, with the retraction written beside it.
 
-| at 20 000 elements | ps/elem | x floor |
+## seq (2026-12-19, converged): 122 of 124 operations
+
+Walk floor (a real fold): 120 ps/elem at 200 elements, 57 at 20 000.
+
+| ps/elem | n = 200 | n = 20 000 |
 |---|---|---|
-| `to_sorted_map` | 280 780 | 1 151x |
-| `to_map` | 103 113 | 423x |
-| `to_set` | 81 967 | 336x |
-| `group_by` | 61 876 | 254x |
-| `group_consecutive_by` | 40 992 | 168x |
-| `dedup_by` | 31 621 | 130x |
-| `group_consecutive` | 27 456 | 113x |
-| `flat_map` | 26 080 | 107x |
-| `sort_by_key` | 22 808 | 93x |
-| `dedup` | 22 144 | 91x |
-| `zip_with` | 21 372 | 88x |
-| `to_sorted_set` | 19 312 | 79x |
-| `replace_all` | 19 153 | 78x |
-| `equals` / `starts_with` / `ends_with` | ~16 300 | 67x |
-| `is_sorted_by` | 15 786 | 65x |
-| `unzip` | 15 346 | 63x |
-| `compare` | 15 241 | 62x |
+| `to_sorted_map` | 141 296 | 290 474 |
+| `to_map` | 51 692 | 105 832 |
+| `group_by` | 43 247 | 62 578 |
+| `group_consecutive_by` | 40 769 | 55 974 |
+| `to_set` | 33 042 | 80 159 |
+| `dedup_by` | 24 342 | 32 887 |
+| `dedup` | 23 091 | 23 008 |
+| `group_consecutive` | 21 525 | 26 243 |
+| `flat_map` | 20 198 | 35 401 |
+| `zip_with` | 19 491 | 23 397 |
+| `sort_by_key` | 19 107 | 26 919 |
+| `ends_with` / `starts_with` / `equals` / `compare` | ~16 700 | ~16 900 |
+| `replace_all` | 17 070 | 19 050 |
+| `unzip` | 14 346 | 15 853 |
+| `is_sorted_by` | 13 787 | 17 052 |
+| `split` | 13 653 | 14 318 |
+| `to_sorted_set` | 13 276 | 19 089 |
+| `sort_by` | 12 149 | 13 809 |
+| `is_sorted` | 11 271 | 10 182 |
+| `fill_with` | 10 761 | 14 610 |
+| `replace` | 9 831 | 13 157 |
 
-**Classes, not yet fixed:**
+(`combinations`, `cartesian_product`, `subsequences` are above all of these and are
+combinatorial by nature; the generator hands them an n-element input, which is wrong.)
 
-1. **Element comparison through a generic callback.** `equals`, `compare`,
-   `starts_with`, `ends_with`, `dedup`, `contains`, `replace`, `split`, `is_sorted`,
-   `binary_search`, `max` / `min`, `sort_by` hand `{ a, b } -> a == b` (or `<`) to a
-   `*_with_eq` / `*_with_cmp` native, which calls it per element: 8-28 ns where a
-   primitive compare is under one. A fast path CANNOT be keyed on "the storage is long":
-   newtypes are erased at runtime and may carry their own `Eq` / `Ord`. It has to be
-   keyed on which implementation the callback is.
-2. **Conversions that hash every element:** `to_map`, `to_set`, `to_sorted_map`,
-   `group_by`, `distinct`, `unique` — and these grow ~2x from 200 to 20 000 elements.
-3. **A callback stage with no sink** (`flat_map`, `zip_with`, `fill_with`, `scan`,
-   `zip_with_index`): a bare stage call is not a chain, so the native calls the callback
-   per element.
-4. **Oddities to verify by hand before believing:** `size` at 1.6 µs a call (an O(1)
-   operation); `any` and `find` at 3-4 µs a call where `all`, `none` and `find_index`
-   with the same predicate are 15-19 ns; `reduce` at 16.8 ns/elem against `fold`'s 0.24.
+**The classes that survive re-measurement:**
 
-**Generator artefacts, to fix:** `permutations` did not finish even at 200 elements and
-`combinations` / `cartesian_product` / `subsequences` are combinatorial — they need a
-tiny input, not n. Early-exit operations (`all`, `none`, `any`, `find`) are measured with
-a predicate that decides at the first element; they need a full-scan variant too.
-`equal_range` (a record of two Ints) and `join` (`[Str]`) have no kernel.
+1. **Element comparison through a generic callback** — `equals`, `compare`,
+   `starts_with`, `ends_with`, `dedup`, `replace`, `replace_all`, `split`, `is_sorted`,
+   `sort_by`: 10-23 ns an element, where a primitive compare is well under one. They hand
+   `{ a, b } -> a == b` (or `<`) to a `*_with_eq` / `*_with_cmp` native that calls it per
+   element. A fast path cannot be keyed on "the storage is long" — newtypes are erased
+   at runtime and may carry their own `Eq` / `Ord` — only on which implementation the
+   callback is.
+2. **Conversions that hash every element** — `to_map`, `to_set`, `to_sorted_map`,
+   `group_by`, `distinct`, `unique` — 9-290 ns an element, and growing ~2x from 200 to
+   20 000.
+3. **A callback stage with no sink** — `flat_map`, `zip_with`, `fill_with`, `unzip`:
+   a bare stage call is not a chain, so the native calls the callback per element.
+
+**NOT findings, retracted:** `size`, `any`, `find`, `reduce` — see the third rule.
+
+**Generator artefacts, to fix:** the combinatorial operations need a tiny input;
+early-exit operations are measured with a predicate that decides at the first element
+and need a full-scan variant; `equal_range` and `join` have no kernel.
