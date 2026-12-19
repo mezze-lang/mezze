@@ -198,3 +198,22 @@ would hand the mapper a record field named `x`.
 that is not long-backed had no case for a materialising sink and returned its
 accumulator — a Long where a sequence was promised. An emptied map's values are such a
 sequence. Fixed in `FusedLongPipeline.doFallback`.
+
+## `map::filter`, priced against Java — 2026-12-19
+
+`collfold` k43, 20 000 Int->Int entries keeping half. Java filtering a `HashMap<Long,Long>`
+into a new one: **11 700 ps an entry** (timed beside the trie in one JVM, capped).
+
+| | ps/entry |
+|---|---|
+| `map::filter` before | 32 198 |
+| `map::filter` with the shape-preserving trie filter | 29 166 (20 entries 21 955 -> 20 300; 200 000 ~44 000 -> ~42 900) |
+| the trie filter ALONE (plain Java) | 12 178 |
+| a plain trie walk with a test | 1 874 |
+
+The rebuild — the part replaced — now costs what Java's whole operation costs, and was never
+the big half: at 20 000 entries most trie nodes hold one or two entries, so keeping half
+rebuilds nearly every node either way. **The gap to Java is the predicate call**, ~17 ns an
+entry through Truffle's generic call path from the native's Java walk (JFR:
+`profileArguments`, `doInvoke`), with the key and value boxed for it. That is the same
+mechanism as parallel's map leaf (perf/areas/loom-async-parallel.md) and the next item.

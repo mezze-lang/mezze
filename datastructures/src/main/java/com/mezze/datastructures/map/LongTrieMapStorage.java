@@ -678,6 +678,83 @@ public final class LongTrieMapStorage implements MapStorage {
         for (Node child : n.nodes) collectValues(child, out, at);
     }
 
+    /**
+     * The entries whose position in {@link #forEach} order is set in {@code keep}, as a
+     * trie of the SAME SHAPE: each node drops its unkept entries in place, a child left
+     * empty disappears and a child left with one inline entry moves up into its parent
+     * (the canonical form {@link #delete} keeps). No key is hashed and nothing is
+     * re-inserted.
+     *
+     * <p>WHY: `map::filter` re-inserted every kept entry through the {@link Builder} —
+     * MEASURED 2026-12-19, `bench/cases/collfold` k43, 20 000 Int->Int entries keeping
+     * half: about a third of the 32 000 ps an entry in `Builder.put` and `freeze`.
+     */
+    public MapStorage filterByMask(boolean[] keep) {
+        int[] pos = {0};
+        int[] kept = {0};
+        Node r = filterNode(root, keep, pos, kept);
+        if (kept[0] == size) return this;
+        if (kept[0] == 0) return EmptyMapStorage.INSTANCE;
+        return new LongTrieMapStorage(r, kept[0]);
+    }
+
+    private static Node filterNode(Node n, boolean[] keep, int[] pos, int[] kept) {
+        int nk = n.keys.length;
+        int base = pos[0];
+        pos[0] += nk;
+        int keepHere = 0;
+        for (int i = 0; i < nk; i++) if (keep[base + i]) keepHere++;
+        kept[0] += keepHere;
+        Node[] filteredKids = new Node[n.nodes.length];
+        boolean kidsSame = true;
+        for (int c = 0; c < n.nodes.length; c++) {
+            filteredKids[c] = filterNode(n.nodes[c], keep, pos, kept);
+            if (filteredKids[c] != n.nodes[c]) kidsSame = false;
+        }
+        if (keepHere == nk && kidsSame) return n;
+
+        // Rebuild this node slot by slot in bitmap order, so data and children stay sorted.
+        // Int values stay primitive the whole way when this node and every child pulled up
+        // into it hold them so: boxing each kept value and letting the constructor scan and
+        // unbox it again cost as much as the re-insertion this replaced.
+        int occupied = n.dataMap | n.nodeMap;
+        int dataMap = 0, nodeMap = 0;
+        int cap = nk + n.nodes.length;
+        long[] keys = new long[cap];
+        long[] lv = n.lvals != null || nk == 0 ? new long[cap] : null;
+        Object[] ov = lv == null ? new Object[cap] : null;
+        Node[] kids = new Node[n.nodes.length];
+        int nd = 0, nn = 0;
+        for (int bits = occupied; bits != 0; bits &= bits - 1) {
+            int bit = bits & -bits;
+            Node from; int at;
+            if ((n.dataMap & bit) != 0) {
+                int i = Integer.bitCount(n.dataMap & (bit - 1));
+                if (!keep[base + i]) continue;
+                from = n; at = i;
+            } else {
+                Node k = filteredKids[Integer.bitCount(n.nodeMap & (bit - 1))];
+                if (k.dataMap == 0 && k.nodeMap == 0) continue;
+                if (k.nodeMap != 0 || Integer.bitCount(k.dataMap) != 1) { nodeMap |= bit; kids[nn++] = k; continue; }
+                from = k; at = 0;
+            }
+            dataMap |= bit;
+            keys[nd] = from.keys[at];
+            if (lv != null && from.lvals == null) {
+                ov = new Object[cap];
+                for (int j = 0; j < nd; j++) ov[j] = lv[j];
+                lv = null;
+            }
+            if (lv != null) lv[nd] = from.lvals[at]; else ov[nd] = from.val(at);
+            nd++;
+        }
+        if (nd == 0 && nn == 0) return EMPTY_ROOT;
+        long[] k2 = nd == cap ? keys : java.util.Arrays.copyOf(keys, nd);
+        Node[] n2 = nn == kids.length ? kids : java.util.Arrays.copyOf(kids, nn);
+        if (lv != null && nd > 0) return new Node(dataMap, nodeMap, k2, nd == cap ? lv : java.util.Arrays.copyOf(lv, nd), n2);
+        return new Node(dataMap, nodeMap, k2, ov == null ? NO_VALUES : java.util.Arrays.copyOf(ov, nd), n2);
+    }
+
     private static void walk(Node n, java.util.function.BiConsumer<Object, Object> consumer) {
         for (int i = 0; i < n.keys.length; i++) {
             consumer.accept(Long.valueOf(n.keys[i]), n.val(i));

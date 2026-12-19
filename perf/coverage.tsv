@@ -2129,3 +2129,6 @@ parallel	parallel_reduce	7209	1e6	1e6	parallelops:13	2026-12-19
 parallel	parallel_join	11608511	2e4	1	parallelops:16	2026-12-19
 parallel	parallel_map_one_leaf_before_unboxed	32588	1e6	1e6	parallelops:22	2026-12-19
 parallel	parallel_map_one_leaf	11208	1e6	1e6	parallelops:22	2026-12-19
+map	filter_then_size_shape_kept	29166	1e7	20000	collfold:43	2026-12-19
+map	filter_then_size_20_entries_shape_kept	20300	6e6	20	collfold:43	2026-12-19
+map	filter_java_hashmap_into_new	11700	1e7	20000	java harness	2026-12-19

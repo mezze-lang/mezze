@@ -216,6 +216,19 @@ public final class MapNatives {
                                   com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare2(predicate, "k", "v");
         int size = map.size();
+        // An Int-keyed trie keeps its shape: the predicate only marks entries, in the
+        // walk order `filterByMask` reads them in, and no kept key is re-inserted
+        // (LongTrieMapStorage.filterByMask says what that cost).
+        if (map.getStorage() instanceof com.mezze.datastructures.map.LongTrieMapStorage trie) {
+            boolean[] keep = new boolean[size];
+            int[] at = {0};
+            map.walkEntries((k, v) -> {
+                Object res = ctx.call2(callNode, k, v);
+                keep[at[0]++] = res instanceof Boolean && (Boolean) res;
+            });
+            com.mezze.datastructures.map.MapStorage kept = trie.filterByMask(keep);
+            return kept == trie ? map : MezzeMap.fromStorage(kept);
+        }
         Object[] outK = new Object[size];
         Object[] outV = new Object[size];
         int[] n = {0};
