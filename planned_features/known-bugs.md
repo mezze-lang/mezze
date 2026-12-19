@@ -11,6 +11,21 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-20 — `seq::reduce` on the vector path lost an element (FIXED 2026-12-19)
+
+`seq::reduce` over an Int range of 100+ elements answered 4 943 for `0..100`: the vector
+kernel seeded the accumulator from the first passing lane and then added "the rest" with
+`indexInRange(firstLane + 1, VL)`, which selects lanes `0..VL-firstLane-2`. The seed was
+counted twice and the vector's last lane dropped. Found because `bench/cases/parallelops`'
+sequential and parallel reduce checksums disagreed. `ReduceSimdLaneTest`.
+
+### B-21 — a fused `take` counted only elements that survived the stages after it (FIXED 2026-12-19)
+
+In the general fused loop the take counter was incremented at the end of the loop body, so
+`seq::drop { xs = seq::take { xs = xs, n = 250 }, n = 101 }` folded elements 101..300. The
+interpreter harness took this route; the built app did not for the same program, which is
+why nothing had seen it. `FusedTakeDropOrderTest`, found by `SliceWalkTest`.
+
 ### B-19 — a generic record over itself crashes when its `Arbitrary` is drawn (OPEN)
 
 Found 2026-12-14 while landing `Arbitrary` for every record and variant

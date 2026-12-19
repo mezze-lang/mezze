@@ -8486,7 +8486,6 @@ public final class BytecodeCompiler {
         var openScopes = new java.util.ArrayList<FusedScope>();
         int filterDepth = 0;
         int takeDropIdx = 0;
-        var takeCounterPostIncrement = new java.util.ArrayList<com.oracle.truffle.api.bytecode.BytecodeLocal>();
         for (var stage : stages) {
             switch (stage) {
                 case ClassifiedStage.FilterStep fs -> {
@@ -8645,14 +8644,24 @@ public final class BytecodeCompiler {
                     filterDepth++; openScopes.add(FusedScope.FILTER);
                 }
                 case ClassifiedStage.TakeStep ts -> {
+                    // Counts the elements that REACH the take, the moment one passes it.
+                    // It was incremented at the end of the loop body, i.e. only for
+                    // elements that also survived every LATER stage: `drop(take(xs, 250),
+                    // 101)` (take, then drop) let 250 post-drop elements through and summed
+                    // indices 101..300; `filter(take(xs, n))` counted only the matches.
+                    // FusedTakeDropOrderTest.
                     var ctr = takeDropCounters.get(takeDropIdx++);
                     b.beginIfThen();
                       b.beginDirectLessThan();
                         b.emitLoadLocal(ctr); emitNode(ts.n(), b, argCount, localMap);
                       b.endDirectLessThan();
                       b.beginBlock();
+                    b.beginStoreLocal(ctr);
+                      b.beginDirectAdd();
+                        b.emitLoadLocal(ctr); b.emitLoadLongConstant(1L);
+                      b.endDirectAdd();
+                    b.endStoreLocal();
                     filterDepth++; openScopes.add(FusedScope.FILTER);
-                    takeCounterPostIncrement.add(ctr);
                 }
                 case ClassifiedStage.TakeWhileStep tw -> {
                     // When predicate fails, exit the entire loop immediately.
@@ -9026,13 +9035,6 @@ public final class BytecodeCompiler {
         }
 
         // ── Close stages (shared) ──
-        for (var ctr : takeCounterPostIncrement) {
-            b.beginStoreLocal(ctr);
-              b.beginDirectAdd();
-                b.emitLoadLocal(ctr); b.emitLoadLongConstant(1L);
-              b.endDirectAdd();
-            b.endStoreLocal();
-        }
         for (int j = openScopes.size() - 1; j >= 0; j--) {
             if (openScopes.get(j) == FusedScope.FILTER) {
                   b.endBlock();
