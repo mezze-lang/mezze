@@ -1,0 +1,163 @@
+## One kernel per std::effects::parallel operation, each beside its sequential seq twin.
+## `<k> <n> <reps>`, ps per ELEMENT (kernel 16: ps per JOIN, n = joins). Peers: bench/java
+## Baseline kernels 26-33 (parallel streams). Run under `bench/java/run.sh --opts`, which caps
+## the JVM at four processors, so both sides use at most four cores.
+use std::collections::seq
+use std::effects::parallel
+use std::effects::parallel::{ Parallel, LoomParallel, OSThreadParallelWith }
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+use std::option
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, reps, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result / reps })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let thrice = { f } -> do
+  f {}
+  f {}
+  f {}
+
+let repeat = { f, k, acc } ->
+  if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000000 }
+  let reps = arg_at { args = args, i = 2, def = 20 }
+  let base = seq::range { start = 0, end = n }
+
+  if k == 0 then do
+    let f = {} -> seq::fold { xs = base, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "0 walk floor (seq fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "0 walk floor (seq fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "0 walk floor (seq fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 1 then do
+    let f = {} -> perform LoomParallel in parallel::sum { xs = base }
+    thrice { f = f }
+    report { name = "1 parallel sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 parallel sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 parallel sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 2 then do
+    let f = {} -> seq::sum { xs = base }
+    thrice { f = f }
+    report { name = "2 seq sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 seq sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 seq sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 3 then do
+    let f = {} -> perform LoomParallel in seq::sum { xs = parallel::map { xs = base, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "3 parallel map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 parallel map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 parallel map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 4 then do
+    let f = {} -> seq::sum { xs = seq::map { xs = base, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "4 seq map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 seq map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 seq map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
+    let f = {} -> perform LoomParallel in seq::size { xs = parallel::filter { xs = base, f = { x } -> x % 3 == 0 } }
+    thrice { f = f }
+    report { name = "5 parallel filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 parallel filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 parallel filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 6 then do
+    let f = {} -> seq::size { xs = seq::filter { xs = base, p = { x } -> x % 3 == 0 } }
+    thrice { f = f }
+    report { name = "6 seq filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 seq filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 seq filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 7 then do
+    let f = {} -> perform LoomParallel in parallel::fold { xs = base, zero = 0, map_fn = { x } -> x * x % 7, combine = { l, r } -> l + r }
+    thrice { f = f }
+    report { name = "7 parallel fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 parallel fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 parallel fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 8 then do
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + x * x % 7 }
+    thrice { f = f }
+    report { name = "8 seq fold same", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 seq fold same", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 seq fold same", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 9 then do
+    let f = {} -> perform LoomParallel in parallel::count { xs = base, f = { x } -> x % 3 == 0 }
+    thrice { f = f }
+    report { name = "9 parallel count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 parallel count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 parallel count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 10 then do
+    let f = {} -> seq::count { xs = base, p = { x } -> x % 3 == 0 }
+    thrice { f = f }
+    report { name = "10 seq count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 seq count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 seq count", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 11 then do
+    let f = {} -> perform LoomParallel in if parallel::any { xs = base, f = { x } -> x < 0 } then 1 else 0
+    thrice { f = f }
+    report { name = "11 parallel any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 parallel any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 parallel any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
+    let f = {} -> if seq::any { xs = base, p = { x } -> x < 0 } then 1 else 0
+    thrice { f = f }
+    report { name = "12 seq any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 seq any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 seq any (none)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 13 then do
+    let f = {} -> perform LoomParallel in option::get_or { opt = parallel::reduce { xs = base, f = { l, r } -> l + r }, def = 0 }
+    thrice { f = f }
+    report { name = "13 parallel reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 parallel reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 parallel reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
+    let f = {} -> option::get_or { opt = seq::reduce { xs = base, f = { acc, x } -> acc + x }, def = 0 }
+    thrice { f = f }
+    report { name = "14 seq reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 seq reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 seq reduce", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 15 then do
+    let f = {} -> perform LoomParallel in parallel::chunk_fold { xs = base, zero = 0, f = { xs } -> seq::fold { xs = xs, init = 0, f = { acc, x } -> acc + x * x % 7 }, combine = { l, r } -> l + r }
+    thrice { f = f }
+    report { name = "15 parallel chunk_fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 parallel chunk_fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 parallel chunk_fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 17 then do
+    let f = {} -> perform OSThreadParallelWith { pool_size = 4, min_chunk = 1024 } in seq::sum { xs = parallel::map { xs = base, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "17 osthread map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 osthread map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 osthread map + sum", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 18 then do
+    let f = {} -> perform OSThreadParallelWith { pool_size = 4, min_chunk = 1024 } in parallel::fold { xs = base, zero = 0, map_fn = { x } -> x * x % 7, combine = { l, r } -> l + r }
+    thrice { f = f }
+    report { name = "18 osthread fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 osthread fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 osthread fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 16 then do
+    let joins = { i, acc } -> if i <= 0 then acc else do
+      let b = parallel::both { l = {} -> i, r = {} -> 1 }
+      joins { i = i - 1, acc = acc + b.l + b.r }
+    let f = {} -> perform LoomParallel in joins { i = n, acc = 0 }
+    thrice { f = f }
+    report { name = "16 parallel both (per join)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 parallel both (per join)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 parallel both (per join)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else println { msg = "usage: parallelops <0-18> <n> <reps>" }

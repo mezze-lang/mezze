@@ -401,6 +401,41 @@ public final class Baseline {
         return r;
     }
 
+    // ── kernels 26-33: PARALLEL streams, the peer of `bench/cases/parallelops`. ──
+    // One million elements 0..n-1, on the common ForkJoin pool. The regime caps the JVM
+    // at four processors (run.sh), and the Mezze side runs under the same options, so
+    // both use at most four cores. ps per ELEMENT, except 33 (ps per join).
+    static final int PAR_ELEMS = 1_000_000;
+    static final long[] PAR_ARR = new long[PAR_ELEMS];
+    static { for (int i = 0; i < PAR_ELEMS; i++) PAR_ARR[i] = i; }
+    static long parPasses(long n, java.util.function.LongSupplier pass) {
+        long r = 0;
+        for (long i = n / PAR_ELEMS; i > 0; i--) r = pass.getAsLong();
+        return r;
+    }
+    static long parSum(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().sum()); }
+    static long parMap(long n) { return parPasses(n, () -> {
+        long[] m = java.util.Arrays.stream(PAR_ARR).parallel().map(x -> x * 2 + 1).toArray();
+        long t = 0; for (long x : m) t += x; return t; }); }
+    static long parFilter(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().filter(x -> x % 3 == 0).toArray().length); }
+    static long parFold(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().map(x -> x * x % 7).sum()); }
+    static long parCount(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().filter(x -> x % 3 == 0).count()); }
+    static long parAny(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().anyMatch(x -> x < 0) ? 1 : 0); }
+    static long parReduce(long n) { return parPasses(n, () -> java.util.Arrays.stream(PAR_ARR).parallel().reduce(Long::sum).orElse(0)); }
+    static final class Const extends java.util.concurrent.RecursiveTask<Long> {
+        final long v; Const(long v) { this.v = v; }
+        @Override protected Long compute() { return v; }
+    }
+    static long parJoin(long n) {
+        long t = 0;
+        for (long i = 0; i < n; i++) {
+            Const l = new Const(i), r = new Const(1);
+            java.util.concurrent.ForkJoinTask.invokeAll(l, r);
+            t += l.join() + r.join();
+        }
+        return t;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
@@ -433,7 +468,15 @@ public final class Baseline {
             case 23 -> { label = "23 filter%3 + sum "; f = Baseline::filterMod3Sum; }
             case 24 -> { label = "24 map if + sum   "; f = Baseline::mapIfSum; }
             case 25 -> { label = "25 fold HashMap v "; f = Baseline::foldMapValues; }
-            default -> { System.out.println("usage: Baseline <1-25> <n> [recDepth]"); return; }
+            case 26 -> { label = "26 par sum        "; f = Baseline::parSum; }
+            case 27 -> { label = "27 par map + sum  "; f = Baseline::parMap; }
+            case 28 -> { label = "28 par filter     "; f = Baseline::parFilter; }
+            case 29 -> { label = "29 par fold       "; f = Baseline::parFold; }
+            case 30 -> { label = "30 par count      "; f = Baseline::parCount; }
+            case 31 -> { label = "31 par any (none) "; f = Baseline::parAny; }
+            case 32 -> { label = "32 par reduce     "; f = Baseline::parReduce; }
+            case 33 -> { label = "33 par join (2)   "; f = Baseline::parJoin; }
+            default -> { System.out.println("usage: Baseline <1-33> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);

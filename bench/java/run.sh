@@ -40,5 +40,5 @@ JAVA="${JAVA:-$(command -v java)}"
 OPTS="-Xmx4g -XX:ActiveProcessorCount=4 -XX:+UseSerialGC -XX:NewRatio=1 -Xss64m"
 # `--opts` prints the regime and exits, for the MEZZE_JAVA_OPTS line above.
 if [ "${1:-}" = "--opts" ]; then printf '%s\n' "$OPTS"; exit 0; fi
-[ -f "$HERE/Baseline.class" ] || (cd "$HERE" && "${JAVAC:-javac}" Baseline.java)
+[ "$HERE/Baseline.class" -nt "$HERE/Baseline.java" ] || (cd "$HERE" && "${JAVAC:-javac}" Baseline.java)
 exec "$JAVA" $OPTS -cp "$HERE" Baseline "$@"
