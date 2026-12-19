@@ -229,4 +229,4 @@ the two copies themselves each cost about what Java's whole filter costs. Best c
 trimming the growth and the extra copy was ~26 000. Two lessons kept: the fallback of such a
 chain must not assume the original map's key order (a filtered trie walks in another order
 — the first version silently dropped keys and was caught by the checksum); and the general
-one — **a materialising fused chain over Ints should build a `long[]`**, which is open.
+one — a materialising fused chain over Ints builds an `ArrayList<Object>` when the emitter cannot prove the element kind. **Priced the same day and NOT worth it on its own:** an adaptive builder (a `long[]` until the first non-Int) left `seq::filter` / `seq::map` over a materialised Int sequence unchanged (196 vs 188, 174 vs 164 ps/elem, `parallelops` k30/k31) — those chains already take a primitive route; the boxed builder was only on the reverted filter's path. Reverted.

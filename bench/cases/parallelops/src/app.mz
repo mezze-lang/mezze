@@ -246,4 +246,18 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else println { msg = "usage: parallelops <0-29> <n> <reps>" }
+  else if k == 30 then do
+    let mat = seq::map { xs = base, f = { x } -> x * 3 }
+    let f = {} -> seq::size { xs = seq::filter { xs = mat, p = { x } -> x % 2 == 0 } }
+    thrice { f = f }
+    report { name = "30 seq filter over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 seq filter over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 seq filter over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 31 then do
+    let mat = seq::map { xs = base, f = { x } -> x * 3 }
+    let f = {} -> seq::size { xs = seq::map { xs = mat, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "31 seq map over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 seq map over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 seq map over a materialised seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else println { msg = "usage: parallelops <0-31> <n> <reps>" }
