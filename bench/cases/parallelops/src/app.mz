@@ -37,6 +37,22 @@ let repeat = { f, k, acc } ->
   if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
 
 
+## Kernel 28's leaf: the same map as `seq::map { xs, f }` with `f` a PARAMETER, but written as a
+## guest loop, so the per-element call is made from guest code (inline-cached) instead of from
+## the native's Java loop through Truffle's generic call path.
+let elem_at = { xs, i } -> match seq::get { xs = xs, i = i } is
+  Some { val } -> val
+  None -> 0
+
+let guest_go = { xs, f, n, i, out } ->
+  if i >= n then out
+  else guest_go { xs = xs, f = f, n = n, i = i + 1, out = seq::push { xs = out, x = f { x = elem_at { xs = xs, i = i } } } }
+
+let guest_map = { xs, f } -> guest_go { xs = xs, f = f, n = seq::size { xs = xs }, i = 0, out = [] }
+
+## Kernel 29: `seq::map` with the callback a parameter, from an ordinary helper (the leaf's shape).
+let param_map = { xs, f } -> seq::map { xs = xs, f = f }
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -218,4 +234,16 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "27 seq any, after one join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = warm.l - 1 } } }
     report { name = "27 seq any, after one join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = warm.l - 1 } } }
     report { name = "27 seq any, after one join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = warm.l - 1 } } }
-  else println { msg = "usage: parallelops <0-27> <n> <reps>" }
+  else if k == 28 then do
+    let f = {} -> seq::size { xs = guest_map { xs = base, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "28 guest loop map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 guest loop map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 guest loop map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 29 then do
+    let f = {} -> seq::size { xs = param_map { xs = base, f = { x } -> x * 2 + 1 } }
+    thrice { f = f }
+    report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 seq::map, f a parameter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else println { msg = "usage: parallelops <0-29> <n> <reps>" }

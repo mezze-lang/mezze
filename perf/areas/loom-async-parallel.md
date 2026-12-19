@@ -77,9 +77,18 @@ Three causes, found in this order:
    `SeqNatives.map`'s generic path, which built an `Object[]` and then scanned and copied
    it into a `long[]`. It now writes Int results unboxed: 32 588 -> 11 208 with forking off.
 
-STILL OPEN, in order of size: `map`'s leaf at ~11 000 against 133 for a direct `seq::map`
-(the callback reaches a generic native through a recursive stdlib function and is called
-indirectly per element); `filter`'s leaf (same path, boxed buffer); `reduce`; the join at
+STILL OPEN, in order of size: `map`'s leaf at ~11 000 against 133 for a direct `seq::map`.
+**The cause is measured (kernels 28-29): the callback is OPAQUE because it travels through a
+RECURSIVE function.** `seq::map { xs, f }` inside an ordinary helper that receives `f` as a
+parameter costs 213 — the helper is inlined at its call site, `f` becomes the literal lambda
+and the map fuses. `map_at` recurses, so it is never inlined, `f` stays a value, and the
+native calls it through Truffle's generic call path per element (JFR: `profileArguments`,
+`doInvoke`, `OptimizedIndirectCallNode.call` — ~12 ns a call; the body does not show). A
+guest-level loop is no answer (k28, 25 151: `seq::push` copies). The fix is a compiler pass:
+specialise a recursive function on a literal callback argument that every self-call passes
+on unchanged — cloning the join thunks that capture it too. The same opaque-callback-into-a-
+native shape is the suspect for `map::filter` (30 428 ps/elem), so it is taken up with maps.
+Then `filter`'s leaf (same path, boxed buffer); `reduce`; the join at
 ~11 µs against Java's 0.3 µs; OSThread joins 5x Loom's.
 
 ## Landed
