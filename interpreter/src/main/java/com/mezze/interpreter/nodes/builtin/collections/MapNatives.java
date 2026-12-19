@@ -80,6 +80,19 @@ public final class MapNatives {
     // decision, taken once from the key type.
 
     /** [map] re-bucketed under [hashing], or itself when it already is. */
+    /**
+     * The first [n] entries, later duplicates winning (as a chain of `put` would), built in
+     * ONE pass: the trie builder for structural keys, an in-place table under a key's own
+     * `Hash`/`Eq`. A chain of persistent puts path-copies per entry — MEASURED 2026-12-19
+     * at 20 000 Int keys, ~100 ns an entry against ~37 for the builder and ~10 for a Java
+     * HashMap (`bench/cases/mapops` k14 `from_list` 108 497 ps an entry).
+     */
+    static MezzeMap buildMap(Object[] ks, Object[] vs, int n, ElementHashing hashing) {
+        if (hashing == null) return MezzeMap.fromEntries(ks, vs, n);
+        if (n != ks.length) { ks = java.util.Arrays.copyOf(ks, n); vs = java.util.Arrays.copyOf(vs, n); }
+        return MezzeMap.fromStorage(EvidenceMapStorage.fromEntries(ks, vs, hashing));
+    }
+
     private static MezzeMap withHashing(MezzeMap map, ElementHashing hashing) {
         if (hashing == null) return map;
         MapStorage storage = map.storage();
@@ -559,13 +572,18 @@ public final class MapNatives {
     ) {
         // Install the key's instance ONCE and fill, rather than re-wrapping per
         // entry: the hashing belongs to the map, not to the individual put.
-        MezzeMap result = withHashing(MezzeMap.empty(), ClosureHashing.of(hash, eq));
-        for (int i = 0; i < entries.size(); i++) {
+        int size = entries.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int n = 0;
+        for (int i = 0; i < size; i++) {
             if (entries.get(i) instanceof MezzeRecord rec) {
-                result = result.put(rec.getField("k"), rec.getField("v"));
+                ks[n] = rec.getField("k");
+                vs[n] = rec.getField("v");
+                n++;
             }
         }
-        return result;
+        return buildMap(ks, vs, n, ClosureHashing.of(hash, eq));
     }
 
     @TruffleBoundary
@@ -719,14 +737,8 @@ public final class MapNatives {
                                               MezzeFunction eqFn) {
         ElementHashing hashing = ClosureHashing.of(hashFn, eqFn);
         if (hashing == null) return invert(map);
-        MezzeMap result = withHashing(MezzeMap.empty(), hashing);
-        Object[] keys = map.storage().keys();
-        Object[] values = map.storage().values();
-        // Later entry wins, exactly as the structural form's puts did.
-        for (int i = 0; i < map.size(); i++) {
-            result = result.put(values[i], keys[i]);
-        }
-        return result;
+        // Values become keys; a later entry wins, exactly as the structural form's puts did.
+        return buildMap(map.storage().values(), map.storage().keys(), map.size(), hashing);
     }
 
     @TruffleBoundary
@@ -825,11 +837,14 @@ public final class MapNatives {
             java.util.ArrayList<Object> keys = (java.util.ArrayList<Object>) found[1];
             keys.add(k);
         });
-        MezzeMap result = withHashing(MezzeMap.empty(), hashing);
-        for (Object[] g : groups) {
-            result = result.put(g[0], MezzeList.of(((java.util.ArrayList<?>) g[1]).toArray()));
+        Object[] ks = new Object[groups.size()];
+        Object[] vs = new Object[groups.size()];
+        for (int i = 0; i < ks.length; i++) {
+            Object[] g = groups.get(i);
+            ks[i] = g[0];
+            vs[i] = MezzeList.of(((java.util.ArrayList<?>) g[1]).toArray());
         }
-        return result;
+        return buildMap(ks, vs, ks.length, hashing);
     }
 
     // ==================== Task #29: Key Operations ====================
@@ -853,10 +868,12 @@ public final class MapNatives {
         var ctx = ScalarCall.prepare1(f, "val");
         ElementHashing hashing = ClosureHashing.of(hashFn, eqFn);
         if (hashing == null) return mapKeys(map, f, callNode);
-        MezzeMap result = withHashing(MezzeMap.empty(), hashing);
-        var acc = new MezzeMap[]{result};
-        map.walkEntries((k, v) -> acc[0] = acc[0].put(ctx.call1(callNode, k), v));
-        return acc[0];
+        int size = map.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int[] n = {0};
+        map.walkEntries((k, v) -> { ks[n[0]] = ctx.call1(callNode, k); vs[n[0]] = v; n[0]++; });
+        return buildMap(ks, vs, n[0], hashing);
     }
 
     public static MezzeMap mapKeys(MezzeMap map, MezzeFunction f,

@@ -2149,16 +2149,19 @@ public final class SeqNatives {
 
     @TruffleBoundary
     public static MezzeMap toMap(MezzeSeq seq) {
-        MezzeMap result = MezzeMap.empty();
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof MezzeRecord rec) {
-                Object k = rec.getField("k");
-                Object v = rec.getField("v");
-                result = result.put(k, v);
+        // One pass through the trie builder, not a persistent put per entry (MapNatives.buildMap).
+        int size = seq.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int n = 0;
+        for (int i = 0; i < size; i++) {
+            if (seq.get(i) instanceof MezzeRecord rec) {
+                ks[n] = rec.getField("k");
+                vs[n] = rec.getField("v");
+                n++;
             }
         }
-        return result;
+        return MapNatives.buildMap(ks, vs, n, null);
     }
 
     /** See {@link #toSortedSet}: the key's `Ord` comes from the caller. */

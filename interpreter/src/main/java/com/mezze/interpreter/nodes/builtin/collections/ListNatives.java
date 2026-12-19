@@ -1315,19 +1315,23 @@ public final class ListNatives {
     @TruffleBoundary
     public static MezzeMap toMap(MezzeList list) {
         // Expects list of {k, v} records.
+        // One pass through the trie builder, not a persistent put per entry (MapNatives.buildMap).
         Object[] src = list.toArray();
-        MezzeMap result = MapNatives.empty();
-        for (int i = 0; i < src.length; i++) {
-            Object elem = src[i];
+        Object[] ks = new Object[src.length];
+        Object[] vs = new Object[src.length];
+        int n = 0;
+        for (Object elem : src) {
             if (elem instanceof MezzeRecord rec) {
                 int keyIdx = rec.getFieldIndex("k");
                 int valIdx = rec.getFieldIndex("v");
                 if (keyIdx >= 0 && valIdx >= 0) {
-                    result = MapNatives.insert(result, rec.getField(keyIdx), rec.getField(valIdx));
+                    ks[n] = rec.getField(keyIdx);
+                    vs[n] = rec.getField(valIdx);
+                    n++;
                 }
             }
         }
-        return result;
+        return MapNatives.buildMap(ks, vs, n, null);
     }
 
     @TruffleBoundary

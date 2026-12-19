@@ -70,11 +70,11 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
             return of(entries[0].key, entries[0].value);
         }
 
-        MezzeMap<K, V> result = empty();
-        for (Entry<K, V> entry : entries) {
-            result = result.put(entry.key, entry.value);
-        }
-        return result;
+        // One pass through the bulk builder, later duplicates winning as the puts did.
+        Object[] ks = new Object[entries.length];
+        Object[] vs = new Object[entries.length];
+        for (int i = 0; i < entries.length; i++) { ks[i] = entries[i].key; vs[i] = entries[i].value; }
+        return fromEntries(ks, vs, entries.length);
     }
 
     /**

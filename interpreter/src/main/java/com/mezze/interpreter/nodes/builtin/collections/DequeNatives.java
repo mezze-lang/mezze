@@ -814,17 +814,23 @@ public final class DequeNatives {
     @TruffleBoundary
     public static MezzeMap toMap(MezzeDeque deque) {
         // Expects deque of {k, v} records.
-        MezzeMap result = MezzeMap.empty();
+        // One pass through the trie builder, not a persistent put per entry (MapNatives.buildMap).
+        int size = deque.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int n = 0;
         for (Object elem : deque) {
             if (elem instanceof MezzeRecord rec) {
                 int keyIdx = rec.getFieldIndex("k");
                 int valIdx = rec.getFieldIndex("v");
                 if (keyIdx >= 0 && valIdx >= 0) {
-                    result = result.put(rec.getField(keyIdx), rec.getField(valIdx));
+                    ks[n] = rec.getField(keyIdx);
+                    vs[n] = rec.getField(valIdx);
+                    n++;
                 }
             }
         }
-        return result;
+        return MapNatives.buildMap(ks, vs, n, null);
     }
 
     @TruffleBoundary

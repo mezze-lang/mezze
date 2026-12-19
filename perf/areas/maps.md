@@ -247,3 +247,14 @@ Two defects, both O(n^2), both invisible at the sizes anyone had tried:
 
 What is left of `to_sorted_map`'s ~425 ns is the user comparator called ~14 times an entry
 through the generic call path — the same per-call cost as the callback scans.
+
+## Building a map — 2026-12-19
+
+At the storage level, 20 000 Int keys: Java `HashMap.put` ~10 ns an entry, the trie
+`Builder` ~37 ns, a chain of persistent `put`s ~100 ns. The sweep's build-heavy operations
+(55-135 ns an entry) were a mix of the two Mezze paths. Every whole-map build now goes through
+`MapNatives.buildMap` (the builder, or one in-place table under a key's own `Hash`/`Eq`):
+`map::from_list` / `list::to_map` 110 959 -> 56 253. The rest of the class already used the
+builder and is bound by it — **the builder at 3.7x `HashMap` is the next lever**; and
+`reject_keys` (a persistent remove per key) and `merge_with` (a persistent put per entry of the
+second map, by design) are their own items.

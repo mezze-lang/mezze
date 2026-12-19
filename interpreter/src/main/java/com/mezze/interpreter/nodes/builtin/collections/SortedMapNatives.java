@@ -258,13 +258,17 @@ public final class SortedMapNatives {
                                              MezzeFunction eqFn) {
         ElementHashing hashing = ClosureHashing.of(hashFn, eqFn);
         if (hashing == null) return toMap(sortedMap);
-        MezzeMap result = MezzeMap.fromStorage(
-            EvidenceMapStorage.fromEntries(new Object[0], new Object[0], hashing));
+        // One in-place build under the key's own hashing, not a persistent put per entry.
+        Object[] ks = new Object[sortedMap.size()];
+        Object[] vs = new Object[sortedMap.size()];
+        int i = 0;
         for (Object entryObj : sortedMap.rawEntries()) {
             MezzeSortedMap.RawEntry entry = (MezzeSortedMap.RawEntry) entryObj;
-            result = result.put(entry.key(), entry.value());
+            ks[i] = entry.key();
+            vs[i] = entry.value();
+            i++;
         }
-        return result;
+        return MezzeMap.fromStorage(EvidenceMapStorage.fromEntries(ks, vs, hashing));
     }
 
     @TruffleBoundary
