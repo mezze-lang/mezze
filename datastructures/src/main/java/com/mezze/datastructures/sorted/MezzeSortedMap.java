@@ -127,6 +127,19 @@ public final class MezzeSortedMap<K, V> implements TruffleObject, Iterable<Mezze
      * (`bench/cases/mapops` k44, 2026-12-19) and `seq::to_sorted_map` topped the seq sweep at
      * 141 296 ps an element over 200.
      */
+    /**
+     * The first {@code n} entries, which the caller guarantees are ASCENDING and UNIQUE under
+     * {@code comparator} — a filter of a sorted map, or its values replaced — as a sorted map,
+     * with no comparison at all. Building such a result by {@link #putObject} binary-searched
+     * every append through the comparator, a guest call per probe: `sorted_map::filter_values`
+     * keeping a third of 20 000 entries cost 86 853 ps an entry against 11 886 for a filter
+     * that kept none (`bench/cases/sorted_mapops`, 2026-12-19).
+     */
+    public static <K, V> MezzeSortedMap<K, V> ofSorted(Object[] ks, Object[] vs, int n, Comparator<?> comparator) {
+        return new MezzeSortedMap<>(n == ks.length ? ks : Arrays.copyOf(ks, n),
+                n == vs.length ? vs : Arrays.copyOf(vs, n), n, comparator, null);
+    }
+
     @SuppressWarnings("unchecked")
     public static <K, V> MezzeSortedMap<K, V> fromUnsorted(Object[] ks, Object[] vs, int n, Comparator<?> comparator) {
         Comparator<Object> cmp = comparator != null

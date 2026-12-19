@@ -22,7 +22,7 @@
 | `find` | 13 677 | 20000 | 0 | — | mapops:12 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | — | | | | called in collfold, fuseall, no number |
-| `from_iter` | — | | | | called in collfold, mapops, seqops, no number |
+| `from_iter` | — | | | | called in collfold, mapops, seqops, sorted_mapops, no number |
 | `from_keys` | 135 035 | 20000 | 6 | — | mapops:13 |
 | `from_list` | 108 497 | 20000 | 5 | — | mapops:14 |
 | `get` | 34 | 20000 | 0 | — | mapops:15 |
@@ -66,7 +66,7 @@
 
 `flat_map`, `partition`, `reduce`
 
-## Rows that bind to no declared op (83)
+## Rows that bind to no declared op (90)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -103,6 +103,7 @@ real; the name needs a home.
 | `map::fold_values_vs_java_2195` | 6 311 | collfold:7 |
 | `map::from_keys_200_entries` | 63 080 | mapops:13 |
 | `map::from_list_200_entries` | 53 036 | mapops:14 |
+| `map::from_list_bulk_build` | 56 253 | mapops:14 |
 | `map::get_hit_100k` | 22 748 | mapsurface:1 |
 | `map::get_miss` | 5 976 | mapsurface:2 |
 | `map::get_or_200_entries` | 88 | mapops:16 |
@@ -136,7 +137,11 @@ real; the name needs a home.
 | `map::none_200_entries` | 10 431 | mapops:32 |
 | `map::of_200_entries` | 31 015 | mapops:33 |
 | `map::reject_keys_200_entries` | 42 164 | mapops:34 |
+| `map::reject_keys_many` | 37 322 | mapops:34 |
+| `map::remove_all_16k` | 122 410 | mapops:36 |
+| `map::remove_all_16k_before` | 9 154 357 | mapops:36 |
 | `map::remove_all_200_entries` | 137 981 | mapops:36 |
+| `map::remove_all_many` | 47 147 | mapops:36 |
 | `map::remove_present_100k` | 163 429 | mapsurface:15 |
 | `map::select_keys_200_entries` | 34 163 | mapops:37 |
 | `map::singleton_200_entries` | 125 | mapops:38 |
@@ -147,6 +152,8 @@ real; the name needs a home.
 | `map::to_list_200_entries` | 10 562 | mapops:42 |
 | `map::to_seq_200_entries` | 6 094 | mapops:43 |
 | `map::to_seq_whole_20k` | 227 141 230 | mapsurface:20 |
+| `map::to_sorted_map_16k` | 424 647 | mapops:44 |
+| `map::to_sorted_map_16k_before` | 5 833 588 | mapops:44 |
 | `map::to_sorted_map_200_entries` | 210 016 | mapops:44 |
 | `map::update_100k` | 173 181 | mapsurface:17 |
 | `map::values_200_entries` | 4 299 | mapops:45 |

@@ -1,0 +1,35 @@
+1	ceiling_key	{ m: SortedMap 'k 'v, k: 'k } with Ord 'k -> Option 'k
+2	contains_key	{ m: SortedMap 'k 'v, k: 'k } with Ord 'k -> Bool
+3	drop	{ m: SortedMap 'k 'v, n: Int } -> SortedMap 'k 'v
+4	empty	{} -> SortedMap 'k 'v
+5	entries	{ m: SortedMap 'k 'v } -> List { k: 'k, v: 'v }
+6	equals	{ m1: SortedMap 'k 'v, m2: SortedMap 'k 'v } with Eq 'k, Eq 'v -> Bool
+7	filter	{ m: SortedMap 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> SortedMap 'k 'v <...>
+8	filter_keys	{ m: SortedMap 'k 'v, p: { val: 'k } -> Bool <...> } -> SortedMap 'k 'v <...>
+9	filter_values	{ m: SortedMap 'k 'v, p: { val: 'v } -> Bool <...> } -> SortedMap 'k 'v <...>
+10	floor_key	{ m: SortedMap 'k 'v, k: 'k } with Ord 'k -> Option 'k
+11	from_list	{ xs: List { k: 'k, v: 'v } } with Ord 'k -> SortedMap 'k 'v
+12	from_map	{ m: Map 'k 'v } with Ord 'k -> SortedMap 'k 'v
+13	get	{ m: SortedMap 'k 'v, k: 'k } with Ord 'k -> Option 'v
+14	head_map	{ m: SortedMap 'k 'v, to: 'k } with Ord 'k -> SortedMap 'k 'v
+15	insert	{ m: SortedMap 'k 'v, k: 'k, v: 'v } with Ord 'k -> SortedMap 'k 'v
+16	invert	{ m: SortedMap 'k 'v } with Ord 'v -> SortedMap 'v 'k
+17	is_empty	{ m: SortedMap 'k 'v } -> Bool
+18	keys	{ m: SortedMap 'k 'v } -> List 'k
+19	map_keys	{ m: SortedMap 'k 'v, f: { val: 'k } -> 'k2 <...> } with Ord 'k2 -> SortedMap 'k2 'v <...>
+20	map_values	{ m: SortedMap 'k 'v, f: { val: 'v } -> 'w <...> } -> SortedMap 'k 'w <...>
+21	max_entry	{ m: SortedMap 'k 'v } -> Option { k: 'k, v: 'v }
+22	max_key	{ m: SortedMap 'k 'v } -> Option 'k
+23	min_entry	{ m: SortedMap 'k 'v } -> Option { k: 'k, v: 'v }
+24	min_key	{ m: SortedMap 'k 'v } -> Option 'k
+25	range	{ m: SortedMap 'k 'v, lo: 'k, hi: 'k } with Ord 'k -> SortedMap 'k 'v
+26	remove	{ m: SortedMap 'k 'v, k: 'k } with Ord 'k -> SortedMap 'k 'v
+27	singleton	{ k: 'k, v: 'v } with Ord 'k -> SortedMap 'k 'v
+28	size	{ m: SortedMap 'k 'v } -> Int
+29	sub_map	{ m: SortedMap 'k 'v, lo: 'k, hi: 'k } with Ord 'k -> SortedMap 'k 'v
+30	sum_values	{ m: SortedMap 'k Int } -> Int
+31	tail_map	{ m: SortedMap 'k 'v, from: 'k } with Ord 'k -> SortedMap 'k 'v
+32	take	{ m: SortedMap 'k 'v, n: Int } -> SortedMap 'k 'v
+33	to_list	{ m: SortedMap 'k 'v } -> List { k: 'k, v: 'v }
+34	to_map	{ m: SortedMap 'k 'v } with Eq 'k, Hash 'k -> Map 'k 'v
+35	values	{ m: SortedMap 'k 'v } -> List 'v

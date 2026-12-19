@@ -1,0 +1,3 @@
+fold	callback {acc, k, v} -> 'acc
+from_iter	argument it: Iter { k: 'k, v: 'v }
+partition	result { pass: SortedMap 'k 'v, fail: SortedMap 'k 'v }

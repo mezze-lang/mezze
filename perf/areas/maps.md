@@ -272,3 +272,26 @@ not a defect.
 key (~120 ns a key at 20 000). With at least one key in 16, an Int-keyed trie now marks its
 survivors against a set of the keys and is filtered once in place: 123 741 -> 37 322 and
 121 353 -> 47 147 ps a key (`mapops` k34/k36). Few keys keep the per-key removes.
+
+## `sorted_map`, swept and fixed — 2026-12-19
+
+`bench/cases/sorted_mapops` (35 operations, generated). Reads (`get`, `insert`, `remove`,
+`floor_key`, …) are at the floor. Everything that BUILT a result was 80-460 ns an entry for
+one reason: a sorted map is a flat sorted array whose comparator is a guest lambda called from
+Java (~17 ns a call), and results were built by a binary-searched `putObject` per entry —
+~14 comparator calls an entry, even where nothing needed comparing.
+
+| ps/entry at 20 000 | before | after | how |
+|---|---|---|---|
+| `map_values` | 265 107 | 20 111 | keys unchanged: built with no comparison (`MezzeSortedMap.ofSorted`) |
+| `equals` | 264 997 | 44 946 | both maps walked position by position (one compare an entry), lookups only if slots differ |
+| `invert` | 236 290 | 50 014 | one sort (`fromUnsorted`) |
+| `map_keys` | 284 111 | 66 909 | one sort |
+| `from_list` | 312 042 | 75 190 | one sort (TimSort: ~1 compare an entry on sorted input) |
+| `filter_keys` / `filter_values` | ~80 000-86 000 | ~24 000-31 000 | survivors are in order: `ofSorted` |
+
+Left: `from_map` (~440 000) — its input is in HASH order, so a full n log n sort through the
+guest comparator is unavoidable while the comparator is a guest call; and `to_map`. A native
+natural-order path is not allowed on "the keys are Longs" alone, since a newtype over Int is
+erased and may carry its own `Ord`. `SortedMapBulkTest` checks every changed operation against
+a Kotlin `sortedMapOf`.

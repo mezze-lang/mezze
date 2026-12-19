@@ -147,6 +147,23 @@ public final class SortedMapNatives {
                                  com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         if (a.size() != b.size()) return false;
         var ctx = ScalarCall.prepare2(eqFn, "a", "b");
+        // POSITION BY POSITION first: two maps over the same keys in the same order agree
+        // slot for slot, so one comparison an entry decides the keys instead of a binary
+        // search of guest calls per key (266 ns an entry at 20 000, `sorted_mapops`). If
+        // any slot's keys differ under `a`'s order, the lookups below decide, as before.
+        java.util.Comparator<Object> order = a.comparator();
+        int n = a.size();
+        boolean aligned = true;
+        for (int i = 0; i < n && aligned; i++) {
+            if (order.compare(a.keyAt(i), b.keyAt(i)) != 0) aligned = false;
+        }
+        if (aligned) {
+            for (int i = 0; i < n; i++) {
+                Object result = ctx.call2(callNode, a.valueAt(i), b.valueAt(i));
+                if (!(result instanceof Boolean bool) || !bool) return false;
+            }
+            return true;
+        }
         for (MezzeSortedMap.Entry entry : (Iterable<MezzeSortedMap.Entry>) (Object) a) {
             Object other = b.getObject(entry.key());
             if (other == null) return false;
@@ -311,14 +328,26 @@ public final class SortedMapNatives {
                                         com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var order = map.comparator();
         var ctx = ScalarCall.prepare2(predicate, "k", "v");
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // Survivors come out in order and unique: built directly, no comparison
+        // (MezzeSortedMap.ofSorted says what an append through putObject cost). The
+        // arrays grow from small: a filter that keeps little should not zero two
+        // map-sized arrays (that cost a filter keeping nothing 22 -> 30 ns an entry).
+        Object[] ks = new Object[Math.min(map.size(), 16)];
+        Object[] vs = new Object[ks.length];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object res = ctx.call2(callNode, entry.key(), entry.value());
             if (res instanceof Boolean && (Boolean) res) {
-                result = result.putObject(entry.key(), entry.value());
+                if (n == ks.length) {
+                    ks = java.util.Arrays.copyOf(ks, Math.min(map.size(), n * 2));
+                    vs = java.util.Arrays.copyOf(vs, ks.length);
+                }
+                ks[n] = entry.key();
+                vs[n] = entry.value();
+                n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     /**
@@ -364,12 +393,16 @@ public final class SortedMapNatives {
                                            com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var order = map.comparator();
         var ctx = ScalarCall.prepare1(f, "val");
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // The keys do not change: same order, no comparison (MezzeSortedMap.ofSorted).
+        Object[] ks = new Object[map.size()];
+        Object[] vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
-            Object mapped = ctx.call1(callNode, entry.value());
-            result = result.putObject(entry.key(), mapped);
+            ks[n] = entry.key();
+            vs[n] = ctx.call1(callNode, entry.value());
+            n++;
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     public static boolean any(MezzeSortedMap map, MezzeFunction predicate,
@@ -679,40 +712,69 @@ public final class SortedMapNatives {
         // compiler proved the new key directly comparable.
         java.util.Comparator<Object> order = ElementComparator.of(cmpFn);
         var ctx = ScalarCall.prepare1(f, "val");
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        Object[] ks = new Object[map.size()];
+        Object[] vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
-            Object newKey = ctx.call1(callNode, entry.key());
-            result = result.putObject(newKey, entry.value());
+            ks[n] = ctx.call1(callNode, entry.key());
+            vs[n] = entry.value();
+            n++;
         }
-        return result;
+        // One sort; two keys mapped to one keep the first key and the later value, as
+        // the puts did (MezzeSortedMap.fromUnsorted).
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, order);
     }
 
     public static MezzeSortedMap filterKeys(MezzeSortedMap map, MezzeFunction predicate,
                                             com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var order = map.comparator();
         var ctx = ScalarCall.prepare1(predicate, "val");
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // Survivors come out in order and unique: built directly, no comparison
+        // (MezzeSortedMap.ofSorted says what an append through putObject cost). The
+        // arrays grow from small: a filter that keeps little should not zero two
+        // map-sized arrays (that cost a filter keeping nothing 22 -> 30 ns an entry).
+        Object[] ks = new Object[Math.min(map.size(), 16)];
+        Object[] vs = new Object[ks.length];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object res = ctx.call1(callNode, entry.key());
             if (res instanceof Boolean && (Boolean) res) {
-                result = result.putObject(entry.key(), entry.value());
+                if (n == ks.length) {
+                    ks = java.util.Arrays.copyOf(ks, Math.min(map.size(), n * 2));
+                    vs = java.util.Arrays.copyOf(vs, ks.length);
+                }
+                ks[n] = entry.key();
+                vs[n] = entry.value();
+                n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     public static MezzeSortedMap filterValues(MezzeSortedMap map, MezzeFunction predicate,
                                               com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var order = map.comparator();
         var ctx = ScalarCall.prepare1(predicate, "val");
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // Survivors come out in order and unique: built directly, no comparison
+        // (MezzeSortedMap.ofSorted says what an append through putObject cost). The
+        // arrays grow from small: a filter that keeps little should not zero two
+        // map-sized arrays (that cost a filter keeping nothing 22 -> 30 ns an entry).
+        Object[] ks = new Object[Math.min(map.size(), 16)];
+        Object[] vs = new Object[ks.length];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object res = ctx.call1(callNode, entry.value());
             if (res instanceof Boolean && (Boolean) res) {
-                result = result.putObject(entry.key(), entry.value());
+                if (n == ks.length) {
+                    ks = java.util.Arrays.copyOf(ks, Math.min(map.size(), n * 2));
+                    vs = java.util.Arrays.copyOf(vs, ks.length);
+                }
+                ks[n] = entry.key();
+                vs[n] = entry.value();
+                n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     @TruffleBoundary
@@ -720,11 +782,15 @@ public final class SortedMapNatives {
      *  theirs and comes from the caller. */
     public static MezzeSortedMap invert(MezzeSortedMap map, MezzeFunction cmpFn) {
         java.util.Comparator<Object> order = ElementComparator.of(cmpFn);
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        Object[] ks = new Object[map.size()];
+        Object[] vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
-            result = result.putObject(entry.value(), entry.key());
+            ks[n] = entry.value();
+            vs[n] = entry.key();
+            n++;
         }
-        return result;
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, order);
     }
 
     // ==================== List Conversion ====================
@@ -741,19 +807,22 @@ public final class SortedMapNatives {
 
     @TruffleBoundary
     public static MezzeSortedMap fromList(MezzeList list, MezzeFunction cmpFn) {
-        MezzeSortedMap result = MezzeSortedMap.<Comparable, Object>empty(ElementComparator.of(cmpFn));
-        for (Object item : list) {
-            if (item instanceof MezzeRecord) {
-                MezzeRecord record = (MezzeRecord) item;
+        // One sort, not an insert per entry (MezzeSortedMap.fromUnsorted): sorted input
+        // costs about one comparison an entry instead of a binary search.
+        Object[] src = list.toArray();
+        Object[] ks = new Object[src.length];
+        Object[] vs = new Object[src.length];
+        int n = 0;
+        for (Object item : src) {
+            if (item instanceof MezzeRecord record) {
                 // Entries are `{ k, v }` — the stdlib signature (`from_list: { xs:
                 // List { k, v } }`) and what `entries()` / the codec walker produce.
-                // Reading `key`/`value` here returned null keys (cmp saw null < null).
-                Object key = record.getField(MapNatives.ENTRY_KEY);
-                Object value = record.getField(MapNatives.ENTRY_VALUE);
-                result = result.putObject(key, value);
+                ks[n] = record.getField(MapNatives.ENTRY_KEY);
+                vs[n] = record.getField(MapNatives.ENTRY_VALUE);
+                n++;
             }
         }
-        return result;
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, ElementComparator.of(cmpFn));
     }
 
     // The private `compare(Object, Object)` that used to live here is DELETED. It

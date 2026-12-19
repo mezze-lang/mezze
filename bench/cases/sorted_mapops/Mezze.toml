@@ -1,0 +1,12 @@
+[package]
+name = "sorted_mapops"
+version = "0.1.0"
+
+[[app]]
+name = "sorted_mapops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
