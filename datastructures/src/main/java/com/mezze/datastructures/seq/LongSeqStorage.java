@@ -136,6 +136,14 @@ public final class LongSeqStorage implements SeqStorage {
 
     public boolean isLazyRange() { return isLazy && data == null; }
 
+    /** For a loop that reads in place: the backing array (null for an unmaterialised
+     *  range), the index of element 0 in it, and a lazy range's start and step. Read-only;
+     *  {@link #getArray()} instead COPIES a view, which a hot walk must not do. */
+    public long[] rawData() { return data; }
+    public int rawOffset() { return offset; }
+    public long lazyStartValue() { return lazyStart; }
+    public long lazyStepValue() { return lazyStep; }
+
     private boolean isOwner() {
         return offset == 0 && ownerToken != null && data != null && ownerToken[0] == this;
     }

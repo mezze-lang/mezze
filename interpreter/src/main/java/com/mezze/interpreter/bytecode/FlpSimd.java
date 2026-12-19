@@ -102,7 +102,7 @@ final class FlpSimd {
     }
 
     /** Delegates to the kernels. Callers gate on {@link #AVAILABLE} first. */
-    static Object flpArraySimd(long[] data, int n, int sinkKind,
+    static Object flpArraySimd(long[] data, int off, int n, int sinkKind,
                                int mapOp, long mapOperand, boolean selfMap,
                                int extraOps, long[] extraLits,
                                int filterPreOp, long filterPreRhs,
@@ -110,7 +110,7 @@ final class FlpSimd {
                                int foldOp, long foldInit, boolean filterFirst,
                                int sinkPredPreOp, long sinkPredPreRhs,
                                int sinkPredCmpOp, long sinkPredCmpRhs) {
-        return FlpSimdKernels.flpArray(data, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits, filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs, foldOp, foldInit, filterFirst, sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
+        return FlpSimdKernels.flpArray(data, off, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits, filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs, foldOp, foldInit, filterFirst, sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
     }
 
     private FlpSimd() {}

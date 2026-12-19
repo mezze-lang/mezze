@@ -4493,7 +4493,22 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached InlinedLoopConditionProfile loopProfile) {
             com.mezze.datastructures.seq.LongSeqStorage ls =
                     (com.mezze.datastructures.seq.LongSeqStorage) seq.getStorage();
-            return run(config, extraOps, extraLits, ls.getArray(), ls.size(), null,
+            // Walk the storage IN PLACE. `getArray()` materialises a lazy range and COPIES
+            // a view, so every fused walk over a `take`/`drop`/slice copied its whole input
+            // first — `parallel::any`'s leaves (slices of a range) ran 1 332 ps an element
+            // against 249 for the same walk unforked (bench/cases/parallelops k11 vs k21).
+            // A unit-step lazy range is generated, as the range pipeline does; an array
+            // view is read from its offset.
+            if (ls.isLazyRange() && ls.lazyStepValue() == 1) {
+                long start = ls.lazyStartValue();
+                return FusedLongRangePipeline.doRange(config, extraOps, extraLits, start, start + ls.size(),
+                        mapOperand, filterPreRhs, filterCmpRhs, sinkPredPreRhs,
+                        sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
+            }
+            long[] raw = ls.rawData();
+            int off = raw != null ? ls.rawOffset() : 0;
+            if (raw == null) raw = ls.getArray();
+            return run(config, extraOps, extraLits, raw, off, ls.size(), null,
                     mapOperand, filterPreRhs, filterCmpRhs, sinkPredPreRhs,
                     sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
         }
@@ -4522,7 +4537,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             // A list's length is a walk; only a materializing sink needs it up front.
             int n = materializes ? list.size() : Integer.MAX_VALUE;
             if (hasTake) n = (int) Math.min(n, takeLimit);
-            return run(config, extraOps, extraLits, null, n, list,
+            return run(config, extraOps, extraLits, null, 0, n, list,
                     mapOperand, filterPreRhs, filterCmpRhs, sinkPredPreRhs,
                     sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
         }
@@ -4535,7 +4550,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
          * stages and sinks below are written once for both.
          */
         private static Object run(
-                int config, int extraOps, long[] extraLits, long[] data, int n,
+                int config, int extraOps, long[] extraLits, long[] data, int off, int n,
                 com.mezze.datastructures.list.MezzeList<?> cells,
                 long mapOperand, long filterPreRhs,
                 long filterCmpRhs, long sinkPredPreRhs,
@@ -4589,7 +4604,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // FlpSimd.vectorisable for what the vector path costs otherwise.
                     && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
                             filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
-                return FlpSimd.flpArraySimd(data, n, sinkKind,
+                return FlpSimd.flpArraySimd(data, off, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
                         foldOp, foldInit, filterFirst,
@@ -4618,7 +4633,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long v;
                 if (fromArray) {
                     if (!loopProfile.inject(node, i < n)) break;
-                    v = data[i];
+                    v = data[off + i];
                 } else {
                     if (i >= n) break;
                     if (cursor instanceof com.mezze.datastructures.list.MezzeLongCons cell) {

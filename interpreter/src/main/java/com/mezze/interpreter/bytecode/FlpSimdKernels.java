@@ -312,7 +312,7 @@ final class FlpSimdKernels {
      * materialized {@code long[]} (LongSeqStorage).
      */
     @TruffleBoundary
-    static Object flpArray(long[] data, int n, int sinkKind,
+    static Object flpArray(long[] data, int off, int n, int sinkKind,
                                int mapOp, long mapOperand, boolean selfMap,
                                int extraOps, long[] extraLits,
                                int filterPreOp, long filterPreRhs,
@@ -341,7 +341,7 @@ final class FlpSimdKernels {
         int i = 0;
 
         for (; i < bound; i += Vectors.VL) {
-            LongVector v = LongVector.fromArray(Vectors.SPECIES, data, i);
+            LongVector v = LongVector.fromArray(Vectors.SPECIES, data, off + i);
 
             // Filter before or after the map, as written — see the range
             // pipeline above for what ignoring this cost.
@@ -431,7 +431,7 @@ final class FlpSimdKernels {
         // `found` means the vector loop already answered; the remaining
         // elements cannot change it, for any of these four sinks.
         for (; i < n && !found; i++) {
-            long v = data[i];
+            long v = data[off + i];
             if (filterCmpOp >= 0 && filterFirst) {
                 long fv = filterPreOp >= 0 ? flpOp(filterPreOp, v, filterPreRhs) : v;
                 if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
