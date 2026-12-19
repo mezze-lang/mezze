@@ -61,7 +61,7 @@ kept below with their dates; several were pessimistic for the reason in the last
 | effect operation, 1 / 2 arguments | 567 / 597 ps | — | — | were 9 950 / 2 500 |
 | buried `perform H in E.op {…}` | 3 ns | — | — | was 36 ns: no handler install when the body is only H's operations |
 | carried record, spread, LOCAL loop | 431 ps | 210 ps | 2.1x | was 3 199 |
-| carried record, spread, TOP-LEVEL loop | ~3 250 ps | 210 ps | **15x** | needs a design decision — `perf/areas/records.md` |
+| carried record, spread, TOP-LEVEL loop | 426 ps | 210 ps | 2.0x | was ~3 250: the app's declared entry is handed to the parameter splitter (2026-12-19) |
 | random draw, wide | 4 463 ps | 2 334 ps | 1.9x | was 15 942 this morning |
 | map get | 2 498 ps | 1 578 ps | 1.8x | a floor: persistent trie vs HashMap |
 | fold, `acc + x`, sequence vs `long[]` | 85 ps/elem | 169 | **0.5x** | Mezze ahead |

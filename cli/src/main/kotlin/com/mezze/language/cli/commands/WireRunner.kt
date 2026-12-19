@@ -858,6 +858,9 @@ object WireRunner {
         DepStoreLoader.load(currentDir)
 
         val typeChecker = TypeChecker(strictTopLevel = true)
+        // `mez dev` enters the program exactly where `mez build` does — the declared
+        // entry — so it lowers under the same roots, and a build after it reuses its IR.
+        com.mezze.language.typechecker.compiler.LoweringFlags.closedWorldRoots = entryName
         com.mezze.language.typechecker.compiler.FinalPrograms.wanted = true
         com.mezze.language.typechecker.compiler.FinalPrograms.last = null
         val rawResult = try {

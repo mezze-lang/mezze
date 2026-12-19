@@ -234,7 +234,7 @@ internal object LoweringFacts {
         val abilityImpls: List<TypedAbilityImpl>,
         val constrainedValues: Collection<Hash>,
         val depDeclHashes: Collection<Hash>,
-        val env: (String) -> String? = System::getenv,
+        val env: (String) -> String? = LoweringFlags::read,
     )
 
     /**

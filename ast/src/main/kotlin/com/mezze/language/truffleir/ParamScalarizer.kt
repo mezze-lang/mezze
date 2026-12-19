@@ -195,12 +195,50 @@ object ParamScalarizer {
         return out
     }
 
+    /**
+     * A TOP-LEVEL function is a candidate too, when the program's roots are known.
+     *
+     * A lambda qualifies because nothing outside the program map can reach it. A
+     * top-level `let` can be reached from outside BY NAME — but only through the
+     * program's roots, and the user's rule is that the entry point is always declared
+     * in Mezze.toml (`{} -> {} <*>`). So when a producer says what the roots are
+     * ([ROOTS_PROPERTY], set by `mez build`; unknown for `mez dev`, the LSP and test
+     * harnesses), every other top-level `let` function is treated exactly like a
+     * lambda. That is sound for the same reason: [plan] still refuses a candidate with
+     * any mention it cannot rewrite — taken as a value, read as a global, partially
+     * applied.
+     *
+     * Only [FunctionIR.topLevelLet]: an impl member has a name too, and the runtime
+     * dispatches to it by hash with a record, a caller no rewrite can follow.
+     *
+     * MEASURED 2026-12-19, `bench/cases/recsplit` row 5, a carried record updated with
+     * a spread in a top-level loop: 3 303 ps an iteration, 421 with this — the same as
+     * the identical loop written as a local lambda (row 13, 439).
+     */
+    private fun splittableTopLevel(fn: FunctionIR): Boolean {
+        if (!fn.topLevelLet) return false
+        val roots = closedWorldRoots() ?: return false
+        return fn.name !in roots
+    }
+
+    /** The process-wide name the typechecker's `LoweringFlags` reads the roots under;
+     *  this module cannot see that class, so the name is repeated here and pinned
+     *  equal by `ParamScalarizationTest`. */
+    const val ROOTS_PROPERTY = "MEZZE_CLOSED_WORLD_ROOTS"
+
+    /** Where the roots come from: set by `LoweringFlags` (typechecker) through this
+     *  hook, or the environment. Null = unknown = nothing top-level is split. */
+    @Volatile var rootsSource: () -> String? = { System.getenv(ROOTS_PROPERTY) }
+
+    private fun closedWorldRoots(): Set<String>? =
+        rootsSource()?.takeIf { it.isNotEmpty() }?.split(",")?.map { it.trim() }?.toSet()
+
     // ── candidate selection ──────────────────────────────────────────────────
 
     /** The candidate's record parameter and the fields read off it, when its own
      *  body qualifies; the whole-program check is [plan]. */
     private fun shapeFor(fn: FunctionIR): Shape? {
-        if (fn.name != LAMBDA) return null
+        if (fn.name != LAMBDA && !splittableTopLevel(fn)) return null
         if (fn.paramSlots.isEmpty()) return null
         // A local would have to be renumbered past the parameters gained; no
         // measured case needs it, so it refuses instead.

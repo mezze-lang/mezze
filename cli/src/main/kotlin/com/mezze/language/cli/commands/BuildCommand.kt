@@ -125,6 +125,11 @@ class BuildCommand {
             "out=" + config.paths.out.value.path,
         )
         val buildOptions = BuildStamp.options(args + configured, findRuntimeJar())
+        // A BUILT APP IS A CLOSED WORLD: the only way in from outside is the entry declared
+        // in Mezze.toml. Said before the cache inputs are computed, since it is one of them
+        // (LoweringFlags.CLOSED_WORLD_ROOTS) — it lets a top-level function's record
+        // parameter be split into scalars, which no open-world producer may do.
+        com.mezze.language.typechecker.compiler.LoweringFlags.closedWorldRoots = appConfig.entry
         val inputsNow = BuildInputs.unchanged(currentDir, appConfig.name, manifestText)
         if (inputsNow != null) {
             BuildStamp.upToDate(currentDir, appConfig.name, inputsNow.inputs, buildOptions)?.let { artifacts ->

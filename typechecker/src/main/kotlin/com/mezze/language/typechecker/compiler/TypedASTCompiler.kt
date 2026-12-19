@@ -613,7 +613,9 @@ class TypedASTCompiler(
             specAbilityImpls = spec.abilityImpls
             val fn = try { unit(spec.specializedHash) {
                 if (body is TypedLambda) {
+                    // A top-level `let`'s specialisation is one too (ParamScalarizer.splittableTopLevel).
                     compileFunctionBody(spec.specializedHash, "", body.params, body.body, body.loc)
+                        .copy(topLevelLet = loweredIR(spec.genericHash)?.topLevelLet == true)
                 } else {
                     compileFunctionBody(spec.specializedHash, "", emptyList(), body, body.loc)
                 } }
@@ -789,7 +791,7 @@ class TypedASTCompiler(
                 params = value.params,
                 body = value.body,
                 loc = decl.loc
-            )
+            ).copy(topLevelLet = true)
         } else if (value is TypedVar && value.binding is BindingRef.ByHash) {
             // Function alias: `toggle_bool = toggle`
             // Emit a no-op FunctionIR whose body just reads the target from context.

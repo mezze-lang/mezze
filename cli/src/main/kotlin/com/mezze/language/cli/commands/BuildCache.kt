@@ -52,7 +52,7 @@ object BuildCache {
      * "no key" — otherwise the common case could never be told from a cache
      * written before this check existed.
      */
-    internal fun loweringConfigKey(env: (String) -> String? = System::getenv): String {
+    internal fun loweringConfigKey(env: (String) -> String? = com.mezze.language.typechecker.compiler.LoweringFlags::read): String {
         val md = MessageDigest.getInstance("SHA-256")
         for (name in LOWERING_FLAGS) {
             md.update(name.toByteArray())

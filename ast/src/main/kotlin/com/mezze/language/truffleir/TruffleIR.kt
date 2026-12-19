@@ -279,6 +279,11 @@ data class FunctionIR(
      *  compiler, where the solved type is in hand, so a consumer never has to
      *  reconstruct it. Null when undecidable; treat as [OrdKind.INSTANCE]. */
     val returnOrd: OrdKind? = null,
+    /** A function declared by a top-level `let` — as against an extracted lambda, an
+     *  impl member (which the runtime dispatches to by hash, with a record) or a
+     *  specialisation. Set at the one place such a declaration is lowered; it is what
+     *  lets `ParamScalarizer` consider it when the program's roots are known. */
+    val topLevelLet: Boolean = false,
 )
 
 

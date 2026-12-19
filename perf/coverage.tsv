@@ -2114,3 +2114,4 @@ seq	equals	898	1.2e7	200	seqops:25	2026-12-19
 seq	equals	1134	1.2e7	20000	seqops:25	2026-12-19
 seq	starts_with	893	1.2e7	200	seqops:97	2026-12-19
 seq	starts_with	1147	1.2e7	20000	seqops:97	2026-12-19
+records	carried_spread_update_toplevel_split	426	2e8	1	recsplit:5	2026-12-19

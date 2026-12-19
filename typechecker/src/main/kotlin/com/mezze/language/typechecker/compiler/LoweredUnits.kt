@@ -397,7 +397,7 @@ internal object LoweredUnits {
         val constrainedValues: Collection<Hash>,
         val siteTables: List<Map<Loc, *>>,
         val depDeclHashes: Collection<Hash>,
-        val env: (String) -> String? = System::getenv,
+        val env: (String) -> String? = LoweringFlags::read,
     )
 
     /**

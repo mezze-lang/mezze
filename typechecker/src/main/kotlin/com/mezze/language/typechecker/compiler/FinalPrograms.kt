@@ -70,7 +70,7 @@ object FinalPrograms {
     private fun sha(s: String): String = hex(java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
     private fun hex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
 
-    private fun key(): Hash = Hash(sha(SCHEME + "\u0000" + LoweringFlags.NAMES.joinToString("\u0000") { it + "=" + (System.getenv(it) ?: "") }))
+    private fun key(): Hash = Hash(sha(SCHEME + "\u0000" + LoweringFlags.NAMES.joinToString("\u0000") { it + "=" + (LoweringFlags.read(it) ?: "") }))
 
     private fun indexId(entry: String) = Hash(sha("final-program-index\u0000$entry"))
 

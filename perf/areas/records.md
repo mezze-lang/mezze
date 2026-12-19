@@ -522,9 +522,51 @@ final-program pipeline has no notion of roots at all (checked: nothing in
    outside. Every producer of a final program (build, dev, test, eval) would have to
    say what it will call by name.
 
-**QUESTION FOR THE USER (one, with a proposed answer).** Route 2 with structured metadata
-is the one that fits "records are a front-end concept; after the typechecker, scalars":
-a function's record parameter becomes scalars for every in-program caller, and the
-runtime keeps one adaptor for callers that arrive from outside with a record.
-PROPOSED: do route 2. It adds a field to the serialized `FunctionIR` and an adaptor in
-`TrampolineRootNode`; nothing changes for programs the pass does not rewrite.
+**DECIDED BY THE USER, 2026-12-19.** Asked one option at a time:
+
+- *"the compiler always knows the entry point. it is always declared in the toml file
+  and main needs to be signature `{} -> {} <*>`"* — so route 3: the pass is GIVEN THE
+  ROOTS. No runtime adaptor, no metadata on `FunctionIR`. The entry itself takes no
+  record. (My note above that "nothing in `FinalPrograms` knows an entry point" was
+  about what the pass is handed, not about what the compiler knows: the final-program
+  pipeline is keyed by entry.)
+- A top-level function that is ALSO used as a value: *"what is most performant yet also
+  allows users to write how they want and we optimise internally"* — so the general
+  thing, never an annotation asked of the user:
+  1. direct calls always get the record split into scalars;
+  2. where the function is taken as a value, a record-taking WRAPPER is generated and
+     used only there;
+  3. an unannotated / open record parameter is specialised per concrete record shape
+     seen at the call sites (the whole program is known);
+  4. one generic record-taking version is kept only where a shape cannot be known.
+  Costs, internal: a copy of the function per shape, and compile time.
+
+**Plan, in measured steps:** (1) known record shape, never taken as a value, every
+caller direct -> split in place; (2) taken as a value -> the wrapper; (3) open record
+parameter -> per-shape copies. `recsplit` rows 5 (3 277 ps) and 13 (431 ps) are the
+measure.
+
+**STEP 1 LANDED, 2026-12-19: `recsplit` row 5, 3 280 -> 426 ps an iteration** (min of
+3, 2e8, capped, checksums equal; row 13, the same loop written as a local lambda, 429;
+control 216). Java's carried record is 210, so the top-level loop goes from 15x to 2.0x.
+
+How the roots reach the pass. `mez build` and `mez dev` both set
+`LoweringFlags.closedWorldRoots` to the app's declared entry — dev too, because a
+build reuses what dev lowered and the two must agree. It is in `LoweringFlags.NAMES`,
+so all four lowering caches are keyed on it. Every other producer (tests, the LSP,
+eval) leaves it null, and then nothing top-level is split. A function qualifies when
+it is a top-level `let` lambda (`FunctionIR.topLevelLet`) or a mono SPECIALISATION of
+one — the copy a generic loop actually runs is its nameless Int specialisation, and
+the first plain build missed exactly that. Impl members never qualify: the runtime
+dispatches to them by hash, with a record. Everything else is the lambda pass
+unchanged: any mention it cannot rewrite refuses the candidate.
+
+Held by `TopLevelParamScalarizationTest` (roots known / unknown / a root / taken as a
+value / call sites that disagree) and by a built two-module, two-app probe whose six
+values (recursion, mutual recursion, a value use, two record shapes, a cross-module
+callee, the second app's entry) equal the hand-computed ones.
+
+**What is left of the plan.** A generic function taken as a value already keeps its
+record where it is the value (the specialisation called directly is split). Still
+refused: a NON-generic function also taken as a value (step 2, the wrapper) and call
+sites that pass different field sets (step 3, a copy per shape).
