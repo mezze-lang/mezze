@@ -2108,3 +2108,9 @@ seq	zip3	11139	24000000	20000	seqops:119	2026-12-19
 seq	zip4	12748	4000000	20000	seqops:120	2026-12-19
 seq	zip_with	23397	4000000	20000	seqops:121	2026-12-19
 seq	zip_with_index	9446	24000000	20000	seqops:122	2026-12-19
+# seq::equals / starts_with AS A COMPILED ZIPPED SCAN, 2026-12-19 (seqops, converged: passes 2 and 3 agree).
+# Before: equals 16 712 (200) / 16 060 (20 000); starts_with 16 716 / 17 398.
+seq	equals	898	1.2e7	200	seqops:25	2026-12-19
+seq	equals	1134	1.2e7	20000	seqops:25	2026-12-19
+seq	starts_with	893	1.2e7	200	seqops:97	2026-12-19
+seq	starts_with	1147	1.2e7	20000	seqops:97	2026-12-19

@@ -275,6 +275,7 @@ object ChainCanonicalizer {
         // Try to canonicalize this node itself (only CallDirectIRs can
         // become FusedChainIRs).
         mapValuesAsMappedCopy(descended, allFunctions)?.let { return it }
+        seqPairScan(descended, allFunctions)?.let { return it }
         val mark = ext.mark()
         val result = tryCanonicalize(descended, classifier, allFunctions, ext)
         if (result == null) {
@@ -782,6 +783,64 @@ object ChainCanonicalizer {
         // parameters; it takes captures too. Whether a body is a formula now decides
         // HOW it is emitted, never WHETHER the chain fuses.
         return true
+    }
+
+    /**
+     * `seq::equals` and `seq::starts_with` as a compiled scan of the two sequences
+     * zipped — or null.
+     *
+     * Both reach here as `__native_seq_equals { l, r, eq }` / `__native_seq_starts_with
+     * { xs, prefix, eq }` with `eq` a LITERAL lambda: the stdlib writes `{ a, b } -> a
+     * == b` and monomorphisation has already turned that `==` into the element type's
+     * own equality (an inline compare for Int; a call to the impl for a newtype that
+     * declares one). The native then calls it per element through an indirect call
+     * with two boxed reads: MEASURED 2026-12-19, `bench/cases/seqops`, 16 700 ps/elem
+     * for either, against a walk floor of 120.
+     *
+     * "Every pair satisfies eq" is an `all` over the zip, so:
+     *
+     *   equals       size l == size r   &&  all(zip(l, r), eq)
+     *   starts_with  size prefix <= size xs  &&  all(zip(xs, prefix), eq)
+     *
+     * The size test comes first and decides alone when it fails, exactly as the
+     * natives do; a zip stops at the shorter side, which for `starts_with` is the
+     * prefix. Whatever `eq` is gets CALLED, so nothing here depends on the element
+     * type and a newtype's own `Eq` is honoured by construction.
+     *
+     * The operands are named twice (size, then scan), so each must be readable twice
+     * for free. If the emitter declines the chain, its fallback is the original call.
+     */
+    private fun seqPairScan(node: NodeIR, allFunctions: Map<Hash, FunctionIR>): NodeIR? {
+        if (node !is CallNativeIR || node.isScalarABI) return null
+        val isEquals = node.name == NativeHofNames.native(NativeHofNames.SEQ, "equals")
+        val isStartsWith = node.name == NativeHofNames.native(NativeHofNames.SEQ, "starts_with")
+        if (!isEquals && !isStartsWith) return null
+        val mr = node.arg as? MakeRecordIR ?: return null
+        fun field(name: String) = mr.fields.firstOrNull { it.name == name }?.value
+        val whole = field(if (isEquals) "l" else NativeHofNames.XS) ?: return null
+        val other = field(if (isEquals) "r" else "prefix") ?: return null
+        val eq = field("eq") as? MakeLambdaIR ?: return null
+        val fn = allFunctions[eq.functionHash] ?: return null
+        if (fn.paramSlots.size != 2 || fn.paramNames.toSet() != setOf("a", "b")) return null
+        if (eq.captures.isNotEmpty() || fn.captureSlots.isNotEmpty()) return null
+        fun cheap(n: NodeIR) = n is ReadLocalIR || n is ReadArgIR || n is ReadCaptureIR
+        if (!cheap(whole) || !cheap(other)) return null
+
+        val sizeName = NativeHofNames.native(NativeHofNames.SEQ, "size")
+        fun size(xs: NodeIR) = CallNativeIR(
+            name = sizeName, arg = MakeRecordIR(listOf(FieldIR(NativeHofNames.XS, xs)), node.src), src = node.src,
+            producesKind = null, ownerKind = NativeHofNames.ownerOf(sizeName), opKind = NativeHofNames.opOf(sizeName),
+        )
+        val sizesFit = if (isEquals) InlineBinaryOpIR(InlineOp.EQ, size(whole), size(other), node.src)
+                       else InlineBinaryOpIR(InlineOp.LE, size(other), size(whole), node.src)
+        val scan = FusedChainIR(
+            source = SourceIR.RawSeq(whole),
+            stages = listOf(StageIR.Zip(SourceIR.RawSeq(other))),
+            sink = SinkIR.All(eq),
+            src = node.src,
+            fallback = node,
+        )
+        return IfIR(sizesFit, scan, BoolLitIR(false, node.src), node.src)
     }
 
     /**

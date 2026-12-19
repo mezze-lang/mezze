@@ -33,7 +33,7 @@
 | `ends_with` | 17 727 | 20000 | 0 | — | seqops:23 |
 | `enumerate` | 530 | 20000 | 0 | — | seqops:24 |
 | `equal_range` | **UNMEASURED** | | | | |
-| `equals` | 16 060 | 20000 | 0 | — | seqops:25 |
+| `equals` | 1 134 | 20000 | 0 | — | seqops:25 |
 | `fill` | 796 | 20000 | 0 | — | seqops:26 |
 | `fill_with` | 14 610 | 20000 | 0 | — | seqops:27 |
 | `filter` | 687 | 20000 | 0 | — | seqops:28 |
@@ -106,7 +106,7 @@
 | `span` | 13 | 20000 | 0 | — | seqops:94 |
 | `split` | 14 318 | 20000 | 0 | — | seqops:95 |
 | `split_at` | 50 | 20000 | 0 | — | seqops:96 |
-| `starts_with` | 17 398 | 20000 | 0 | — | seqops:97 |
+| `starts_with` | 1 147 | 20000 | 0 | — | seqops:97 |
 | `stddev` | 3 540 | 20000 | 0 | — | seqops:98 |
 | `subsequences` | 2 544 | 20000 | 0 | — | seqops:99 |
 | `sum` | 646 | 20000 | 0 | — | seqops:100 |

@@ -80,3 +80,25 @@ combinatorial by nature; the generator hands them an n-element input, which is w
 **Generator artefacts, to fix:** the combinatorial operations need a tiny input;
 early-exit operations are measured with a predicate that decides at the first element
 and need a full-scan variant; `equal_range` and `join` have no kernel.
+
+## Class 1, first two operations fixed (2026-12-19)
+
+`seq::equals` and `seq::starts_with`: **16 700 -> ~900 ps/elem at 200 elements, ~1 140
+at 20 000.** At the call site the comparison is already a literal, monomorphised lambda
+(`{ a, b } -> a == b` with `==` resolved for the element type); the cost was the native
+calling it per element. `ChainCanonicalizer.seqPairScan` rewrites both to "sizes fit,
+and `all` over the two sequences zipped", and the emitter gained a short-circuit sink
+whose predicate takes the zip's pair and is called directly from the loop. The element
+type's own comparison is what gets called, so a newtype's `Eq` holds by construction —
+checked in a built app (mod-10 equality: `[1, 11, 25]` equals `[11, 1, 5]`).
+
+**A hole in the tests, stated:** in the interpreter test harness `seq::equals` is not
+inlined down to its native at the call site, so the rewrite does not fire there and
+`SeqPairScanTest` pins VALUES only. That the route is taken is held by these rows and by
+a hand-run probe, not by a test. A harness that runs the build pipeline would close it.
+
+Still in class 1: `ends_with`, `compare`, `is_sorted` (scans, same mechanism with a
+slice, a find, a self-zip); `dedup`, `replace`, `replace_all`, `split`, `sort_by`
+(rebuild). The hand-written `iter::all` over `iter::zip` with `{ x } -> x.fst == x.snd`
+(`collfold` k46) is still unfused — 16 600 ps/elem: its predicate takes ONE parameter
+and reads `.fst` / `.snd` off the record, a shape the short-circuit sink cannot read yet.

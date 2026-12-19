@@ -5486,7 +5486,13 @@ public final class BytecodeCompiler {
         // synthetic record is what "reaches" it.
         boolean sinkIgnoresElement = sinkMode instanceof FusedSinkMode.Accumulate ign
                 && ign.ignoreElement();
-        if (recordLive != SynthRec.NONE && !threeArgFolder && !sinkIgnoresElement) {
+        boolean pairPredicateSink = sinkMode instanceof FusedSinkMode.ShortCircuit pps
+                && pps.predPeel().zipPair() != null;
+        if (pairPredicateSink && recordLive != SynthRec.ZIP) {
+            if (dbg) System.err.println("[chain-canon-emit] reject: a pair predicate without a zip");
+            return false;
+        }
+        if (recordLive != SynthRec.NONE && !threeArgFolder && !sinkIgnoresElement && !pairPredicateSink) {
             boolean foldCanRead = sinkMode instanceof FusedSinkMode.AccumulateTree t
                     && foldTreeReadsOnlyEnumFields(t.body(), t.elemParamSlot(), recordLive);
             if (!foldCanRead) {
@@ -5658,7 +5664,7 @@ public final class BytecodeCompiler {
                     null, 0L, null, null, 0L,
                     zipFilter.getP().getCaptures().isEmpty() ? null : zipFilter.getP(),
                     kv, /*callScalarABI=*/ false, /*callFieldName=*/ null,
-                    /*innerXs=*/ null, new String[] { "k", "v" })));
+                    /*innerXs=*/ null, zipPairNames(zipFilter.getP()))));
             } else if (stage instanceof StageIR.Filter filterStage) {
                 var predShape = classifyUnaryPredicateLambda(filterStage.getP(), language);
                 if (predShape == null) {
@@ -6629,6 +6635,29 @@ public final class BytecodeCompiler {
      * {@code (xSlot <preOp> preRhs) <cmpOp> cmpRhs} inline — no temporary
      * local needed since BDSL operations stack their results.
      */
+    /** A short-circuit sink's predicate: over a zip's pair when the peel says so
+     *  (a direct call with a two-field record), else the ordinary one-argument check. */
+    private void emitSinkPredicate(MezzeBytecodeRootNodeGen.Builder b,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal xSlot,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal zipSndLocal,
+                                   FilterPeel peel, int argCount,
+                                   com.oracle.truffle.api.bytecode.BytecodeLocal[] localMap) {
+        if (peel.zipPair() == null) {
+            emitPredicateCheck(b, xSlot, peel, argCount, localMap);
+            return;
+        }
+        var target = resolveCallTarget(peel.callHash());
+        if (target == null && language != null) {
+            target = language.getOrMintUserStub(peel.callHash(), "fused_pair_pred");
+        }
+        b.beginCallDirectN(target);
+          b.beginMakeRecord2(peel.zipPair());
+            b.emitLoadLocal(xSlot);
+            b.emitLoadLocal(zipSndLocal);
+          b.endMakeRecord2();
+        b.endCallDirectN();
+    }
+
     private void emitPredicateCheck(MezzeBytecodeRootNodeGen.Builder b,
                                     com.oracle.truffle.api.bytecode.BytecodeLocal xSlot,
                                     FilterPeel filter,
@@ -6828,9 +6857,28 @@ public final class BytecodeCompiler {
         var fnIR = language.lookupFunctionIR(ml.getFunctionHash());
         if (fnIR == null || fnIR.getCaptureSlots().size() != ml.getCaptures().size()
                 || fnIR.getParamSlots().size() != 2) return null;
+        return zipPairNames(ml) == null ? null : ml.getFunctionHash();
+    }
+
+    /**
+     * The record field names a two-parameter lambda over a zip's pair is called with —
+     * [the element's, the zip's second's] — or null if it is not such a lambda.
+     *
+     * Two pairs are known, each fixed by the stdlib signature that declares the
+     * callback: a map predicate's `{ k, v }` (keys zipped with values) and a
+     * comparison's `{ a, b }` (two sequences zipped: `seq::equals`, `starts_with`).
+     * The call passes a two-field record, so the lambda may list them in either order.
+     */
+    private String[] zipPairNames(MakeLambdaIR ml) {
+        if (language == null) return null;
+        var fnIR = language.lookupFunctionIR(ml.getFunctionHash());
+        if (fnIR == null || fnIR.getParamSlots().size() != 2) return null;
         var names = fnIR.getParamNames();
-        if (names == null || !new java.util.HashSet<>(names).equals(java.util.Set.of("k", "v"))) return null;
-        return ml.getFunctionHash();
+        if (names == null) return null;
+        var set = new java.util.HashSet<>(names);
+        if (set.equals(java.util.Set.of("k", "v"))) return new String[] { "k", "v" };
+        if (set.equals(java.util.Set.of("a", "b"))) return new String[] { "a", "b" };
+        return null;
     }
 
     /**
@@ -7728,6 +7776,19 @@ public final class BytecodeCompiler {
     private FusedSinkMode classifyPredicateMode(
             MakeLambdaIR predicateLambda,
             FusedSinkMode.ShortCircuitKind kind, boolean dbg) {
+        // A TWO-parameter predicate over a zip's pair — `seq::equals` is "all pairs of
+        // the two sequences, zipped, satisfy eq". Called with both halves from the
+        // loop's locals; the gate in the caller admits it only when a zip record is
+        // what reaches the sink. Capture-free here: the sink has no prologue closure.
+        String[] zipPair = zipPairNames(predicateLambda);
+        if (zipPair != null) {
+            if (!predicateLambda.getCaptures().isEmpty()) return null;
+            if (dbg) System.err.println("[chain-canon-emit] " + kind + " predicate called per zipped pair");
+            return new FusedSinkMode.ShortCircuit(new FilterPeel(
+                    null, 0L, null, null, 0L, null,
+                    predicateLambda.getFunctionHash(), /*callScalarABI=*/ false, /*callFieldName=*/ null,
+                    /*innerXs=*/ null, zipPair), kind);
+        }
         var predShape = classifyUnaryPredicateLambda(predicateLambda, language);
         if (predShape == null) {
             if (dbg) System.err.println("[chain-canon-emit] reject: unclassifiable "
@@ -8735,10 +8796,10 @@ public final class BytecodeCompiler {
                 b.beginIfThen();
                 if (sc.kind() == FusedSinkMode.ShortCircuitKind.ALL) {
                     b.beginDirectNot();
-                      emitPredicateCheck(b, xSlot, sc.predPeel(), argCount, localMap);
+                      emitSinkPredicate(b, xSlot, zipSndLocal, sc.predPeel(), argCount, localMap);
                     b.endDirectNot();
                 } else {
-                    emitPredicateCheck(b, xSlot, sc.predPeel(), argCount, localMap);
+                    emitSinkPredicate(b, xSlot, zipSndLocal, sc.predPeel(), argCount, localMap);
                 }
                   b.beginBlock();
                     b.beginStoreLocal(foundSlot);

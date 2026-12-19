@@ -369,6 +369,27 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 45 then do
+    let base2 = seq::map { xs = base, f = { x } -> x + 0 }
+    let f = {} -> (if seq::equals { l = base, r = base2 } then 1 else 0)
+    thrice { f = f }
+    report { name = "45 seq::equals    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 seq::equals    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 seq::equals    ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 46 then do
+    let base2 = seq::map { xs = base, f = { x } -> x + 0 }
+    let f = {} -> (if iter::all { it = iter::zip { a = iter::from_seq { xs = base }, b = iter::from_seq { xs = base2 } }, p = { x } -> x.fst == x.snd } then 1 else 0)
+    thrice { f = f }
+    report { name = "46 zip + all by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 zip + all by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 zip + all by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 47 then do
+    let base2 = seq::map { xs = base, f = { x } -> x + 0 }
+    let f = {} -> iter::fold { it = iter::zip { a = iter::from_seq { xs = base }, b = iter::from_seq { xs = base2 } }, init = 0, f = { acc, x } -> acc + (if x.fst == x.snd then 1 else 0) }
+    thrice { f = f }
+    report { name = "47 zip + fold by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 zip + fold by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 zip + fold by hand", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }
