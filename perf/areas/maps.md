@@ -217,3 +217,16 @@ rebuilds nearly every node either way. **The gap to Java is the predicate call**
 entry through Truffle's generic call path from the native's Java walk (JFR:
 `profileArguments`, `doInvoke`), with the key and value boxed for it. That is the same
 mechanism as parallel's map leaf (perf/areas/loom-async-parallel.md) and the next item.
+
+**THE FUSED ROUTE WAS BUILT, MEASURED SLOWER, AND REVERTED (2026-12-19).** `map::filter`
+rewritten at the call site into the kept KEYS from a compiled loop (`keys_seq` zipped with
+`values_seq`, the `{k, v}` predicate inlined, a new "first half of the pair" sink), then one
+walk turning those keys into a mask for `filterByMask`. The predicate call left the profile —
+and the total went UP, 29 166 -> 35 900: the trie filter (~half), the loop collecting keys
+into a growing list of BOXED keys (`ArrayList.grow`, ~20%: a fused to-seq whose element type
+the emitter does not know builds an `ArrayList<Object>`), a second key copy for the mask, and
+the two copies themselves each cost about what Java's whole filter costs. Best case after
+trimming the growth and the extra copy was ~26 000. Two lessons kept: the fallback of such a
+chain must not assume the original map's key order (a filtered trie walks in another order
+— the first version silently dropped keys and was caught by the checksum); and the general
+one — **a materialising fused chain over Ints should build a `long[]`**, which is open.
