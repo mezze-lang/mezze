@@ -86,6 +86,10 @@ kept below with their dates; several were pessimistic for the reason in the last
 | JS property read | 130 ns | 9.3 ns | **14x** | inner context by decision (JS contexts are single-threaded) |
 | JS method invoke | 161 ns | 23 ns | 7x | same |
 | spawn + await | 5.8 ms | 5.4 ms | 1.07x | 2026-12-15 |
+| parallel sum (4 cores) | 121 ps/elem | 148 | **0.8x** | 2026-12-19, `parallelops` k1 vs Baseline k26 |
+| parallel fold / count / any (4 cores) | 883 / 1 411 / 527 ps/elem | 294 / 263 / 99 | 3.0x / 5.4x / 5.3x | were 8 737 / 10 044 / 9 161: one leaf per core instead of 1024-element leaves, and leaves no longer copy their slice |
+| parallel map + sum / filter (4 cores) | 16 962 / 10 737 ps/elem | 757 / 670 | **22x / 16x** | the leaf calls a generic native with an opaque callback — open |
+| parallel join | 11.6 µs | 0.30 µs | **39x** | a fresh virtual Truffle thread per join — open |
 | abort | 69 043 ps | 2 284 ps | **30x** | parked by the user until the rest is done |
 
 **A harness flaw found today, which made interop rows pessimistic:** a loop function

@@ -3466,6 +3466,7 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_osthread_parallel_finalize", (r, c) -> ParallelNatives.osthreadParallelFinalize(r));
         reg("__native_osthread_parallel_join", (r, c) -> ParallelNatives.osthreadParallelJoin(r, c, null));
         reg("__native_parallel_min_chunk_hint", (r, c) -> ParallelNatives.minChunkHint(r));
+        reg("__native_parallel_leaf_size", (r, c) -> ParallelNatives.leafSize(r));
         // Parallel numeric fast paths (#69) — handler-neutral: use ForkJoinPool.commonPool() over long[].
         reg("__native_parallel_sum_long", (r, c) -> ParallelNatives.parallelSumLong(r));
         reg("__native_parallel_product_long", (r, c) -> ParallelNatives.parallelProductLong(r));

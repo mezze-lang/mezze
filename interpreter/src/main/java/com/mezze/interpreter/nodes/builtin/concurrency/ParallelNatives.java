@@ -176,8 +176,9 @@ public final class ParallelNatives {
             LOOM_SEMAPHORE.remove();
         }
 
+        // 0 (or less) is AUTO: the combinators split once per core (see leafSize).
         long minChunk = getLongOrZero(args, "min_chunk");
-        MIN_CHUNK_HINT.set(minChunk > 0 ? minChunk : 1L);
+        MIN_CHUNK_HINT.set(Math.max(0L, minChunk));
         return MezzeRecord.empty();
     }
 
@@ -200,7 +201,34 @@ public final class ParallelNatives {
      *  is active or the scope didn't set one. */
     @TruffleBoundary
     public static long minChunkHint(MezzeRecord args) {
-        return MIN_CHUNK_HINT.get();
+        long m = MIN_CHUNK_HINT.get();
+        return m > 0 ? m : 1L;
+    }
+
+    /** Below this many elements a default scope never forks. */
+    static final long AUTO_MIN_LEAF = 1024;
+
+    /**
+     * How many elements a combinator's leaf holds for an input of {@code n}: the
+     * scope's explicit {@code min_chunk} when it set one, else AUTO — one leaf per
+     * core, {@code max(1024, ceil(n / parallelism))}.
+     *
+     * <p>WHY AUTO. The default backends used to pass 1024, so a combinator split
+     * until its halves were at most 1024 elements: a million elements made ~1000
+     * joins, each a fresh virtual Truffle thread at ~11 µs, and the joins alone cost
+     * ~11 000 ps an element — `parallel::map` measured 13 513 against 221 for
+     * `seq::map` on the same input. A CPU-bound combinator cannot use more leaves
+     * than cores. An explicit {@code min_chunk} keeps its exact meaning, because a
+     * scope of I/O waits (`min_chunk = 1`) wants many more leaves than cores.
+     */
+    @TruffleBoundary
+    public static long leafSize(MezzeRecord args) {
+        long n = getLongOrZero(args, "n");
+        long m = MIN_CHUNK_HINT.get();
+        if (m > 0) return m;
+        Integer hint = PARALLELISM_HINT.get();
+        long p = Math.max(1, hint != null ? hint : Runtime.getRuntime().availableProcessors());
+        return Math.max(AUTO_MIN_LEAF, (n + p - 1) / p);
     }
 
     /**

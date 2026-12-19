@@ -2115,3 +2115,17 @@ seq	equals	1134	1.2e7	20000	seqops:25	2026-12-19
 seq	starts_with	893	1.2e7	200	seqops:97	2026-12-19
 seq	starts_with	1147	1.2e7	20000	seqops:97	2026-12-19
 records	carried_spread_update_toplevel_split	426	2e8	1	recsplit:5	2026-12-19
+parallel	parallel_sum	121	1e6	1e6	parallelops:1	2026-12-19
+parallel	parallel_fold_before_leaf_size	8737	1e6	1e6	parallelops:7	2026-12-19
+parallel	parallel_fold	883	1e6	1e6	parallelops:7	2026-12-19
+parallel	parallel_count_before_leaf_size	10044	1e6	1e6	parallelops:9	2026-12-19
+parallel	parallel_count	1411	1e6	1e6	parallelops:9	2026-12-19
+parallel	parallel_any_before_leaf_size	9161	1e6	1e6	parallelops:11	2026-12-19
+parallel	parallel_any	527	1e6	1e6	parallelops:11	2026-12-19
+parallel	parallel_chunk_fold	703	1e6	1e6	parallelops:15	2026-12-19
+parallel	parallel_filter	10737	1e6	1e6	parallelops:5	2026-12-19
+parallel	parallel_map_sum	16962	1e6	1e6	parallelops:3	2026-12-19
+parallel	parallel_reduce	7209	1e6	1e6	parallelops:13	2026-12-19
+parallel	parallel_join	11608511	2e4	1	parallelops:16	2026-12-19
+parallel	parallel_map_one_leaf_before_unboxed	32588	1e6	1e6	parallelops:22	2026-12-19
+parallel	parallel_map_one_leaf	11208	1e6	1e6	parallelops:22	2026-12-19

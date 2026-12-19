@@ -40,6 +40,48 @@ chain per spawn, `lookupScopeVar`, and a `MezzePromise` plus semaphore.
 Amortising the first would mean a pool of pre-registered Truffle threads — a
 design change, not a patch.
 
+## `std::effects::parallel`, measured — 2026-12-19
+
+`bench/cases/parallelops` puts every combinator beside its sequential `seq` twin, over 1e6
+Ints, ps per element, both sides capped at four processors; the Java peers are
+`bench/java/Baseline` kernels 26-33 (parallel streams on the common pool).
+
+| op | first reading | now | seq twin | Java parallel |
+|---|---|---|---|---|
+| sum | 135 | 121 | 660 | 148 |
+| fold (`x*x%7`, `+`) | 8 737 | 883 | 1 341 | 294 |
+| count | 10 044 | 1 411 | 1 287 | 263 |
+| any (none match) | 9 161 | 527 | 131 | 99 |
+| chunk_fold | 8 259 | 703 | — | — |
+| filter | 27 978 | 10 737 | 1 524 | 670 |
+| map + sum | 13 513 | 16 962 | 195 | 757 |
+| reduce | ~15 600 | 7 209 | — | 122 |
+| one join | 11.2 µs | 11.6 µs | — | 0.30 µs |
+
+Three causes, found in this order:
+
+1. **The JOIN COUNT.** The default backends passed `min_chunk = 1024`, so a combinator
+   halved down to 1024-element leaves: ~1000 joins for a million elements, each a fresh
+   virtual Truffle thread at ~11 µs — ~11 000 ps an element before any work. The default is
+   now AUTO (`min_chunk = 0`): one leaf per core, never under 1024
+   (`ParallelNatives.leafSize`), asked ONCE per call — a leaf recomputed from each half
+   shrinks with it. An explicit `min_chunk` keeps its exact meaning (I/O scopes want many
+   more leaves than cores).
+2. **Each leaf COPIED its input.** A leaf is a slice; `FusedLongPipeline` took
+   `LongSeqStorage.getArray()`, which materialises a lazy range and copies a view. Forked
+   `any` was 1 332 against 249 for one leaf doing everything. Now a unit-step range slice
+   goes to the range loop and an array view is read from its offset (`SliceWalkTest`).
+   Ruled out first, by measurement: a context that has gone multi-threaded runs the same
+   code no slower (kernels 25-27).
+3. **`map`'s leaf boxed every result twice.** A callback the native cannot see into takes
+   `SeqNatives.map`'s generic path, which built an `Object[]` and then scanned and copied
+   it into a `long[]`. It now writes Int results unboxed: 32 588 -> 11 208 with forking off.
+
+STILL OPEN, in order of size: `map`'s leaf at ~11 000 against 133 for a direct `seq::map`
+(the callback reaches a generic native through a recursive stdlib function and is called
+indirectly per element); `filter`'s leaf (same path, boxed buffer); `reduce`; the join at
+~11 µs against Java's 0.3 µs; OSThread joins 5x Loom's.
+
 ## Landed
 
 Nothing, and deliberately: two thirds of the cost is the JDK's, and the iter
@@ -49,7 +91,7 @@ surface in the same session had 37x-122x cliffs of its own making.
 
 - A reused-scheduler spawn (the executor variant is 30% cheaper than
   thread-per-task).
-- **`parallel` has no numbers of its own** — no row separates it from `spawn`.
+- ~~**`parallel` has no numbers of its own**~~ — measured 2026-12-19, see the section above.
   **PARTLY CLOSED 2026-12-15**: the scope and join rows now exist (min of 3,
   n=2e3), though `parallel` itself still has none.
 

@@ -4,8 +4,10 @@ use std::int
 # Measured (160 items parked 2ms): min_chunk=1024 331ms (no forks), min_chunk=1 6ms; but for CPU
 # work fork-per-element is slower than sequential. The threshold depends on the body, so no one default.
 # Backends bracket per-scope state via initialize_scope / finalize_scope.
-## Data parallelism over one primitive, `join`; combinators split in half down to `min_chunk` (default 1024).
-## Inputs under `min_chunk` never fork; for I/O use `LoomParallelWith { max_concurrent = 16, min_chunk = 1 }`.
+## Data parallelism over one primitive, `join`; combinators split in half down to a leaf size.
+## The default backends pick it per input: one leaf per core, never under 1024 elements (so a
+## smaller input never forks). An explicit `min_chunk` is the leaf size exactly; for I/O use
+## `LoomParallelWith { max_concurrent = 16, min_chunk = 1 }`.
 effect Parallel where {
   ## Runs `l` and `r` in parallel and returns both results.
   join: { l: {} -> 'a <...>, r: {} -> 'b <...> } -> { l: 'a, r: 'b } <Parallel>
@@ -20,9 +22,10 @@ let osthread_parallel_init: { pool_size: Int, min_chunk: Int } -> {} = { pool_si
 let osthread_parallel_finalize: {} -> {} = {} -> __native_osthread_parallel_finalize {}
 
 ## Default backend: each `join` runs `r` on a fresh Loom virtual thread and `l` inline.
-## `min_chunk` is 1024, so I/O-bound work under 1024 items runs sequentially.
+## Leaves are one per core and at least 1024 elements, so I/O-bound work under 1024 items runs
+## sequentially — use `LoomParallelWith { min_chunk = 1 }` for that.
 impl Parallel for LoomParallel where {
-  initialize_scope = {} -> loom_parallel_init { max_concurrent = 0, min_chunk = 1024 },
+  initialize_scope = {} -> loom_parallel_init { max_concurrent = 0, min_chunk = 0 },
   finalize_scope = {} -> loom_parallel_finalize {},
   join = { l, r } -> __native_loom_parallel_join { l = l, r = r },
 }
@@ -40,7 +43,7 @@ impl Parallel for LoomParallelWith { max_concurrent: Int, min_chunk: Int } where
 ## Backend with one platform OS thread per fork, for coarse CPU-bound joins.
 ## Spawning costs more than Loom (~50µs vs ~14µs) but avoids virtual-thread scheduler churn.
 impl Parallel for OSThreadParallel where {
-  initialize_scope = {} -> osthread_parallel_init { pool_size = 0, min_chunk = 1024 },
+  initialize_scope = {} -> osthread_parallel_init { pool_size = 0, min_chunk = 0 },
   finalize_scope = {} -> osthread_parallel_finalize {},
   join = { l, r } -> __native_osthread_parallel_join { l = l, r = r },
 }
@@ -63,18 +66,26 @@ impl Parallel for DeterministicSequential where {
 }
 
 # ── Derived combinators: binary split; empty → identity, n <= min_chunk → sequential seq:: call ──
-## The current scope's `min_chunk` hint, or 1 when none is set.
-let min_chunk: {} -> Int = {} -> __native_parallel_min_chunk_hint {}
+## How many elements one leaf holds for an input of `n`: the scope's `min_chunk` when it set
+## one; otherwise (the default backends) one leaf per core and at least 1024; 1 outside a scope.
+## Asked ONCE per call — each combinator recurses with the answer — because a leaf recomputed
+## from each half would shrink with it and split all the way down. That is what the fixed
+## default of 1024 did to a large input: ~1000 joins for a million elements, each a fresh
+## virtual thread (~11 µs), so `map` was 61x slower than `seq::map` on four cores.
+let leaf_size: { n: Int } -> Int = { n } -> __native_parallel_leaf_size { n = n }
 
 ## Apply f to each element in parallel, results in input order.
 pub let map: { xs: ['a], f: { x: 'a } -> 'b <...> } -> ['b] <Parallel, ...> = { xs, f } ->
-  if seq::size { xs = xs } == 0 then [] else if seq::size { xs = xs } <= min_chunk {} then seq::map { xs = xs, f = f } else do
+  map_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let map_at = { xs, f, leaf } ->
+  if seq::size { xs = xs } == 0 then [] else if seq::size { xs = xs } <= leaf then seq::map { xs = xs, f = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> map { xs = left, f = f }, r = {} ->
-      map { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> map_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      map_at { xs = right, f = f, leaf = leaf } }
     seq::concat { xs = both.l, ys = both.r }
 
 ## Run f on each element in parallel, discarding results.
@@ -86,28 +97,34 @@ pub let for_each: { xs: ['a], f: { x: 'a } -> {} <...> } -> {} <Parallel, ...> =
     {}
 
 pub let filter: { xs: ['a], f: { x: 'a } -> Bool <...> } -> ['a] <Parallel, ...> = { xs, f } ->
-  if seq::size { xs = xs } == 0 then [] else if seq::size { xs = xs } <= min_chunk {} then seq::filter { xs = xs, p = f } else do
+  filter_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let filter_at = { xs, f, leaf } ->
+  if seq::size { xs = xs } == 0 then [] else if seq::size { xs = xs } <= leaf then seq::filter { xs = xs, p = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> filter { xs = left, f = f }, r = {} ->
-      filter { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> filter_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      filter_at { xs = right, f = f, leaf = leaf } }
     seq::concat { xs = both.l, ys = both.r }
 
 pub let partition
   : { xs: ['a], f: { x: 'a } -> Bool <...> }
   -> { pass: ['a], fail: ['a] } <Parallel, ...>
-  = { xs, f } -> if seq::size { xs = xs } == 0 then {
+  = { xs, f } ->
+  partition_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let partition_at = { xs, f, leaf } -> if seq::size { xs = xs } == 0 then {
     pass = [],
     fail = [],
-  } else if seq::size { xs = xs } <= min_chunk {} then seq::partition { xs = xs, p = f } else do
+  } else if seq::size { xs = xs } <= leaf then seq::partition { xs = xs, p = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> partition { xs = left, f = f }, r = {} ->
-      partition { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> partition_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      partition_at { xs = right, f = f, leaf = leaf } }
     {
       pass = seq::concat { xs = both.l.pass, ys = both.r.pass },
       fail = seq::concat { xs = both.l.fail, ys = both.r.fail },
@@ -122,14 +139,17 @@ pub let group_by: { xs: ['a], f: { x: 'a } -> 'k <...> } with Eq 'k, Hash 'k -> 
 pub let reduce
   : { xs: ['a], f: { l: 'a, r: 'a } -> 'a <...> }
   -> Option 'a <Parallel, ...>
-  = { xs, f } -> if seq::size { xs = xs } == 0 then None else if seq::size { xs = xs } <= min_chunk {} then seq::reduce { xs = xs, f = { acc, x } ->
+  = { xs, f } ->
+  reduce_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let reduce_at = { xs, f, leaf } -> if seq::size { xs = xs } == 0 then None else if seq::size { xs = xs } <= leaf then seq::reduce { xs = xs, f = { acc, x } ->
     f { l = acc, r = x } } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> reduce { xs = left, f = f }, r = {} ->
-      reduce { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> reduce_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      reduce_at { xs = right, f = f, leaf = leaf } }
     match both.l is
       Some { val = a } -> match both.r is
         Some { val = b } -> Some { val = f { l = a, r = b } }
@@ -141,57 +161,67 @@ pub let reduce
 pub let fold
   : { xs: ['a], zero: 'b, map_fn: { x: 'a } -> 'b <...>, combine: { l: 'b, r: 'b } -> 'b <...> }
   -> 'b <Parallel, ...>
-  = { xs, zero, map_fn, combine } -> if seq::size { xs = xs } == 0 then zero else if seq::size { xs = xs } <= min_chunk {} then seq::fold { xs = xs, init = zero, f = { acc, x } ->
+  = { xs, zero, map_fn, combine } ->
+  fold_at { xs = xs, zero = zero, map_fn = map_fn, combine = combine, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let fold_at = { xs, zero, map_fn, combine, leaf } -> if seq::size { xs = xs } == 0 then zero else if seq::size { xs = xs } <= leaf then seq::fold { xs = xs, init = zero, f = { acc, x } ->
     combine { l = acc, r = map_fn { x = x } } } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
     let both = Parallel.join { l = {} ->
-      fold {
+      fold_at {
         xs = left,
         zero = zero,
         map_fn = map_fn,
-        combine = combine,
-      }, r = {} -> fold {
+        combine = combine, leaf = leaf }, r = {} -> fold_at {
       xs = right,
       zero = zero,
       map_fn = map_fn,
-      combine = combine,
-    } }
+      combine = combine, leaf = leaf } }
     combine { l = both.l, r = both.r }
 
 pub let find: { xs: ['a], f: { x: 'a } -> Bool <...> } -> Option 'a <Parallel, ...> = { xs, f } ->
-  if seq::size { xs = xs } == 0 then None else if seq::size { xs = xs } <= min_chunk {} then seq::find { xs = xs, p = f } else do
+  find_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let find_at = { xs, f, leaf } ->
+  if seq::size { xs = xs } == 0 then None else if seq::size { xs = xs } <= leaf then seq::find { xs = xs, p = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> find { xs = left, f = f }, r = {} ->
-      find { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> find_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      find_at { xs = right, f = f, leaf = leaf } }
     match both.l is
       Some { val } -> Some { val = val }
       None -> both.r
 
 
 pub let any: { xs: ['a], f: { x: 'a } -> Bool <...> } -> Bool <Parallel, ...> = { xs, f } ->
-  if seq::size { xs = xs } == 0 then False else if seq::size { xs = xs } <= min_chunk {} then seq::any { xs = xs, p = f } else do
+  any_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let any_at = { xs, f, leaf } ->
+  if seq::size { xs = xs } == 0 then False else if seq::size { xs = xs } <= leaf then seq::any { xs = xs, p = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> any { xs = left, f = f }, r = {} ->
-      any { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> any_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      any_at { xs = right, f = f, leaf = leaf } }
     both.l || both.r
 
 pub let all: { xs: ['a], f: { x: 'a } -> Bool <...> } -> Bool <Parallel, ...> = { xs, f } ->
-  if seq::size { xs = xs } == 0 then True else if seq::size { xs = xs } <= min_chunk {} then seq::all { xs = xs, p = f } else do
+  all_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let all_at = { xs, f, leaf } ->
+  if seq::size { xs = xs } == 0 then True else if seq::size { xs = xs } <= leaf then seq::all { xs = xs, p = f } else do
     let n = seq::size { xs = xs }
     let mid = n / 2
     let left = seq::take { xs = xs, n = mid }
     let right = seq::drop { xs = xs, n = mid }
-    let both = Parallel.join { l = {} -> all { xs = left, f = f }, r = {} ->
-      all { xs = right, f = f } }
+    let both = Parallel.join { l = {} -> all_at { xs = left, f = f, leaf = leaf }, r = {} ->
+      all_at { xs = right, f = f, leaf = leaf } }
     both.l && both.r
 
 ## Runs `l` and `r` in parallel; a direct wrapper on `Parallel.join`.
@@ -243,16 +273,19 @@ pub let chunk_fold
   : { xs: ['a], zero: 'b, f: { xs: ['a] } -> 'b <...>, combine: { l: 'b, r: 'b } -> 'b <...> }
   -> 'b <Parallel, ...>
   = { xs, zero, f, combine } ->
+  chunk_fold_at { xs = xs, zero = zero, f = f, combine = combine, leaf = leaf_size { n = seq::size { xs = xs } } }
+
+let chunk_fold_at = { xs, zero, f, combine, leaf } ->
     if seq::size { xs = xs } == 0 then zero
-    else if seq::size { xs = xs } <= min_chunk {} then f { xs = xs }
+    else if seq::size { xs = xs } <= leaf then f { xs = xs }
     else do
       let n = seq::size { xs = xs }
       let mid = n / 2
       let left = seq::take { xs = xs, n = mid }
       let right = seq::drop { xs = xs, n = mid }
       let both = Parallel.join {
-        l = {} -> chunk_fold { xs = left, zero = zero, f = f, combine = combine },
-        r = {} -> chunk_fold { xs = right, zero = zero, f = f, combine = combine },
+        l = {} -> chunk_fold_at { xs = left, zero = zero, f = f, combine = combine, leaf = leaf },
+        r = {} -> chunk_fold_at { xs = right, zero = zero, f = f, combine = combine, leaf = leaf },
       }
       combine { l = both.l, r = both.r }
 
