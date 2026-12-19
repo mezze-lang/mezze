@@ -151,11 +151,7 @@ public final class MapNatives {
 
     @TruffleBoundary
     public static MezzeMap removeAll(MezzeMap map, Object[] keys) {
-        MezzeMap result = map;
-        for (Object key : keys) {
-            result = result.remove(key);
-        }
-        return result;
+        return removeMany(map, keys);
     }
 
     /**
@@ -767,6 +763,29 @@ public final class MapNatives {
 
     @TruffleBoundary
     public static MezzeMap rejectKeys(MezzeMap map, Object[] keys) {
+        return removeMany(map, keys);
+    }
+
+    /**
+     * The map without [keys]. A persistent remove path-copies per key — ~110 ns a key at
+     * 20 000 Int keys (`bench/cases/mapops` k34 `reject_keys`, k36 `remove_all`). When the
+     * keys are a real fraction of the map (one in 16 or more), an Int-keyed trie instead
+     * marks its survivors against a set of the keys and is filtered once, in place
+     * (`LongTrieMapStorage.filterByMask`). A key that is not in the map, or not an Int,
+     * removes nothing either way.
+     */
+    static MezzeMap removeMany(MezzeMap map, Object[] keys) {
+        int n = map.size();
+        if (keys.length >= 8 && keys.length * 16L >= n
+                && map.getStorage() instanceof com.mezze.datastructures.map.LongTrieMapStorage trie) {
+            java.util.HashSet<Object> drop = new java.util.HashSet<>(keys.length * 2);
+            for (Object k : keys) drop.add(k);
+            long[] order = trie.keysLong();
+            boolean[] keep = new boolean[n];
+            for (int i = 0; i < n; i++) keep[i] = !drop.contains(order[i]);
+            com.mezze.datastructures.map.MapStorage kept = trie.filterByMask(keep);
+            return kept == trie ? map : MezzeMap.fromStorage(kept);
+        }
         MezzeMap result = map;
         for (Object key : keys) {
             result = result.remove(key);

@@ -50,4 +50,32 @@ class MapBulkBuildTest {
 
     @Test
     fun `deque to_map`() = assertEquals(50L * 1_000_000_000 + expected, run("deque::to_map { d = deque::from_seq { xs = entries } }"))
+
+    /** `remove_all` / `reject_keys` with many keys take the one-filter path; few keys, the per-key
+     *  removes. Both must drop exactly the listed keys, ignoring absent and repeated ones. */
+    private fun removed(op: String, field: String, drop: String): Any = MezzeTestHelper.run("""
+        use std::collections::seq
+        use std::collections::list
+        use std::collections::map
+        let main = {} -> do
+          let m = seq::to_map { xs = seq::map { xs = seq::range { start = 0, end = 1000 }, f = { x } -> { k = x, v = x } } }
+          let r = map::$op { m = m, $field = ${if (op == "remove_all") "list::from_seq { xs = $drop }" else drop} }
+          map::sum_values { m = r } + map::size { m = r } * 1000000000
+        main {}
+    """.trimIndent())
+
+    private fun keptAfter(dropped: Set<Int>) = (0 until 1000).filter { it !in dropped }.let { it.size * 1_000_000_000L + it.sumOf { k -> k.toLong() } }
+
+    // Every even key, plus keys outside the map and a repeat: the filter path.
+    private val many = "seq::map { xs = seq::range { start = 0, end = 520 }, f = { x } -> if x < 500 then x * 2 else 5000 + x % 3 }"
+    private val manySet = (0 until 500).map { it * 2 }.toSet()
+
+    @Test
+    fun `remove_all with many keys`() = assertEquals(keptAfter(manySet), removed("remove_all", "ks", many))
+
+    @Test
+    fun `reject_keys with many keys`() = assertEquals(keptAfter(manySet), removed("reject_keys", "ks", many))
+
+    @Test
+    fun `remove_all with few keys`() = assertEquals(keptAfter(setOf(3, 700)), removed("remove_all", "ks", "[3, 700, 700, 4000]"))
 }

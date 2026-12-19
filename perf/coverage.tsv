@@ -2217,3 +2217,5 @@ seq	to_sorted_map_20k_before	301777	20	20000	seqops:110	2026-12-19
 seq	to_sorted_map_20k	74751	20	20000	seqops:110	2026-12-19
 map	from_list_bulk_build	56253	40	20000	mapops:14	2026-12-19
 # storage level, 20 000 Int keys (scratch harness): Java HashMap.put ~10 000; LongTrieMapStorage.Builder ~37 000; persistent put chain ~100 000 ps/entry
+map	reject_keys_many	37322	40	20000	mapops:34	2026-12-19
+map	remove_all_many	47147	40	20000	mapops:36	2026-12-19

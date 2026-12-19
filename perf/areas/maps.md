@@ -267,3 +267,8 @@ was written, matched the builder entry for entry, and measured SLOWER: 48 ns an 
 against the builder's 42 (Java `HashMap` 9.6). Reverted. An immutable trie with exact-size
 nodes costs ~4x a mutable hash table to build either way; the remaining map-build gap is that,
 not a defect.
+
+**Removing many keys** (2026-12-19): `reject_keys` / `remove_all` did a persistent remove per
+key (~120 ns a key at 20 000). With at least one key in 16, an Int-keyed trie now marks its
+survivors against a set of the keys and is filtered once in place: 123 741 -> 37 322 and
+121 353 -> 47 147 ps a key (`mapops` k34/k36). Few keys keep the per-key removes.
