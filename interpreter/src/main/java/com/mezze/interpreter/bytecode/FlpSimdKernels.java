@@ -85,6 +85,11 @@ final class FlpSimdKernels {
 
     // ── Range pipeline: generate values on-the-fly ──
 
+    /** The lanes strictly after {@code lane}. */
+    static VectorMask<Long> lanesAfter(int lane) {
+        return VectorMask.fromLong(Vectors.SPECIES, -1L << (lane + 1));
+    }
+
     /**
      * SIMD fast path for {@code iter::range{start, end}.filter{}.map{}.fold/sum/count{}}.
      * Generates values vectorially ({@code v[i] = start + base + lane}) instead of
@@ -197,8 +202,12 @@ final class FlpSimdKernels {
                     scalarAcc = v.lane(firstLane);
                     reduceNeedInit = false;
                     // Process remaining lanes in this vector
-                    VectorMask<Long> rest = mask.and(
-                            Vectors.SPECIES.indexInRange(firstLane + 1, Vectors.VL));
+                    // The lanes AFTER the one that seeded the accumulator. NOT
+                    // `indexInRange(firstLane + 1, VL)`: that is the lanes `i` with
+                    // `firstLane + 1 + i < VL`, i.e. 0..VL-firstLane-2 — it counted
+                    // the seed twice and dropped the last lane (`seq::reduce` over
+                    // 0..n lost exactly 7 with 8 lanes). ReduceSimdLaneTest.
+                    VectorMask<Long> rest = mask.and(lanesAfter(firstLane));
                     accVec = LongVector.broadcast(Vectors.SPECIES, 0);
                     if (foldOp == OP_ADD) {
                         accVec = accVec.add(v, rest);
@@ -388,8 +397,12 @@ final class FlpSimdKernels {
                     int firstLane = mask.firstTrue();
                     scalarAcc = v.lane(firstLane);
                     reduceNeedInit = false;
-                    VectorMask<Long> rest = mask.and(
-                            Vectors.SPECIES.indexInRange(firstLane + 1, Vectors.VL));
+                    // The lanes AFTER the one that seeded the accumulator. NOT
+                    // `indexInRange(firstLane + 1, VL)`: that is the lanes `i` with
+                    // `firstLane + 1 + i < VL`, i.e. 0..VL-firstLane-2 — it counted
+                    // the seed twice and dropped the last lane (`seq::reduce` over
+                    // 0..n lost exactly 7 with 8 lanes). ReduceSimdLaneTest.
+                    VectorMask<Long> rest = mask.and(lanesAfter(firstLane));
                     accVec = LongVector.broadcast(Vectors.SPECIES, 0);
                     if (foldOp == OP_ADD) {
                         accVec = accVec.add(v, rest);
