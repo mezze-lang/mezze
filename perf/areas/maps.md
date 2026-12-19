@@ -137,3 +137,36 @@ perfectly like for like — the direction and size are not in doubt.)
 **Still owed from step 1:** `map_values` (+18-24%) and `filter`, which build a map and so
 need more than a counting sink. At 200 000 entries everything here now sits on the cost
 of the two copies.
+
+## `map_values`: priced, one route tried and REVERTED (2026-12-19)
+
+| `collfold`, 20 000 entries, ps/elem | |
+|---|---|
+| `map::map_values` (k41) | 11 442 |
+| the mapping half by hand — `seq::map` over `map::values_seq` (k42) | 2 590 |
+| `values_seq` alone (k44) | 2 840 |
+| `map::filter` (k43) | **30 428** — the slowest whole-map operation |
+
+So a mapped copy plus one key-sharing rebuild should cost well under half of today's
+`map_values`. **The route tried was a stdlib rewrite** — `map_values { m, f } =
+with_values { m, vs = seq::map { xs = values_seq { m }, f = { x } -> f { val = x } } }`
+with a new `__native_map_with_values` — **and it was slower**: k41 11 442 → 14 701,
+`mapsurface` 236 → 362-410 µs, a 20-entry map 207 → 296 ns. The reason is structural:
+the `seq::map` sits INSIDE the stdlib function, where `f` is a parameter and not a
+lambda, so there is nothing to fuse; it ran as the native sequence map calling an
+adapter calling `f`. Reverted in full (stdlib, native, storage method, test).
+
+**What would work:** the same shape built in the CANONICALIZER at the call site, where
+the mapper is a literal — a chain `values_seq → Map(f) → ToSeq` handed to a rebuild
+native. Two things stand in the way: the fold/count sites return a `FusedChainIR`, not
+an arbitrary node that could wrap one; and the chain's fallback (`original`) would have
+to be a correct expression when the emitter declines — the native sequence map names its
+callback's field `x`, `map_values`' is `val`. Both are solvable (a rebuild SINK:
+`SinkIR.ToSeq` followed by the native inside the emitter, with `original` = the whole
+`map_values` call). Not built.
+
+Stdlib facts that cost three builds to learn: a `__native_*` must be called directly
+from a typed wrapper; it has ONE type per module, fixed by its first typed use; `iter`
+stages take pure callbacks only, `seq::map` carries effects. And a gate that prints
+"tests 0", or thousands of `NoClassDefFoundError: PrecompiledStdlib`, is a stdlib that
+did not compile — run `:cli:compileStdlib` after any stdlib edit before anything else.

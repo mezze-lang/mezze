@@ -341,6 +341,34 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "40 map, count     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 41 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> map::size { m = map::map_values { m = m1, f = { val } -> val + 1 } }
+    thrice { f = f }
+    report { name = "41 map_values     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 map_values     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 map_values     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 42 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> seq::size { xs = seq::map { xs = map::values_seq { m = m1 }, f = { x } -> x + 1 } }
+    thrice { f = f }
+    report { name = "42 values_seq+map ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 values_seq+map ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 values_seq+map ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 43 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> map::size { m = map::filter { m = m1, p = { k, v } -> v % 2 == 0 } }
+    thrice { f = f }
+    report { name = "43 map filter     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 map filter     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 map filter     ", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 44 then do
+    let m1 = map::from_iter { it = iter::from_seq { xs = pairs } }
+    let f = {} -> seq::size { xs = map::values_seq { m = m1 } }
+    thrice { f = f }
+    report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 values_seq only", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 7 then do
     let m = map::from_iter { it = iter::from_seq { xs = pairs } }
     let f = {} -> map::fold { m = m, init = 0, f = { acc, k, v } -> acc + v }

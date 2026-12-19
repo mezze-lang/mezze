@@ -1844,3 +1844,9 @@ map	count_200k	2707177430	1e2	200000	mapsurface:23	2026-12-19
 map	count_capture_free	14432	2e5	200000	collfold:40	2026-12-19
 map	count_capture_free_small	6302	2e7	2000	collfold:40	2026-12-19
 map	count_capture_free_tiny	6096	2e7	20	collfold:40	2026-12-19
+# map_values / filter PRICED, 2026-12-19 (collfold, ps/elem, 20 000 entries unless said). Nothing built.
+map	map_values_then_size	11442	1e7	20000	collfold:41	2026-12-19
+map	values_seq_then_seq_map_by_hand	2590	1e7	20000	collfold:42	2026-12-19
+map	values_seq_only	2840	1e7	20000	collfold:44	2026-12-19
+map	filter_then_size	30428	1e7	20000	collfold:43	2026-12-19
+map	filter_then_size_20_entries	21955	6e6	20	collfold:43	2026-12-19
