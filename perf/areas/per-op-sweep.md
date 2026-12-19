@@ -102,3 +102,15 @@ slice, a find, a self-zip); `dedup`, `replace`, `replace_all`, `split`, `sort_by
 (rebuild). The hand-written `iter::all` over `iter::zip` with `{ x } -> x.fst == x.snd`
 (`collfold` k46) is still unfused — 16 600 ps/elem: its predicate takes ONE parameter
 and reads `.fst` / `.snd` off the record, a shape the short-circuit sink cannot read yet.
+
+## The list sweep — 2026-12-19
+
+`bench/cases/listops` (98 operations; the generator now builds `List Float` and
+`List (List 'a)` arguments). Converged at 20 000 and 200 elements; nothing quadratic (per-
+element costs flat across the two sizes). The outlier was `is_sorted` / `is_sorted_by` at
+~260 000 ps an element, 5-10x anything else: a recursive guest walk that `uncons`ed each
+cell and called `cmp` as a parameter of a recursive function, which can never be inlined.
+Now a native walk over the cells: ~25 000 (10x). An older native of the same name with an
+Int-comparator contract was registered twice and called by nothing — removed, since one name
+with two contracts would silently misread the other's result. Next in the module: group_by,
+to_map, to_sorted_map, sort_by_key, to_sorted_set (40-58 ns an element).

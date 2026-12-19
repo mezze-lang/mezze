@@ -4,120 +4,120 @@
 
 # list
 
-`std::collections::list` · 104 operations · 19 with a bench row · 18 with a number · walk floor `list::repeat` = 12 ps/elem
+`std::collections::list` · 104 operations · 98 with a bench row · 85 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | — | | | | called in list_fusion, list_perf, no number |
-| `any` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, no number |
-| `append` | 13 154 | 400 | 32 | 2.7x walk | listsurface |
-| `average` | **UNMEASURED** | | | | |
-| `binary_search` | **UNMEASURED** | | | | |
-| `binary_search_by` | **UNMEASURED** | | | | |
-| `binary_search_insert_point` | **UNMEASURED** | | | | |
-| `chunk` | **UNMEASURED** | | | | |
-| `chunks_exact` | **UNMEASURED** | | | | |
-| `compare` | **UNMEASURED** | | | | |
-| `concat` | **UNMEASURED** | | | | |
-| `cons` | 10 028 |  |  | — | listsurface |
-| `contains` | — | | | | called in list_perf, no number |
-| `count` | — | | | | called in ds_matrix, list_ops_compare, no number |
-| `dedup` | **UNMEASURED** | | | | |
-| `dedup_by` | **UNMEASURED** | | | | |
-| `distinct` | **UNMEASURED** | | | | |
-| `drop` | **UNMEASURED** | | | | |
-| `drop_while` | **UNMEASURED** | | | | |
-| `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, surface, no number |
-| `enumerate` | 19 386 | 400 | 48 | 4.0x walk | listsurface |
+| `all` | — | | | | called in list_fusion, list_perf, listops, no number |
+| `any` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, listops, no number |
+| `append` | 18 944 | 20000 | 0 | — | listops:3 |
+| `average` | 3 585 | 20000 | 0 | — | listops:4 |
+| `binary_search` | 3 831 | 20000 | 0 | — | listops:5 |
+| `binary_search_by` | 3 758 | 20000 | 0 | — | listops:6 |
+| `binary_search_insert_point` | 3 224 | 20000 | 0 | — | listops:7 |
+| `chunk` | — | | | | called in listops, no number |
+| `chunks_exact` | — | | | | called in listops, no number |
+| `compare` | 14 935 | 20000 | 0 | — | listops:10 |
+| `concat` | 10 096 | 20000 | 0 | — | listops:11 |
+| `cons` | 1 145 | 20000 | 0 | — | listops:12 |
+| `contains` | 626 | 20000 | 0 | — | listops:13 |
+| `count` | 1 357 | 20000 | 0 | — | listops:14 |
+| `dedup` | 16 958 | 20000 | 0 | — | listops:15 |
+| `dedup_by` | 25 396 | 20000 | 1 | — | listops:16 |
+| `distinct` | 22 248 | 20000 | 1 | — | listops:17 |
+| `drop` | 1 208 | 20000 | 0 | — | listops:18 |
+| `drop_while` | 1 228 | 20000 | 0 | — | listops:19 |
+| `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, listops, surface, no number |
+| `enumerate` | 1 222 | 20000 | 0 | — | listops:21 |
 | `equal_range` | **UNMEASURED** | | | | |
-| `equals` | **UNMEASURED** | | | | |
-| `fill` | **UNMEASURED** | | | | |
-| `fill_with` | **UNMEASURED** | | | | |
-| `filter` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, no number |
-| `find` | — | | | | called in list_fusion, list_perf, no number |
-| `find_index` | **UNMEASURED** | | | | |
-| `flat_map` | 36 484 | 400 | 91 | 7.6x walk | listsurface |
-| `flatten` | **UNMEASURED** | | | | |
-| `fold_left` | 240 400 000 | 200000 | 1 202 | 100.2x walk | collfold:3 |
-| `fold_right` | **UNMEASURED** | | | | |
-| `for_each` | **UNMEASURED** | | | | |
-| `from_deque` | **UNMEASURED** | | | | |
-| `from_map` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in allocsurface, collfold, contloop, contsurface, fuseall, list_fusion, list_perf, listwalk, mapops, seq_reconstruct, seqops, sorted_mapops, no number |
-| `from_set` | **UNMEASURED** | | | | |
-| `from_sorted_map` | **UNMEASURED** | | | | |
-| `from_sorted_set` | **UNMEASURED** | | | | |
-| `get` | — | | | | called in allocsurface, no number |
-| `group_by` | **UNMEASURED** | | | | |
-| `group_consecutive` | **UNMEASURED** | | | | |
-| `group_consecutive_by` | **UNMEASURED** | | | | |
+| `equals` | 14 242 | 20000 | 0 | — | listops:22 |
+| `fill` | 1 775 | 20000 | 0 | — | listops:23 |
+| `fill_with` | 5 424 | 20000 | 0 | — | listops:24 |
+| `filter` | 1 315 | 20000 | 0 | — | listops:25 |
+| `find` | — | | | | called in list_fusion, list_perf, listops, no number |
+| `find_index` | — | | | | called in listops, no number |
+| `flat_map` | 36 484 | 400 | 91 | — | listsurface |
+| `flatten` | 9 996 | 20000 | 0 | — | listops:28 |
+| `fold_left` | 1 272 | 20000 | 0 | — | listops:29 |
+| `fold_right` | 8 506 | 20000 | 0 | — | listops:30 |
+| `for_each` | 1 324 | 20000 | 0 | — | listops:31 |
+| `from_deque` | 4 516 | 20000 | 0 | — | listops:32 |
+| `from_map` | 17 880 | 20000 | 0 | — | listops:33 |
+| `from_seq` | 7 435 | 20000 | 0 | — | listops:34 |
+| `from_set` | 4 874 | 20000 | 0 | — | listops:35 |
+| `from_sorted_map` | 12 871 | 20000 | 0 | — | listops:36 |
+| `from_sorted_set` | 6 586 | 20000 | 0 | — | listops:37 |
+| `get` | 577 | 20000 | 0 | — | listops:38 |
+| `group_by` | 57 980 | 20000 | 2 | — | listops:39 |
+| `group_consecutive` | 41 831 | 20000 | 2 | — | listops:40 |
+| `group_consecutive_by` | 46 510 | 20000 | 2 | — | listops:41 |
 | `head` | 3 436 |  |  | — | surface:32 |
-| `index_of` | **UNMEASURED** | | | | |
-| `init` | 6 491 | 400 | 16 | 1.3x walk | listsurface |
-| `intersperse` | 8 795 | 400 | 21 | 1.8x walk | listsurface |
+| `index_of` | 618 | 20000 | 0 | — | listops:43 |
+| `init` | 7 593 | 20000 | 0 | — | listops:44 |
+| `intersperse` | 14 260 | 20000 | 0 | — | listops:45 |
 | `is_empty` | 470 |  |  | — | surface:31 |
-| `is_sorted` | **UNMEASURED** | | | | |
-| `is_sorted_by` | 263 636 | 400 | 659 | 54.9x walk | listsurface |
-| `is_sorted_descending` | **UNMEASURED** | | | | |
-| `last` | **UNMEASURED** | | | | |
-| `last_index_of` | **UNMEASURED** | | | | |
-| `lexicographic_compare` | **UNMEASURED** | | | | |
-| `lower_bound` | **UNMEASURED** | | | | |
-| `map` | — | | | | called in bytesurface, ds_matrix, list_fusion, list_ops_compare, list_perf, no number |
-| `max` | **UNMEASURED** | | | | |
-| `max_by` | **UNMEASURED** | | | | |
-| `median` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `min_by` | **UNMEASURED** | | | | |
-| `none` | **UNMEASURED** | | | | |
-| `nth` | 5 942 |  |  | — | surface:33 |
+| `is_sorted` | 262 435 | 20000 | 13 | — | listops:47 |
+| `is_sorted_by` | 260 150 | 20000 | 13 | — | listops:48 |
+| `is_sorted_descending` | — | | | | called in listops, no number |
+| `last` | 1 151 | 20000 | 0 | — | listops:50 |
+| `last_index_of` | 6 113 | 20000 | 0 | — | listops:51 |
+| `lexicographic_compare` | 5 850 | 20000 | 0 | — | listops:52 |
+| `lower_bound` | 3 250 | 20000 | 0 | — | listops:53 |
+| `map` | 1 151 | 20000 | 0 | — | listops:54 |
+| `max` | 5 918 | 20000 | 0 | — | listops:55 |
+| `max_by` | 1 337 | 20000 | 0 | — | listops:56 |
+| `median` | 4 612 | 20000 | 0 | — | listops:57 |
+| `min` | 5 999 | 20000 | 0 | — | listops:58 |
+| `min_by` | 1 226 | 20000 | 0 | — | listops:59 |
+| `none` | — | | | | called in listops, no number |
+| `nth` | 596 | 20000 | 0 | — | listops:61 |
 | `partition` | **UNMEASURED** | | | | |
-| `prepend` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
-| `product_float` | **UNMEASURED** | | | | |
-| `push` | **UNMEASURED** | | | | |
-| `range` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `repeat` | 5 006 | 400 | 12 | 1.0x walk | listsurface |
-| `reverse` | 6 417 | 400 | 16 | 1.3x walk | listsurface |
-| `rotate_left` | **UNMEASURED** | | | | |
-| `rotate_right` | **UNMEASURED** | | | | |
-| `scan` | **UNMEASURED** | | | | |
+| `prepend` | 1 162 | 20000 | 0 | — | listops:62 |
+| `product` | 1 318 | 20000 | 0 | — | listops:63 |
+| `product_float` | 1 239 | 20000 | 0 | — | listops:64 |
+| `push` | 1 183 | 20000 | 0 | — | listops:65 |
+| `range` | 3 415 | 20000 | 0 | — | listops:66 |
+| `reduce` | 1 225 | 20000 | 0 | — | listops:67 |
+| `repeat` | 3 574 | 20000 | 0 | — | listops:68 |
+| `reverse` | 7 604 | 20000 | 0 | — | listops:69 |
+| `rotate_left` | 9 435 | 20000 | 0 | — | listops:70 |
+| `rotate_right` | 9 143 | 20000 | 0 | — | listops:71 |
+| `scan` | 17 258 | 20000 | 0 | — | listops:72 |
 | `singleton` | 12 166 |  |  | — | listsurface |
-| `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, mapops, mapsurface, seq_reconstruct, seqops, sorted_mapops, no number |
-| `slice` | **UNMEASURED** | | | | |
-| `sliding` | **UNMEASURED** | | | | |
-| `sort` | 730 000 | 100 | 7 300 | 608.3x walk | lsprobe |
-| `sort_by` | 1 530 512 | 100 | 15 305 | 1275.4x walk | lsprobe |
-| `sort_by_key` | **UNMEASURED** | | | | |
+| `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, listops, mapops, mapsurface, seq_reconstruct, seqops, sorted_mapops, no number |
+| `slice` | 4 108 | 20000 | 0 | — | listops:75 |
+| `sliding` | — | | | | called in listops, no number |
+| `sort` | 9 573 | 20000 | 0 | — | listops:77 |
+| `sort_by` | 17 664 | 20000 | 0 | — | listops:78 |
+| `sort_by_key` | 46 094 | 20000 | 2 | — | listops:79 |
 | `span` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
-| `stddev` | **UNMEASURED** | | | | |
-| `sum` | — | | | | called in ds_matrix, list_ops_compare, list_perf, no number |
-| `sum_float` | **UNMEASURED** | | | | |
-| `tail` | **UNMEASURED** | | | | |
-| `take` | **UNMEASURED** | | | | |
-| `take_while` | **UNMEASURED** | | | | |
-| `to_deque` | **UNMEASURED** | | | | |
-| `to_map` | **UNMEASURED** | | | | |
-| `to_seq` | **UNMEASURED** | | | | |
-| `to_set` | **UNMEASURED** | | | | |
-| `to_sorted_map` | **UNMEASURED** | | | | |
-| `to_sorted_set` | **UNMEASURED** | | | | |
-| `uncons` | — | | | | called in list_fold_compare, no number |
-| `unique` | **UNMEASURED** | | | | |
-| `unzip` | 14 994 | 400 | 37 | 3.1x walk | listsurface |
-| `upper_bound` | **UNMEASURED** | | | | |
-| `variance` | **UNMEASURED** | | | | |
-| `windows` | **UNMEASURED** | | | | |
-| `zip` | 21 164 | 400 | 52 | 4.3x walk | listsurface |
-| `zip_with_index` | **UNMEASURED** | | | | |
+| `stddev` | 4 561 | 20000 | 0 | — | listops:80 |
+| `sum` | 1 484 | 20000 | 0 | — | listops:81 |
+| `sum_float` | 1 225 | 20000 | 0 | — | listops:82 |
+| `tail` | — | | | | called in listops, no number |
+| `take` | 578 | 20000 | 0 | — | listops:84 |
+| `take_while` | 27 | 20000 | 0 | — | listops:85 |
+| `to_deque` | 8 933 | 20000 | 0 | — | listops:86 |
+| `to_map` | 56 493 | 20000 | 2 | — | listops:87 |
+| `to_seq` | 7 112 | 20000 | 0 | — | listops:88 |
+| `to_set` | — | | | | called in listops, no number |
+| `to_sorted_map` | 53 987 | 20000 | 2 | — | listops:90 |
+| `to_sorted_set` | 42 211 | 20000 | 2 | — | listops:91 |
+| `uncons` | — | | | | called in list_fold_compare, listops, no number |
+| `unique` | 20 259 | 20000 | 1 | — | listops:93 |
+| `unzip` | 14 994 | 400 | 37 | — | listsurface |
+| `upper_bound` | 3 465 | 20000 | 0 | — | listops:94 |
+| `variance` | 4 358 | 20000 | 0 | — | listops:95 |
+| `windows` | — | | | | called in listops, no number |
+| `zip` | 17 972 | 20000 | 0 | — | listops:97 |
+| `zip_with_index` | 1 199 | 20000 | 0 | — | listops:98 |
 
-## Unmeasured (85 of 104)
+## Unmeasured (6 of 104)
 
-`append`, `average`, `binary_search`, `binary_search_by`, `binary_search_insert_point`, `chunk`, `chunks_exact`, `compare`, `concat`, `dedup`, `dedup_by`, `distinct`, `drop`, `drop_while`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `flat_map`, `flatten`, `fold_right`, `for_each`, `from_deque`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_by`, `group_consecutive`, `group_consecutive_by`, `index_of`, `init`, `intersperse`, `is_sorted`, `is_sorted_by`, `is_sorted_descending`, `last`, `last_index_of`, `lexicographic_compare`, `lower_bound`, `max`, `max_by`, `median`, `min`, `min_by`, `none`, `partition`, `prepend`, `product`, `product_float`, `push`, `range`, `reduce`, `repeat`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `slice`, `sliding`, `sort`, `sort_by`, `sort_by_key`, `span`, `split_at`, `stddev`, `sum_float`, `tail`, `take`, `take_while`, `to_deque`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `unzip`, `upper_bound`, `variance`, `windows`, `zip`, `zip_with_index`
+`equal_range`, `flat_map`, `partition`, `span`, `split_at`, `unzip`
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (93)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -125,5 +125,96 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `list::append_200_elements` | 13 889 | listops:3 |
+| `list::average_200_elements` | 3 855 | listops:4 |
+| `list::binary_search_200_elements` | 2 470 | listops:5 |
+| `list::binary_search_by_200_elements` | 2 186 | listops:6 |
+| `list::binary_search_insert_point_200_elements` | 2 178 | listops:7 |
+| `list::chunk_200_elements` | 123 409 | listops:8 |
+| `list::chunks_exact_200_elements` | 122 288 | listops:9 |
+| `list::compare_200_elements` | 9 383 | listops:10 |
+| `list::concat_200_elements` | 7 904 | listops:11 |
+| `list::cons_200_elements` | 1 298 | listops:12 |
+| `list::contains_200_elements` | 588 | listops:13 |
+| `list::count_200_elements` | 1 279 | listops:14 |
+| `list::dedup_200_elements` | 17 955 | listops:15 |
+| `list::dedup_by_200_elements` | 18 050 | listops:16 |
+| `list::distinct_200_elements` | 18 905 | listops:17 |
+| `list::drop_200_elements` | 1 302 | listops:18 |
+| `list::drop_while_200_elements` | 1 278 | listops:19 |
+| `list::enumerate_200_elements` | 1 283 | listops:21 |
+| `list::equals_200_elements` | 11 781 | listops:22 |
+| `list::fill_200_elements` | 1 675 | listops:23 |
+| `list::fill_with_200_elements` | 3 749 | listops:24 |
+| `list::filter_200_elements` | 1 316 | listops:25 |
+| `list::find_index_200_elements` | 53 | listops:27 |
+| `list::flatten_200_elements` | 7 856 | listops:28 |
 | `list::fold_elem` | 1 230 | collfold |
+| `list::fold_left_200_elements` | 1 286 | listops:29 |
 | `list::fold_left_real_add_init1` | 1 297 | collfold:12 |
+| `list::fold_right_200_elements` | 7 260 | listops:30 |
+| `list::for_each_200_elements` | 1 339 | listops:31 |
+| `list::from_deque_200_elements` | 3 024 | listops:32 |
+| `list::from_map_200_elements` | 11 222 | listops:33 |
+| `list::from_seq_200_elements` | 3 974 | listops:34 |
+| `list::from_set_200_elements` | 3 874 | listops:35 |
+| `list::from_sorted_map_200_elements` | 7 007 | listops:36 |
+| `list::from_sorted_set_200_elements` | 5 093 | listops:37 |
+| `list::get_200_elements` | 608 | listops:38 |
+| `list::group_by_200_elements` | 46 783 | listops:39 |
+| `list::group_consecutive_200_elements` | 23 940 | listops:40 |
+| `list::group_consecutive_by_200_elements` | 24 293 | listops:41 |
+| `list::index_of_200_elements` | 653 | listops:43 |
+| `list::init_200_elements` | 7 509 | listops:44 |
+| `list::intersperse_200_elements` | 11 289 | listops:45 |
+| `list::is_sorted_200_elements` | 258 449 | listops:47 |
+| `list::is_sorted_by_200_elements` | 256 492 | listops:48 |
+| `list::is_sorted_by_native_walk` | 21 936 | listops:48 |
+| `list::is_sorted_native_walk` | 24 723 | listops:47 |
+| `list::last_200_elements` | 1 221 | listops:50 |
+| `list::last_index_of_200_elements` | 5 858 | listops:51 |
+| `list::lexicographic_compare_200_elements` | 4 515 | listops:52 |
+| `list::lower_bound_200_elements` | 2 129 | listops:53 |
+| `list::map_200_elements` | 1 155 | listops:54 |
+| `list::max_200_elements` | 6 041 | listops:55 |
+| `list::max_by_200_elements` | 1 226 | listops:56 |
+| `list::median_200_elements` | 4 870 | listops:57 |
+| `list::min_200_elements` | 5 428 | listops:58 |
+| `list::min_by_200_elements` | 1 230 | listops:59 |
+| `list::none_200_elements` | 47 | listops:60 |
+| `list::nth_200_elements` | 595 | listops:61 |
+| `list::prepend_200_elements` | 1 226 | listops:62 |
+| `list::product_200_elements` | 1 267 | listops:63 |
+| `list::product_float_200_elements` | 1 157 | listops:64 |
+| `list::push_200_elements` | 1 283 | listops:65 |
+| `list::range_200_elements` | 2 147 | listops:66 |
+| `list::reduce_200_elements` | 1 171 | listops:67 |
+| `list::repeat_200_elements` | 3 462 | listops:68 |
+| `list::reverse_200_elements` | 6 836 | listops:69 |
+| `list::rotate_left_200_elements` | 7 956 | listops:70 |
+| `list::rotate_right_200_elements` | 7 748 | listops:71 |
+| `list::scan_200_elements` | 12 547 | listops:72 |
+| `list::slice_200_elements` | 2 476 | listops:75 |
+| `list::sliding_200_elements` | 242 553 | listops:76 |
+| `list::sort_200_elements` | 7 798 | listops:77 |
+| `list::sort_by_200_elements` | 16 725 | listops:78 |
+| `list::sort_by_key_200_elements` | 41 834 | listops:79 |
+| `list::stddev_200_elements` | 3 548 | listops:80 |
+| `list::sum_200_elements` | 1 572 | listops:81 |
+| `list::sum_float_200_elements` | 1 301 | listops:82 |
+| `list::take_200_elements` | 552 | listops:84 |
+| `list::take_while_200_elements` | 54 | listops:85 |
+| `list::to_deque_200_elements` | 6 996 | listops:86 |
+| `list::to_map_200_elements` | 30 832 | listops:87 |
+| `list::to_seq_200_elements` | 5 512 | listops:88 |
+| `list::to_set_200_elements` | 117 681 | listops:89 |
+| `list::to_sorted_map_200_elements` | 50 212 | listops:90 |
+| `list::to_sorted_set_200_elements` | 39 161 | listops:91 |
+| `list::unique_200_elements` | 18 286 | listops:93 |
+| `list::upper_bound_200_elements` | 2 228 | listops:94 |
+| `list::variance_200_elements` | 3 352 | listops:95 |
+| `list::walk_floor_fold` | 56 | listops:0 |
+| `list::walk_floor_fold_200_elements` | 125 | listops:0 |
+| `list::windows_200_elements` | 480 575 | listops:96 |
+| `list::zip_200_elements` | 12 130 | listops:97 |
+| `list::zip_with_index_200_elements` | 1 276 | listops:98 |

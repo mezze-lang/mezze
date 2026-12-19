@@ -333,6 +333,29 @@ public final class ListNatives {
 
     // ==================== Predicate Operations ====================
 
+    /**
+     * True when `cmp { a, b }` holds for every adjacent pair, stopping at the first that
+     * does not. It was a recursive guest walk (`is_sorted_by_go`) that `uncons`ed every cell
+     * and called `cmp` as a PARAMETER of a recursive function — never inlinable, so each
+     * call took the generic path: MEASURED 2026-12-19, `bench/cases/listops` k47
+     * `is_sorted` 262 435 ps an element over 20 000, 5-10x anything else in the module.
+     */
+    public static boolean isSortedBy(MezzeList list, MezzeFunction cmp,
+                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+        if (list.isEmpty()) return true;
+        var ctx = ScalarCall.prepare2(cmp, "a", "b");
+        Object prev = list.head();
+        MezzeList current = list.tail();
+        while (!current.isEmpty()) {
+            Object next = current.head();
+            Object ok = ctx.call2(callNode, prev, next);
+            if (!(ok instanceof Boolean b) || !b) return false;
+            prev = next;
+            current = current.tail();
+        }
+        return true;
+    }
+
     public static boolean any(MezzeList list, MezzeFunction predicate,
 
                                com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
@@ -1503,19 +1526,6 @@ public final class ListNatives {
     }
 
 
-    public static boolean isSortedBy(MezzeList list, MezzeFunction cmp,
-                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        if (list.size() <= 1) return true;
-        var ctx = ScalarCall.prepare2(cmp, "a", "b");
-        Object[] src = list.toArray();
-        for (int i = 1; i < src.length; i++) {
-            Object result = ctx.call2(callNode, src[i - 1], src[i]);
-            if (result instanceof Long l && l > 0) {
-                return false;
-            }
-        }
-        return true;
-    }
 
 
     // Helper for element comparison

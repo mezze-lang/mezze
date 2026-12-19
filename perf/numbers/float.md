@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | `abs` | **UNMEASURED** | | | | |
 | `clamp` | **UNMEASURED** | | | | |
-| `from_int` | — | | | | called in codec-vs-handwritten, floatloop, http-work-route, mandelannot, seqops, no number |
+| `from_int` | — | | | | called in codec-vs-handwritten, floatloop, http-work-route, listops, mandelannot, seqops, no number |
 | `from_nat` | **UNMEASURED** | | | | |
 | `from_str` | **UNMEASURED** | | | | |
 | `is_finite` | **UNMEASURED** | | | | |

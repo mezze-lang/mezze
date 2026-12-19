@@ -19,7 +19,7 @@
 | `filter_values` | 86 853 | 20000 | 4 | — | sorted_mapops:9 |
 | `floor_key` | — | | | | called in dsmore, sorted_mapops, no number |
 | `fold` | — | | | | called in collfold, no number |
-| `from_iter` | — | | | | called in collfold, seqops, sorted_mapops, no number |
+| `from_iter` | — | | | | called in collfold, listops, seqops, sorted_mapops, no number |
 | `from_list` | 284 280 | 20000 | 14 | — | sorted_mapops:11 |
 | `from_map` | 458 102 | 20000 | 22 | — | sorted_mapops:12 |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |

@@ -22,7 +22,7 @@
 | `find` | 13 677 | 20000 | 0 | — | mapops:12 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | — | | | | called in collfold, fuseall, no number |
-| `from_iter` | — | | | | called in collfold, mapops, seqops, sorted_mapops, no number |
+| `from_iter` | — | | | | called in collfold, listops, mapops, seqops, sorted_mapops, no number |
 | `from_keys` | 135 035 | 20000 | 6 | — | mapops:13 |
 | `from_list` | 108 497 | 20000 | 5 | — | mapops:14 |
 | `get` | 34 | 20000 | 0 | — | mapops:15 |

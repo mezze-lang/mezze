@@ -1,0 +1,98 @@
+1	all	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+2	any	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+3	append	{ xs: List 'a, ys: List 'a } -> List 'a
+4	average	{ xs: List Float } -> Option Float
+5	binary_search	{ xs: List 'a, target: 'a } with Ord 'a -> Option Int
+6	binary_search_by	{ xs: List 'a, target: 'a, cmp: { a: 'a, b: 'a } -> Int <...> } -> Option Int <...>
+7	binary_search_insert_point	{ xs: List 'a, target: 'a } with Ord 'a -> Int
+8	chunk	{ xs: List 'a, size: Int } -> List (List 'a)
+9	chunks_exact	{ xs: List 'a, size: Int } -> List (List 'a)
+10	compare	{ xs: List 'a, ys: List 'a } with Ord 'a -> Int
+11	concat	{ xss: List (List 'a) } -> List 'a
+12	cons	{ head: 'a, tail: List 'a } -> List 'a
+13	contains	{ xs: List 'a, x: 'a } with Eq 'a -> Bool
+14	count	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Int <...>
+15	dedup	{ xs: List 'a } with Eq 'a -> List 'a
+16	dedup_by	{ xs: List 'a, f: { x: 'a } -> 'b <...> } with Eq 'b -> List 'a <...>
+17	distinct	{ xs: List 'a } with Eq 'a, Hash 'a -> List 'a
+18	drop	{ xs: List 'a, n: Int } -> List 'a
+19	drop_while	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> List 'a <...>
+20	empty	{} -> List 'a
+21	enumerate	{ xs: List 'a } -> List { value: 'a, index: Int }
+22	equals	{ xs: List 'a, ys: List 'a } with Eq 'a -> Bool
+23	fill	{ n: Int, x: 'a } -> List 'a
+24	fill_with	{ n: Int, f: { i: Int } -> 'a <...> } -> List 'a <...>
+25	filter	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> List 'a <...>
+26	find	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Option 'a <...>
+27	find_index	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Option Int <...>
+28	flatten	{ xss: List (List 'a) } -> List 'a
+29	fold_left	{ xs: List 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> 'acc <...>
+30	fold_right	{ xs: List 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> 'acc <...>
+31	for_each	{ xs: List 'a, f: { x: 'a } -> 'b <...> } -> {} <...>
+32	from_deque	{ xs: Deque 'a } -> List 'a
+33	from_map	{ m: Map 'k 'v } -> List { k: 'k, v: 'v }
+34	from_seq	{ xs: ['a] } -> List 'a
+35	from_set	{ xs: Set 'a } -> List 'a
+36	from_sorted_map	{ m: SortedMap 'k 'v } -> List { k: 'k, v: 'v }
+37	from_sorted_set	{ xs: SortedSet 'a } -> List 'a
+38	get	{ xs: List 'a, index: Int } -> Option 'a
+39	group_by	{ xs: List 'a, f: { x: 'a } -> 'k <...> } with Eq 'k, Hash 'k -> List { key: 'k, values: List 'a } <...>
+40	group_consecutive	{ xs: List 'a } with Eq 'a -> List (List 'a)
+41	group_consecutive_by	{ xs: List 'a, f: { x: 'a } -> 'b <...> } with Eq 'b -> List (List 'a) <...>
+42	head	{ xs: List 'a } -> Option 'a
+43	index_of	{ xs: List 'a, x: 'a } with Eq 'a -> Option Int
+44	init	{ xs: List 'a } -> List 'a
+45	intersperse	{ xs: List 'a, sep: 'a } -> List 'a
+46	is_empty	{ xs: List 'a } -> Bool
+47	is_sorted	{ xs: List 'a } with Ord 'a -> Bool
+48	is_sorted_by	{ xs: List 'a, cmp: { a: 'a, b: 'a } -> Bool <...> } -> Bool <...>
+49	is_sorted_descending	{ xs: List 'a } with Ord 'a -> Bool
+50	last	{ xs: List 'a } -> Option 'a
+51	last_index_of	{ xs: List 'a, x: 'a } with Eq 'a -> Option Int
+52	lexicographic_compare	{ xs: List 'a, ys: List 'a, cmp: { a: 'a, b: 'a } -> Int <...> } -> Int <...>
+53	lower_bound	{ xs: List 'a, target: 'a } with Ord 'a -> Int
+54	map	{ xs: List 'a, f: { x: 'a } -> 'b <...> } -> List 'b <...>
+55	max	{ xs: List 'a } with Ord 'a -> Option 'a
+56	max_by	{ xs: List 'a, f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+57	median	{ xs: List Float } -> Option Float
+58	min	{ xs: List 'a } with Ord 'a -> Option 'a
+59	min_by	{ xs: List 'a, f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+60	none	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+61	nth	{ xs: List 'a, i: Int } -> Option 'a
+62	prepend	{ x: 'a, xs: List 'a } -> List 'a
+63	product	{ xs: List Int } -> Int
+64	product_float	{ xs: List Float } -> Float
+65	push	{ x: 'a, xs: List 'a } -> List 'a
+66	range	{ start: Int, end: Int } -> List Int
+67	reduce	{ xs: List 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+68	repeat	{ x: 'a, n: Int } -> List 'a
+69	reverse	{ xs: List 'a } -> List 'a
+70	rotate_left	{ xs: List 'a, n: Int } -> List 'a
+71	rotate_right	{ xs: List 'a, n: Int } -> List 'a
+72	scan	{ xs: List 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> List 'acc <...>
+73	singleton	{ x: 'a } -> List 'a
+74	size	{ xs: List 'a } -> Int
+75	slice	{ xs: List 'a, start: Int, end: Int } -> List 'a
+76	sliding	{ xs: List 'a, size: Int, step: Int } -> List (List 'a)
+77	sort	{ xs: List 'a } with Ord 'a -> List 'a
+78	sort_by	{ xs: List 'a, cmp: { a: 'a, b: 'a } -> Bool <...> } -> List 'a <...>
+79	sort_by_key	{ xs: List 'a, f: { x: 'a } -> 'b <...> } with Ord 'b -> List 'a <...>
+80	stddev	{ xs: List Float } -> Option Float
+81	sum	{ xs: List Int } -> Int
+82	sum_float	{ xs: List Float } -> Float
+83	tail	{ xs: List 'a } -> Option (List 'a)
+84	take	{ xs: List 'a, n: Int } -> List 'a
+85	take_while	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> List 'a <...>
+86	to_deque	{ xs: List 'a } -> Deque 'a
+87	to_map	{ xs: List { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v
+88	to_seq	{ xs: List 'a } -> ['a]
+89	to_set	{ xs: List 'a } with Eq 'a, Hash 'a -> Set 'a
+90	to_sorted_map	{ xs: List { k: 'k, v: 'v } } with Ord 'k -> SortedMap 'k 'v
+91	to_sorted_set	{ xs: List 'a } with Ord 'a -> SortedSet 'a
+92	uncons	{ xs: List 'a } -> Option { head: 'a, tail: List 'a }
+93	unique	{ xs: List 'a } with Eq 'a, Hash 'a -> List 'a
+94	upper_bound	{ xs: List 'a, target: 'a } with Ord 'a -> Int
+95	variance	{ xs: List Float } -> Option Float
+96	windows	{ xs: List 'a, size: Int } -> List (List 'a)
+97	zip	{ xs: List 'a, ys: List 'b } -> List { fst: 'a, snd: 'b }
+98	zip_with_index	{ xs: List 'a } -> List { value: 'a, index: Int }

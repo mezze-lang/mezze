@@ -115,6 +115,10 @@ def arg_for(name, ty, prep):
         prep.add('nested'); return 'nested'
     if re.fullmatch(r"\[\{ k: '\w+, v: '\w+ \}\]", ty):
         prep.add('pairs'); return 'pairs'
+    if ty == 'List Float':
+        prep.add('fbase'); prep.add('lfbase'); return 'lfbase'
+    if re.fullmatch(r"List \(List '\w+\)", ty):
+        prep.add('nested'); prep.add('lnested'); return 'lnested'
     if re.fullmatch(r"List \{ k: '\w+, v: '\w+ \}", ty):
         prep.add('pairs'); prep.add('lpairs'); return 'lpairs'
     if re.fullmatch(r"\[\{ fst: '\w+, snd: '\w+ \}\]", ty):
@@ -166,6 +170,8 @@ PREP = {
     'nested': "    let nested = seq::map { xs = seq::range { start = 0, end = n / 4 + 1 }, f = { x } -> [x, x + 1, x + 2, x + 3] }\n",
     'pairs':  "    let pairs = seq::map { xs = base, f = { x } -> { k = x, v = x } }\n",
     'lpairs': "    let lpairs = list::from_seq { xs = pairs }\n",
+    'lfbase': "    let lfbase = list::from_seq { xs = fbase }\n",
+    'lnested': "    let lnested = list::from_seq { xs = seq::map { xs = nested, f = { x } -> list::from_seq { xs = x } } }\n",
     'fsts':   "    let fsts = seq::map { xs = base, f = { x } -> { fst = x, snd = x } }\n",
 }
 

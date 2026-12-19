@@ -1,0 +1,6 @@
+equal_range	result { start: Int, end: Int }
+flat_map	callback {x} -> List 'b
+partition	result { pass: List 'a, fail: List 'a }
+span	result { l: List 'a, r: List 'a }
+split_at	result { l: List 'a, r: List 'a }
+unzip	result { fsts: List 'a, snds: List 'b }

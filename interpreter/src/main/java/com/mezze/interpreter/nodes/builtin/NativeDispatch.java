@@ -1269,6 +1269,8 @@ public final class NativeDispatch extends MezzeNode {
             ListNatives.findIndex(getList(r, "xs"), getFunction(r, "p"), c));
         reg("__native_list_any", (r, c) ->
             ListNatives.any(getList(r, "xs"), getFunction(r, "p"), c));
+        reg("__native_list_is_sorted_by", (r, c) ->
+            ListNatives.isSortedBy(getList(r, "xs"), getFunction(r, "cmp"), c));
         reg("__native_list_all", (r, c) ->
             ListNatives.all(getList(r, "xs"), getFunction(r, "p"), c));
         reg("__native_list_partition", (r, c) ->
@@ -1425,8 +1427,6 @@ public final class NativeDispatch extends MezzeNode {
         // Task #36: Comparison operations
         reg("__native_list_lexicographic_compare", (r, c) ->
             ListNatives.lexicographicCompare(getList(r, "xs"), getList(r, "ys"), getFunction(r, "cmp"), c));
-        reg("__native_list_is_sorted_by", (r, c) ->
-            ListNatives.isSortedBy(getList(r, "xs"), getFunction(r, "cmp"), c));
 
         // Task #33: Binary search operations
         reg("__native_list_binary_search", (r, c) ->

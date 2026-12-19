@@ -551,22 +551,12 @@ pub let lexicographic_compare
   -> Int <...>
   = { xs, ys, cmp } -> __native_list_lexicographic_compare { xs = xs, ys = ys, cmp = cmp }
 
-## Adjacent-pair walk with short-circuit on first out-of-order pair.
-let is_sorted_by_go
-  : { prev: 'a, rest: List 'a, cmp: { a: 'a, b: 'a } -> Bool <...> }
-  -> Bool <...>
-  = { prev, rest, cmp } -> match uncons { xs = rest } is
-    None -> True
-    Some { val = { head, tail } } -> if cmp { a = prev, b = head } then is_sorted_by_go { prev = head, rest = tail, cmp = cmp } else False
-
 
 ## True if sorted by the less-or-equal `cmp` (`cmp { a, b }` is True when `a` comes before `b`).
 pub let is_sorted_by
   : { xs: List 'a, cmp: { a: 'a, b: 'a } -> Bool <...> }
   -> Bool <...>
-  = { xs, cmp } -> match uncons { xs = xs } is
-    None -> True
-    Some { val = { head, tail } } -> is_sorted_by_go { prev = head, rest = tail, cmp = cmp }
+  = { xs, cmp } -> __native_list_is_sorted_by { xs = xs, cmp = cmp }
 
 
 ## Returns True if elements are in ascending order.

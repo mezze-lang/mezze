@@ -26,7 +26,7 @@
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, seq_reconstruct, seqops, setprobe, no number |
+| `from_seq` | — | | | | called in collfold, listops, seq_reconstruct, seqops, setprobe, no number |
 | `from_set` | **UNMEASURED** | | | | |
 | `head_set` | **UNMEASURED** | | | | |
 | `intersect` | **UNMEASURED** | | | | |
@@ -44,7 +44,7 @@
 | `reduce` | **UNMEASURED** | | | | |
 | `remove` | — | | | | called in dsmore, no number |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in dsmore, seq_reconstruct, seqops, no number |
+| `size` | — | | | | called in dsmore, listops, seq_reconstruct, seqops, no number |
 | `sum` | 94 200 000 | 200000 | 471 | 1.0x walk | collfold:6 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `symmetric_difference` | **UNMEASURED** | | | | |

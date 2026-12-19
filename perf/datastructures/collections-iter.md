@@ -25,7 +25,7 @@
 | `fold` | 65 |  |  | 1.0x | iter_perf_compare:1 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, contloop, contsurface, iterremit, mapops, seqops, sorted_mapops, no number |
+| `from_seq` | — | | | | called in collfold, contloop, contsurface, iterremit, listops, mapops, seqops, sorted_mapops, no number |
 | `last` | **UNMEASURED** | | | | |
 | `map` | 133 |  |  | 2.0x | iter_perf_compare:22 |
 | `once` | **UNMEASURED** | | | | |
