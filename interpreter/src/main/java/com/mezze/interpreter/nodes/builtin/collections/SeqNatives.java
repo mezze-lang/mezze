@@ -269,17 +269,38 @@ public final class SeqNatives {
         Object[] closureValues = mapper.getClosureValues();
         int closureLen = closureValues.length;
         int size = seq.size();
-        Object[] result = new Object[size];
         CallTarget innerTarget = ScalarBypass.tryResolve(mapper);
         if (innerTarget != null) {
+            // Int in, Int out, without a boxed array between. This is the path every
+            // callback the native cannot see into takes — `parallel::map`'s leaf, any
+            // stdlib function that passes its own callback on — and it built an
+            // Object[] of results, then SeqStorageFactory.fromArray scanned it and
+            // copied it into a long[]: two walks over a million scattered Longs. With
+            // the Int input read straight from its storage too, `parallel::map` with
+            // forking off went from 32 588 ps an element to 11 208 (parallelops k22).
+            // Results are written to a long[] while every one is an Int; the first
+            // that is not moves what is done into an Object[] and carries on there.
             Object[] args = new Object[closureLen + 1];
             System.arraycopy(closureValues, 0, args, 0, closureLen);
+            com.mezze.datastructures.seq.LongSeqStorage longIn =
+                seq.getStorage() instanceof com.mezze.datastructures.seq.LongSeqStorage l ? l : null;
+            long[] longs = size > 1 ? new long[size] : null;
+            Object[] result = longs == null ? new Object[size] : null;
             for (int i = 0; i < size; i++) {
-                args[closureLen] = seq.get(i);
-                result[i] = callNode.call(innerTarget, args);
+                args[closureLen] = longIn != null ? (Object) longIn.getLong(i) : seq.get(i);
+                Object r = callNode.call(innerTarget, args);
+                if (longs != null) {
+                    if (r instanceof Long v) { longs[i] = v; continue; }
+                    result = new Object[size];
+                    for (int j = 0; j < i; j++) result[j] = longs[j];
+                    longs = null;
+                }
+                result[i] = r;
             }
+            if (longs != null) return MezzeSeq.fromStorage(new com.mezze.datastructures.seq.LongSeqStorage(longs));
             return MezzeSeq.fromArray(result);
         }
+        Object[] result = new Object[size];
         com.oracle.truffle.api.CallTarget target = mapper.getCallTarget();
         Object[] args = new Object[closureLen + 1];
         System.arraycopy(closureValues, 0, args, 0, closureLen);
