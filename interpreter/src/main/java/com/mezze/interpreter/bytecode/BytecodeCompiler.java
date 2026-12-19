@@ -2758,17 +2758,26 @@ public final class BytecodeCompiler {
                     emitNode(bin.getRight(), b, argCount, localMap);
                     b.endDirectGreaterThanOrEqual();
                 }
+                // `&&` AND `||` SHORT-CIRCUIT. Where the compiler knew the left side was
+                // a Bool it already emitted a conditional. Every other route arrives
+                // here as an inline AND / OR — the method shape `x.and { r = y }` folded
+                // for a receiver whose type was still open, and the Bool native that is
+                // left when Bool's `and` impl is inlined (see BoolOps) — and all must
+                // give the same answer: `x != 0 && 100 / x > 20` in a callback divided
+                // by zero at x = 0 until 2026-12-19 because this evaluated both operands.
                 case AND -> {
-                    b.beginDirectAnd();
+                    b.beginConditional();
                     emitNode(bin.getLeft(), b, argCount, localMap);
                     emitNode(bin.getRight(), b, argCount, localMap);
-                    b.endDirectAnd();
+                    b.emitLoadBooleanConstant(false);
+                    b.endConditional();
                 }
                 case OR -> {
-                    b.beginDirectOr();
+                    b.beginConditional();
                     emitNode(bin.getLeft(), b, argCount, localMap);
+                    b.emitLoadBooleanConstant(true);
                     emitNode(bin.getRight(), b, argCount, localMap);
-                    b.endDirectOr();
+                    b.endConditional();
                 }
                 case NEG -> {
                     // Unary — rightIR is unused, per InlineOp comment.
@@ -7395,6 +7404,16 @@ public final class BytecodeCompiler {
 
     /** A comparison of two fold trees, or `and`/`or` of such. */
     static boolean isFoldCondition(NodeIR node, int accParam, int elemParam, int depth) {
+        // `a && b` and `a || b` arrive as the conditionals they short-circuit to:
+        // `if a then b else False` and `if a then True else b`. A Bool literal is a
+        // condition too, so those two shapes fall out of the general rule.
+        if (depth > FOLD_TREE_MAX_DEPTH) return false;
+        if (node instanceof BoolLitIR) return true;
+        if (node instanceof IfIR sc) {
+            return isFoldCondition(sc.getCond(), accParam, elemParam, depth + 1)
+                    && isFoldCondition(sc.getThenBr(), accParam, elemParam, depth + 1)
+                    && isFoldCondition(sc.getElseBr(), accParam, elemParam, depth + 1);
+        }
         if (depth > FOLD_TREE_MAX_DEPTH || !(node instanceof InlineBinaryOpIR bin)) return false;
         switch (bin.getOp()) {
             case EQ, NEQ, LT, LE, GT, GE -> {
@@ -7497,9 +7516,32 @@ public final class BytecodeCompiler {
                                    SynthRec elemSynth,
                                    com.oracle.truffle.api.bytecode.BytecodeLocal companionLocal,
                                    MezzeBytecodeRootNodeGen.Builder b) {
+        if (node instanceof BoolLitIR lit) {
+            b.emitLoadBooleanConstant(lit.getValue());
+            return;
+        }
+        if (node instanceof IfIR sc) {
+            // A short-circuit: only the branch the condition picks is evaluated.
+            b.beginConditional();
+              emitFoldCondition(sc.getCond(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              emitFoldCondition(sc.getThenBr(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              emitFoldCondition(sc.getElseBr(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+            b.endConditional();
+            return;
+        }
         InlineBinaryOpIR bin = (InlineBinaryOpIR) node;
         InlineOp op = bin.getOp();
-        boolean logical = op == InlineOp.AND || op == InlineOp.OR;
+        if (op == InlineOp.AND || op == InlineOp.OR) {
+            // Short-circuit here too: see the AND / OR cases of the general emitter.
+            b.beginConditional();
+              emitFoldCondition(bin.getLeft(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              if (op == InlineOp.OR) b.emitLoadBooleanConstant(true);
+              emitFoldCondition(bin.getRight(), accParam, elemParam, accLocal, xLocal, elemSynth, companionLocal, b);
+              if (op == InlineOp.AND) b.emitLoadBooleanConstant(false);
+            b.endConditional();
+            return;
+        }
+        boolean logical = false;
         switch (op) {
             case EQ -> b.beginDirectEqual();
             case NEQ -> b.beginDirectNotEqual();

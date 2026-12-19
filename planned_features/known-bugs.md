@@ -8906,3 +8906,29 @@ and that the fused route ran.
 `seq::reduce`, `iter` reduce (bare and after a map), `seq::scan`, `seq::zip_with`
 (`{ b, a }`), `list::fold_right`, `map::count` and `map::any` (`{ v, k }`). `min_by`,
 `max_by`, `group_by` and `dedup_by` take one parameter.
+
+## `&&` and `||` evaluated both sides (found 2026-12-18, decided and FIXED 2026-12-19)
+
+`x != 0 && 100 / x > 20` divided by zero at x = 0. The operators are the `and` / `or`
+methods of the `LogicalAnd` / `LogicalOr` abilities; a method call evaluates its argument
+before the call, so the right side always ran. The user decided they must short-circuit.
+
+There were THREE routes to an eager and/or, and fixing one at a time is why this took
+three builds:
+
+1. the receiver is known to be Bool when the call is compiled — `InlineOps.compileInlineOp`
+   emitted an inline AND/OR; now `if a then b else False` / `if a then True else b`;
+2. the receiver's type is still open (a callback's parameter) — the call stays
+   method-shaped and is folded BY SHAPE into an inline AND/OR; the bytecode emitter now
+   writes every inline AND/OR as a conditional, fold conditions included;
+3. the call resolves to Bool's `and` impl (the monomorphised path a lambda takes), the
+   impl is inlined, and what is left is `__native_bool_and { l, r }` with two evaluated
+   arguments — found only by dumping the lambda's IR (`MEZZE_DUMP_FN=lambda`). The two
+   Bool natives now declare an inline form, so that call collapses into route 2.
+
+**Still eager, by nature:** a call through a function VALUE (`let f = bool::and`), a
+generic function holding a `LogicalAnd` / `LogicalOr` DICTIONARY for a type variable, and
+a direct `bool::and { r = …, l = … }` written with its fields the other way round (the
+collapse will not reorder two evaluations). A direct `bool::and { l, r }` short-circuits.
+
+`ShortCircuitTest` (11) pins the rule; `AnyFolderFusesTest` pins it inside a fused fold.

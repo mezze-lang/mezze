@@ -4,6 +4,8 @@ import com.mezze.language.ast.Keywords
 import com.mezze.language.ast.MezzeType
 import com.mezze.language.ast.MezzeType.*
 import com.mezze.language.ast.PrimitiveTypes
+import com.mezze.language.truffleir.BoolLitIR
+import com.mezze.language.truffleir.IfIR
 import com.mezze.language.truffleir.InlineBinaryOpIR
 import com.mezze.language.truffleir.InlineOp
 import com.mezze.language.truffleir.MakeRecordIR
@@ -93,5 +95,18 @@ internal fun compileInlineOp(op: InlineOp, receiverIR: NodeIR, argIR: NodeIR, sr
     } else {
         argIR
     }
+    // `&&` AND `||` SHORT-CIRCUIT. The operators desugar to the methods `and` / `or`
+    // of the LogicalAnd / LogicalOr abilities, and a method call evaluates its argument
+    // before the call — so until 2026-12-19 both sides always ran:
+    // `x != 0 && 100 / x > 20` divided by zero at x = 0. For a Bool receiver (the only
+    // implementer, and the only case this function is reached for) the right side is
+    // now evaluated only when the left one leaves the answer open:
+    //   a && b   is   if a then b else False
+    //   a || b   is   if a then True else b
+    // A generic function over a type variable with a LogicalAnd / LogicalOr dictionary
+    // still dispatches the method and is still eager: a method cannot take a lazy
+    // argument.
+    if (op == InlineOp.AND) return IfIR(receiverIR, rightIR, BoolLitIR(false, src), src)
+    if (op == InlineOp.OR) return IfIR(receiverIR, BoolLitIR(true, src), rightIR, src)
     return InlineBinaryOpIR(op, receiverIR, rightIR, src)
 }

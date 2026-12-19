@@ -18,9 +18,8 @@ import kotlin.test.assertTrue
  * the fused loop when it cannot write it inline.
  *
  * Accepting more folders is where a wrong answer would come from, so each test pins the
- * value. (`&&` and `||` evaluate BOTH sides in this language today, inside a fold or
- * out of it — `x != 0 && 100 / x > 20` divides by zero at x = 0 in a plain function
- * too — so nothing here asserts a short-circuit.)
+ * value. `&&` and `||` short-circuit (since 2026-12-19; `ShortCircuitTest` holds the
+ * language rule), and two tests here hold it inside a fused fold.
  */
 class AnyFolderFusesTest {
     private val emitted = mutableListOf<String>()
@@ -58,6 +57,25 @@ class AnyFolderFusesTest {
         assertEquals(
             4L,
             run("let main = {} -> seq::fold { xs = seq::range { start = 0, end = 20 }, init = 0, f = { acc, x } -> if x < 2 || x > 17 then acc + 1 else acc }\nmain {}"),
+        )
+        assertFused()
+    }
+
+    @Test
+    fun `and does not evaluate its right side inside a fused fold`() {
+        // x = 0 would divide by zero. 100 / x > 20 for x in 1..4 -> 4
+        assertEquals(
+            4L,
+            run("let main = {} -> seq::fold { xs = seq::range { start = 0, end = 10 }, init = 0, f = { acc, x } -> if x != 0 && 100 / x > 20 then acc + 1 else acc }\nmain {}"),
+        )
+        assertFused()
+    }
+
+    @Test
+    fun `or does not evaluate its right side inside a fused fold`() {
+        assertEquals(
+            5L,
+            run("let main = {} -> seq::fold { xs = seq::range { start = 0, end = 10 }, init = 0, f = { acc, x } -> if x == 0 || 100 / x > 20 then acc + 1 else acc }\nmain {}"),
         )
         assertFused()
     }
