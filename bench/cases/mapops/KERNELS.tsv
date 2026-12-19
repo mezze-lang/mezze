@@ -1,0 +1,47 @@
+1	all	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Bool <...>
+2	any	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Bool <...>
+3	contains_key	{ m: Map 'k 'v, k: 'k } with Eq 'k, Hash 'k -> Bool
+4	contains_value	{ m: Map 'k 'v, v: 'v } with Eq 'v -> Bool
+5	count	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Int <...>
+6	diff_maps	{ m1: Map 'k 'v, m2: Map 'k 'v } with Eq 'k -> Map 'k 'v
+7	empty	{} -> Map 'k 'v
+8	equals	{ m1: Map 'k 'v, m2: Map 'k 'v } with Eq 'k, Eq 'v -> Bool
+9	filter	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Map 'k 'v <...>
+10	filter_keys	{ m: Map 'k 'v, p: { val: 'k } -> Bool <...> } -> Map 'k 'v <...>
+11	filter_values	{ m: Map 'k 'v, p: { val: 'v } -> Bool <...> } -> Map 'k 'v <...>
+12	find	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Option { k: 'k, v: 'v } <...>
+13	from_keys	{ ks: List 'k, f: { val: 'k } -> 'v <...> } with Eq 'k, Hash 'k -> Map 'k 'v <...>
+14	from_list	{ xs: List { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v
+15	get	{ m: Map 'k 'v, k: 'k } with Eq 'k, Hash 'k -> Option 'v
+16	get_or	{ m: Map 'k 'v, k: 'k, def: 'v } with Eq 'k, Hash 'k -> 'v
+17	group_by_value	{ m: Map 'k 'v } with Eq 'v, Hash 'v -> Map 'v (List 'k)
+18	insert	{ m: Map 'k 'v, k: 'k, v: 'v } with Eq 'k, Hash 'k -> Map 'k 'v
+19	intersect_maps	{ m1: Map 'k 'v, m2: Map 'k 'v } with Eq 'k -> Map 'k 'v
+20	invert	{ m: Map 'k 'v } with Eq 'v, Hash 'v -> Map 'v 'k
+21	is_empty	{ m: Map 'k 'v } -> Bool
+22	keys	{ m: Map 'k 'v } -> List 'k
+23	keys_seq	{ m: Map 'k 'v } -> ['k]
+24	map_keys	{ m: Map 'k 'v, f: { val: 'k } -> 'k2 <...> } with Eq 'k2, Hash 'k2 -> Map 'k2 'v <...>
+25	map_values	{ m: Map 'k 'v, f: { val: 'v } -> 'w <...> } -> Map 'k 'w <...>
+26	max_key	{ m: Map 'k 'v } with Ord 'k -> Option 'k
+27	max_value	{ m: Map 'k 'v } with Ord 'v -> Option 'v
+28	merge	{ m1: Map 'k 'v, m2: Map 'k 'v } with Eq 'k -> Map 'k 'v
+29	merge_with	{ m1: Map 'k 'v, m2: Map 'k 'v, f: { l: 'v, r: 'v } -> 'v <...> } -> Map 'k 'v <...>
+30	min_key	{ m: Map 'k 'v } with Ord 'k -> Option 'k
+31	min_value	{ m: Map 'k 'v } with Ord 'v -> Option 'v
+32	none	{ m: Map 'k 'v, p: { k: 'k, v: 'v } -> Bool <...> } -> Bool <...>
+33	of	{ of: [{ k: 'k, v: 'v }] } with Eq 'k, Hash 'k -> Map 'k 'v
+34	reject_keys	{ m: Map 'k 'v, ks: ['k] } with Eq 'k -> Map 'k 'v
+35	remove	{ m: Map 'k 'v, k: 'k } with Eq 'k, Hash 'k -> Map 'k 'v
+36	remove_all	{ m: Map 'k 'v, ks: List 'k } with Eq 'k -> Map 'k 'v
+37	select_keys	{ m: Map 'k 'v, ks: ['k] } with Eq 'k -> Map 'k 'v
+38	singleton	{ k: 'k, v: 'v } with Eq 'k -> Map 'k 'v
+39	size	{ m: Map 'k 'v } -> Int
+40	sum_values	{ m: Map 'k Int } -> Int
+41	symmetric_diff_maps	{ m1: Map 'k 'v, m2: Map 'k 'v } -> Map 'k 'v
+42	to_list	{ m: Map 'k 'v } -> List { k: 'k, v: 'v }
+43	to_seq	{ m: Map 'k 'v } -> [{ k: 'k, v: 'v }]
+44	to_sorted_map	{ m: Map 'k 'v } with Ord 'k -> SortedMap 'k 'v
+45	values	{ m: Map 'k 'v } -> List 'v
+46	values_seq	{ m: Map 'k 'v } -> ['v]
+47	zip_maps	{ m1: Map 'k 'v1, m2: Map 'k 'v2 } -> Map 'k { fst: 'v1, snd: 'v2 }

@@ -115,6 +115,8 @@ def arg_for(name, ty, prep):
         prep.add('nested'); return 'nested'
     if re.fullmatch(r"\[\{ k: '\w+, v: '\w+ \}\]", ty):
         prep.add('pairs'); return 'pairs'
+    if re.fullmatch(r"List \{ k: '\w+, v: '\w+ \}", ty):
+        prep.add('pairs'); prep.add('lpairs'); return 'lpairs'
     if re.fullmatch(r"\[\{ fst: '\w+, snd: '\w+ \}\]", ty):
         prep.add('fsts'); return 'fsts'
     for coll, (var, _) in COLLS.items():
@@ -163,6 +165,7 @@ PREP = {
     'fbase':  "    let fbase = seq::map { xs = base, f = { x } -> float::from_int { n = x } }\n",
     'nested': "    let nested = seq::map { xs = seq::range { start = 0, end = n / 4 + 1 }, f = { x } -> [x, x + 1, x + 2, x + 3] }\n",
     'pairs':  "    let pairs = seq::map { xs = base, f = { x } -> { k = x, v = x } }\n",
+    'lpairs': "    let lpairs = list::from_seq { xs = pairs }\n",
     'fsts':   "    let fsts = seq::map { xs = base, f = { x } -> { fst = x, snd = x } }\n",
 }
 
@@ -245,7 +248,8 @@ def main():
         label = f'{k} {name}'
         call = f'{module}::{name} {{ {args} }}' if args else f'{module}::{name} {{}}'
         out += f'  else if k == {k} then do\n'
-        for p in sorted(prep): out += PREP[p]
+        for p in PREP:  # in definition order: a later one may use an earlier one
+            if p in prep: out += PREP[p]
         if use == '0':      # a Unit result: nothing to bind
             out += f'    let f = {{}} -> do\n      {call}\n      0\n'
         else:

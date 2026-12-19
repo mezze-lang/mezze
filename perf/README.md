@@ -19,7 +19,7 @@ was reverted.
 | [seq](datastructures/collections-seq.md) | 124 | 123 | 122 | 99% |
 | [list](datastructures/collections-list.md) | 104 | 19 | 18 | 18% |
 | [deque](datastructures/collections-deque.md) | 73 | 11 | 8 | 15% |
-| [map](datastructures/collections-map.md) | 53 | 22 | 17 | 42% |
+| [map](datastructures/collections-map.md) | 53 | 50 | 43 | 94% |
 | [set](datastructures/collections-set.md) | 52 | 18 | 16 | 35% |
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 10 | 7 | 22% |
 | [sorted_map](datastructures/collections-sorted_map.md) | 38 | 12 | 6 | 32% |
@@ -29,7 +29,7 @@ was reverted.
 | [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
 | [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **271** | **239** | **43%** |
+| **subtotal** | **631** | **299** | **265** | **47%** |
 
 ## Core types
 
@@ -62,7 +62,7 @@ was reverted.
 | [async](effects/effects-async.md) | 78 | 0 | 0 | 0% |
 | [stm](effects/effects-stm.md) | 34 | 0 | 0 | 0% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 0 | 0 | 0% |
-| [parallel](effects/effects-parallel.md) | 19 | 0 | 0 | 0% |
+| [parallel](effects/effects-parallel.md) | 19 | 9 | 0 | 47% |
 | [atom](effects/effects-async-atom.md) | 18 | 0 | 0 | 0% |
 | [random](effects/effects-random.md) | 18 | 0 | 2 | 0% |
 | [net](effects/effects-net.md) | 15 | 0 | 0 | 0% |
@@ -89,7 +89,7 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **0** | **8** | **0%** |
+| **subtotal** | **566** | **9** | **8** | **2%** |
 
 ## Codecs
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 271 | 239 | 43% |
-| Effects | 566 | 0 | 8 | 0% |
+| Data structures | 631 | 299 | 265 | 47% |
+| Effects | 566 | 9 | 8 | 2% |
 | Numbers and math | 102 | 9 | 5 | 9% |
 | Core types | 98 | 21 | 13 | 21% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **305** | **269** | **21%** |
+| **TOTAL** | **1474** | **342** | **295** | **23%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

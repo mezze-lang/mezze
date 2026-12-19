@@ -4,33 +4,56 @@
 
 # parallel
 
-`std::effects::parallel` · 19 operations · 0 with a bench row · 0 with a number
+`std::effects::parallel` · 19 operations · 9 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | **UNMEASURED** | | | | |
-| `any` | **UNMEASURED** | | | | |
-| `both` | **UNMEASURED** | | | | |
+| `any` | — | | | | called in parallelops, no number |
+| `both` | — | | | | called in parallelops, no number |
 | `both3` | **UNMEASURED** | | | | |
-| `chunk_fold` | **UNMEASURED** | | | | |
+| `chunk_fold` | — | | | | called in parallelops, no number |
 | `chunk_map` | **UNMEASURED** | | | | |
-| `count` | **UNMEASURED** | | | | |
-| `filter` | **UNMEASURED** | | | | |
+| `count` | — | | | | called in parallelops, no number |
+| `filter` | — | | | | called in parallelops, no number |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold` | **UNMEASURED** | | | | |
+| `fold` | — | | | | called in parallelops, no number |
 | `for_each` | **UNMEASURED** | | | | |
 | `group_by` | **UNMEASURED** | | | | |
-| `map` | **UNMEASURED** | | | | |
+| `map` | — | | | | called in parallelops, no number |
 | `partition` | **UNMEASURED** | | | | |
 | `product` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `sum` | **UNMEASURED** | | | | |
+| `reduce` | — | | | | called in parallelops, no number |
+| `sum` | — | | | | called in parallelops, no number |
 
-## Unmeasured (19 of 19)
+## Unmeasured (10 of 19)
 
-`all`, `any`, `both`, `both3`, `chunk_fold`, `chunk_map`, `count`, `filter`, `find`, `flat_map`, `flatten`, `fold`, `for_each`, `group_by`, `map`, `partition`, `product`, `reduce`, `sum`
+`all`, `both3`, `chunk_map`, `find`, `flat_map`, `flatten`, `for_each`, `group_by`, `partition`, `product`
+
+## Rows that bind to no declared op (14)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `parallel::parallel_any` | 527 | parallelops:11 |
+| `parallel::parallel_any_before_leaf_size` | 9 161 | parallelops:11 |
+| `parallel::parallel_chunk_fold` | 703 | parallelops:15 |
+| `parallel::parallel_count` | 1 411 | parallelops:9 |
+| `parallel::parallel_count_before_leaf_size` | 10 044 | parallelops:9 |
+| `parallel::parallel_filter` | 10 737 | parallelops:5 |
+| `parallel::parallel_fold` | 883 | parallelops:7 |
+| `parallel::parallel_fold_before_leaf_size` | 8 737 | parallelops:7 |
+| `parallel::parallel_join` | 11 608 511 | parallelops:16 |
+| `parallel::parallel_map_one_leaf` | 11 208 | parallelops:22 |
+| `parallel::parallel_map_one_leaf_before_unboxed` | 32 588 | parallelops:22 |
+| `parallel::parallel_map_sum` | 16 962 | parallelops:3 |
+| `parallel::parallel_reduce` | 7 209 | parallelops:13 |
+| `parallel::parallel_sum` | 121 | parallelops:1 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `parallel::set`) are NOT counted here — the scan looks for

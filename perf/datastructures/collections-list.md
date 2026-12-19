@@ -43,7 +43,7 @@
 | `for_each` | **UNMEASURED** | | | | |
 | `from_deque` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in allocsurface, collfold, contloop, contsurface, fuseall, list_fusion, list_perf, listwalk, seq_reconstruct, seqops, no number |
+| `from_seq` | — | | | | called in allocsurface, collfold, contloop, contsurface, fuseall, list_fusion, list_perf, listwalk, mapops, seq_reconstruct, seqops, no number |
 | `from_set` | **UNMEASURED** | | | | |
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |
@@ -84,7 +84,7 @@
 | `rotate_right` | **UNMEASURED** | | | | |
 | `scan` | **UNMEASURED** | | | | |
 | `singleton` | 12 166 |  |  | — | listsurface |
-| `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, mapsurface, seq_reconstruct, seqops, no number |
+| `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, mapops, mapsurface, seq_reconstruct, seqops, no number |
 | `slice` | **UNMEASURED** | | | | |
 | `sliding` | **UNMEASURED** | | | | |
 | `sort` | 730 000 | 100 | 7 300 | 608.3x walk | lsprobe |

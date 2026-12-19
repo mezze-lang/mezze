@@ -1,0 +1,6 @@
+flat_map	callback {k, v} -> Map 'k2 'v2
+fold	callback {acc, k, v} -> 'acc
+from_iter	argument it: Iter { k: 'k, v: 'v }
+partition	result { pass: Map 'k 'v, fail: Map 'k 'v }
+reduce	callback parameter type { k: 'k, v: 'v }, { k: 'k, v: 'v }
+update	callback parameter type Option 'v

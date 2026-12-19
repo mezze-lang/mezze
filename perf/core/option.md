@@ -12,11 +12,11 @@
 | `flat_map` | **UNMEASURED** | | | | |
 | `flatten` | **UNMEASURED** | | | | |
 | `fold` | **UNMEASURED** | | | | |
-| `get_or` | — | | | | called in bytesurface, no number |
+| `get_or` | — | | | | called in bytesurface, parallelops, no number |
 | `if_none` | **UNMEASURED** | | | | |
 | `if_some` | **UNMEASURED** | | | | |
 | `is_none` | **UNMEASURED** | | | | |
-| `is_some` | — | | | | called in seqops, no number |
+| `is_some` | — | | | | called in mapops, seqops, no number |
 | `map` | **UNMEASURED** | | | | |
 | `map2` | **UNMEASURED** | | | | |
 | `or_else` | **UNMEASURED** | | | | |
