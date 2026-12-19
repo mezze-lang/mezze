@@ -2272,3 +2272,6 @@ sorted_map	from_list_after	75190	40	20000	sorted_mapops:11	2026-12-19
 sorted_map	filter_keys_after	24273	40	20000	sorted_mapops:8	2026-12-19
 sorted_map	filter_values_after	30716	40	20000	sorted_mapops:9	2026-12-19
 sorted_map	filter_keeping_none	12900	200	20000	sorted_mapops:7	2026-12-19
+effects	install_per_iteration_before_tl_cache	22790	2e7	1	effectsurface:5	2026-12-19
+effects	install_per_iteration	14439	2e7	1	effectsurface:5	2026-12-19
+effects	abort_per_iteration_after_tl_cache	87305	2e7	1	effectsurface:6	2026-12-19

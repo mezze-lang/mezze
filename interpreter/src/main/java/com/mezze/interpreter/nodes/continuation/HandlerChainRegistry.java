@@ -193,6 +193,38 @@ public final class HandlerChainRegistry {
     private static final ThreadLocal<EffectState> STATE =
         ThreadLocal.withInitial(EffectState::new);
 
+    /** One thread's state, paired with the thread it belongs to. Immutable, so a reader
+     *  that sees one sees a consistent pair. */
+    private record Owned(Thread thread, EffectState state) {}
+
+    /** The last thread to ask, and its state. */
+    private static volatile Owned LAST;
+
+    /**
+     * This thread's {@link EffectState}: the last asker's when that is this thread, else
+     * the {@link ThreadLocal}'s.
+     *
+     * <p>WHY: every push, pop and handler lookup on the hot path read {@code STATE.get()},
+     * several times per installed handler, and each is a hash probe in the thread's
+     * {@code ThreadLocalMap} — with misses ({@code getEntryAfterMiss}), since Truffle keeps
+     * many thread-locals of its own. MEASURED 2026-12-19, `bench/cases/effectsurface` k5
+     * (a handler installed per iteration, 27 876 ps): {@code ThreadLocal.get} and its map
+     * were ~65% of the samples. One thread doing all the work — the common case, and the
+     * one {@code SINGLE_THREADED_EFFECTS} already optimises for — now pays a volatile read
+     * and a compare. Several threads alternating fall back to the lookup and replace the
+     * pair; each pair is immutable and names its thread, so a thread can only ever get
+     * its own state.
+     */
+    /** Also for a caller that will touch it many times (a carrier). */
+    static EffectState state() {
+        Owned o = LAST;
+        Thread t = Thread.currentThread();
+        if (o != null && o.thread == t) return o.state;
+        EffectState s = STATE.get();
+        LAST = new Owned(t, s);
+        return s;
+    }
+
     /**
      * The fiber whose op handler is currently being dispatched on the
      * driver's stack, or {@code null}. Used by {@code EffectBindingNode} to
@@ -200,7 +232,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static HandlerChainRegistry dispatching() {
-        return STATE.get().dispatching;
+        return state().dispatching;
     }
 
     /**
@@ -209,7 +241,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public HandlerChainRegistry enterDispatch() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         HandlerChainRegistry prev = s.dispatching;
         s.dispatching = this;
         return prev;
@@ -218,7 +250,7 @@ public final class HandlerChainRegistry {
     /** Counterpart to {@link #enterDispatch()}. */
     @TruffleBoundary
     public static void exitDispatch(HandlerChainRegistry previous) {
-        STATE.get().dispatching = previous;
+        state().dispatching = previous;
     }
 
     /**
@@ -418,7 +450,7 @@ public final class HandlerChainRegistry {
 
     /** Invalidate both per-effect and global assumptions. */
     private static void invalidateAssumptions(com.mezze.language.typedast.Hash effectHash) {
-        invalidateAssumptions(STATE.get(), effectHash);
+        invalidateAssumptions(state(), effectHash);
     }
 
     /**
@@ -589,7 +621,7 @@ public final class HandlerChainRegistry {
     public static void pushSimple(
             MezzeRecord handler,
             com.mezze.language.typedast.Hash effectHash) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth;
         if (d >= s.handlers.length) s.grow();
         s.handlers[d] = handler;
@@ -614,7 +646,7 @@ public final class HandlerChainRegistry {
      *  chain installed under it (a Loom task's or a carrier's). For a foreign thread looking for
      *  the cont-capable boundary it is running under. */
     public static MezzeRecord[] currentHandlersInnermostFirst() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int n = s.depth + (s.taskChain != null ? s.taskChain.length : 0);
         MezzeRecord[] out = new MezzeRecord[n];
         int k = 0;
@@ -624,13 +656,13 @@ public final class HandlerChainRegistry {
     }
 
     public static MezzeRecord topHandler() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         return s.depth == 0 ? null : s.handlers[s.depth - 1];
     }
 
     @TruffleBoundary
     public static void popSimple() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth - 1;
         com.mezze.language.typedast.Hash effectHash = s.effectHashes[d];
         s.handlers[d] = null;
@@ -651,7 +683,7 @@ public final class HandlerChainRegistry {
             MezzeRecord handler,
             com.mezze.language.typedast.Hash effectHash,
             Object scope, Object prevScope) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth;
         if (d >= s.handlers.length) s.grow();
         s.handlers[d] = handler;
@@ -694,7 +726,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static ScopedPopResult popScoped() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth - 1;
         com.mezze.language.typedast.Hash effectHash = s.effectHashes[d];
         ScopedPopResult result = s.reusablePopResult;
@@ -725,7 +757,7 @@ public final class HandlerChainRegistry {
             com.mezze.language.typedast.Hash effectHash) {
         pushChainOnly(handler, effectHash);
         // Its one caller, a forced suspend, catches the aborts of what it pushes.
-        EffectState s = STATE.get();
+        EffectState s = state();
         s.caught[s.depth - 1] = true;
     }
 
@@ -738,7 +770,7 @@ public final class HandlerChainRegistry {
     private static void pushChainOnly(
             MezzeRecord handler,
             com.mezze.language.typedast.Hash effectHash) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth;
         if (d >= s.handlers.length) s.grow();
         s.handlers[d] = handler;
@@ -751,7 +783,7 @@ public final class HandlerChainRegistry {
 
     /** Pop handler from chain WITHOUT decrementing bdslHandleDepth. */
     private static void popChainOnly() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth - 1;
         com.mezze.language.typedast.Hash effectHash = s.effectHashes[d];
         s.handlers[d] = null;
@@ -763,7 +795,7 @@ public final class HandlerChainRegistry {
 
     @TruffleBoundary
     public static int handlerChainDepth() {
-        return STATE.get().depth;
+        return state().depth;
     }
 
     // ----------------------------------------------------------------
@@ -816,7 +848,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static PopResult popHandlerAndExitHandle() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         int d = s.depth - 1;
         MezzeRecord handler = s.handlers[d];
         com.mezze.language.typedast.Hash effectHash = s.effectHashes[d];
@@ -844,7 +876,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static boolean insideBdslHandle() {
-        return STATE.get().bdslHandleDepth > 0;
+        return state().bdslHandleDepth > 0;
     }
 
     /**
@@ -862,7 +894,7 @@ public final class HandlerChainRegistry {
     public static RuntimeException routeAbort(
             com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort,
             com.mezze.language.typedast.Hash effectHash, String opName, Object args) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         if (s.bdslHandleDepth > 0) {
             if (abort.owner != com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED) return abort;
             int floor = s.taskChain != null ? s.taskChainBaseDepth : 0;
@@ -902,12 +934,12 @@ public final class HandlerChainRegistry {
      */
     public static boolean ownsAbortSignal(AbortSignal signal) {
         return signal.owner == AbortSignal.UNOWNED
-            || signal.owner == STATE.get().depth;
+            || signal.owner == state().depth;
     }
 
     public static boolean ownsAbort(com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
         return abort.owner == com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException.UNOWNED
-            || abort.owner == STATE.get().depth;
+            || abort.owner == state().depth;
     }
 
     // ----------------------------------------------------------------
@@ -924,7 +956,7 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     public static Object installScopeVar(Object scope) {
         if (scope == null) return null;
-        EffectState s = STATE.get();
+        EffectState s = state();
         Object prev = s.currentScope;
         s.currentScope = scope;
         return prev;
@@ -936,7 +968,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static void restoreScopeVar(Object prev) {
-        STATE.get().currentScope = prev;
+        state().currentScope = prev;
     }
 
     /**
@@ -945,7 +977,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static Object lookupScopeVar() {
-        return STATE.get().currentScope;
+        return state().currentScope;
     }
 
     // ----------------------------------------------------------------
@@ -959,7 +991,7 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     public static MezzeRecord peekHandlerForEffect(
             com.mezze.language.typedast.Hash effectHash) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         // The memo, and why the scan below is worth skipping: `Hash.equals`
         // fast-rejects on a precomputed int, but on a MATCH — the case this
         // method's hot caller always takes — it falls through to a 128-char
@@ -998,14 +1030,14 @@ public final class HandlerChainRegistry {
 
     @TruffleBoundary
     public static MezzeRecord peekTopHandlerRecord() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         if (s.depth == 0) return null;
         return s.handlers[s.depth - 1];
     }
 
     @TruffleBoundary
     public static void truncateHandlerChainTo(int depth) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         if (s.depth > depth) s.generation++;
         while (s.depth > depth) {
             int d = s.depth - 1;
@@ -1021,7 +1053,7 @@ public final class HandlerChainRegistry {
 
     @TruffleBoundary
     public static HandlerChainEntry[] snapshotHandlerChainEntries() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         if (s.taskChain != null) {
             // Phase B: the EFFECTIVE chain — what this task pushed since it started,
             // innermost first, then the chain it was spawned under.
@@ -1059,9 +1091,6 @@ public final class HandlerChainRegistry {
     /** The design's rule, read at runtime: the capability tax is paid only where a handler
      *  that mentions `cont` is active — i.e. inside a cont-capable perform boundary. */
 
-    @TruffleBoundary
-    /** This thread's effect state, for a caller that will touch it many times (a carrier). */
-    static EffectState state() { return STATE.get(); }
 
     /** {@link #installTaskChain(HandlerChainEntry[])} on a known state: no thread-local read. */
     static Object[] installTaskChain(EffectState s, HandlerChainEntry[] chain) {
@@ -1081,7 +1110,7 @@ public final class HandlerChainRegistry {
     static HandlerChainEntry[] installedTaskChain(EffectState s) { return s.taskChain; }
 
     public static Object[] installTaskChain(HandlerChainEntry[] chain) {
-        EffectState s = STATE.get();
+        EffectState s = state();
         Object[] prev = new Object[]{s.taskChain, s.taskChainBaseDepth, s};   // [2]: the state, so restore skips the thread-local read
         s.taskChain = chain;
         s.taskChainBaseDepth = s.depth;
@@ -1107,7 +1136,7 @@ public final class HandlerChainRegistry {
         // invalidated here) and the exact event that makes a shared node's
         // cached handler ambiguous. Note it before installing.
         noteEffectStateThread();
-        EffectState s = STATE.get();
+        EffectState s = state();
         // Ensure capacity for all entries at once.
         while (s.depth + chain.length > s.handlers.length) s.grow();
         // Bulk install: outermost first (chain is innermost-first, iterate
@@ -1137,7 +1166,7 @@ public final class HandlerChainRegistry {
 
     @TruffleBoundary
     public static void clearHandlerChain() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         for (int i = 0; i < s.depth; i++) {
             s.handlers[i] = null;
             s.effectHashes[i] = null;
@@ -1152,7 +1181,7 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     public static void popHandlerChain(int count) {
         if (count <= 0) return;
-        EffectState s = STATE.get();
+        EffectState s = state();
         for (int i = 0; i < count && s.depth > 0; i++) {
             int d = s.depth - 1;
             s.handlers[d] = null;
@@ -1176,7 +1205,7 @@ public final class HandlerChainRegistry {
             body.run();
             return;
         }
-        EffectState s = STATE.get();
+        EffectState s = state();
         Object prevScope = s.currentScope;
         if (scope != null) s.currentScope = scope;
         if (chain.length > 0) installHandlerChainEntries(chain);
@@ -1196,7 +1225,7 @@ public final class HandlerChainRegistry {
 
     @TruffleBoundary
     public static HandlerChainRegistry acquireDispatchOnly() {
-        EffectState s = STATE.get();
+        EffectState s = state();
         HandlerChainRegistry cached = s.dispatchPool;
         if (cached != null) {
             s.dispatchPool = null;
@@ -1210,7 +1239,7 @@ public final class HandlerChainRegistry {
         if (fiber.effectHandleDepth != 0) {
             return;
         }
-        STATE.get().dispatchPool = fiber;
+        state().dispatchPool = fiber;
     }
 
     @TruffleBoundary

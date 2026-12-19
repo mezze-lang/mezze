@@ -307,3 +307,14 @@ One thing learned: a wrapper's parameter reference is a `Param` or a `Local` bin
 depending on how the lambda was lowered; matching only `Param` recognised
 `monotonic {}` (no parameters) and missed `sleep { d = d }`. They are matched by name
 among the wrapper's own parameters.
+
+## The install's unexplained half was `ThreadLocal` lookups — 2026-12-19
+
+JFR on `effectsurface` k5 (a handler installed per iteration): `ThreadLocal.get` with
+`ThreadLocalMap.getEntry` / `getEntryAfterMiss` was ~65% of the samples. Every push, pop,
+handler lookup and assumption invalidation read `HandlerChainRegistry.STATE.get()` — 34 sites
+— and each is a hash probe in the thread's map, which Truffle fills with thread-locals of its
+own, so the probes miss. All reads now go through `state()`: a one-entry cache of the last
+asking thread and its state (an immutable pair, so a thread can only ever get its own).
+Install per iteration 22 790 -> 14 439 ps; abort per iteration 99 049 -> 87 305 as a side
+effect. Op with one install and the control unchanged.
