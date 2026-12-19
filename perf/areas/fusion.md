@@ -431,3 +431,11 @@ be rewritten, takes the generic path, reaches the long pipeline and vectorises:
 |---|---|---|
 | 200 000 elements | 501 | **132** |
 | 100 elements | 277 | 241 |
+
+**`seq::sum` over a range at ~670 ps/elem against 123 for a fold — NOT a slow sum
+(2026-12-19).** Lazy ranges are off by default (`MEZZE_LAZY_RANGE=1`), so `seq::range` is an
+8 MB array for a million elements and a sum over it streams that array from memory. The fold
+it was compared with was fused with the RANGE through its `let` and computed its elements
+without touching memory. The real comparand is a sum over a `long[]` that is not in cache.
+What changed: `seq::sum` reads a slice in place instead of copying it first (`SeqSumTest`).
+Found on the way: `seq::sum` wraps on overflow where `+` traps — known-bugs B-22, open.

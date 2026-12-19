@@ -11,6 +11,14 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-22 — `seq::sum` wraps on Int overflow while `+` traps (OPEN — a semantics decision)
+
+Found 2026-12-19 writing SeqSumTest: an explicit loop of `+` over a range near 2^62 raises
+"Addition overflowed Int", while `seq::sum` over the same range returns the wrapped value
+(its native is a plain Java `long +=`; the fused SUM loops likely do the same). Every
+integer sink (sum, product, fold with `+` turned into SUM) should probably agree with `+`,
+but which way is the user's call.
+
 ### B-20 — `seq::reduce` on the vector path lost an element (FIXED 2026-12-19)
 
 `seq::reduce` over an Int range of 100+ elements answered 4 943 for `0..100`: the vector

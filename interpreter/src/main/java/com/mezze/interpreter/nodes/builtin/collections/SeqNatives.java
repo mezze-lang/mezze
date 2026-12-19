@@ -1103,10 +1103,14 @@ public final class SeqNatives {
             // AOT binary (measured Apple M2, sum of 10M longs: SIMD 53ms,
             // scalar 7ms). On the JVM the JIT still intrinsifies both
             // paths so this is a no-op for `mez dev`/`mez build`.
-            long[] data = longStorage.getArray();
             int n = longStorage.size();
+            // An array view (a `take` / `drop` / slice) is read in place: `getArray()`
+            // copies a view, and materialises a lazy range for good.
+            long[] data = longStorage.rawData();
+            int off = longStorage.rawOffset();
+            if (data == null) { data = longStorage.getArray(); off = 0; }
             long total = 0;
-            for (int i = 0; i < n; i++) total += data[i];
+            for (int i = 0; i < n; i++) total += data[off + i];
             return total;
         }
         // Fallback for boxed storage
