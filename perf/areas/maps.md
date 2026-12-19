@@ -258,3 +258,12 @@ At the storage level, 20 000 Int keys: Java `HashMap.put` ~10 ns an entry, the t
 builder and is bound by it — **the builder at 3.7x `HashMap` is the next lever**; and
 `reject_keys` (a persistent remove per key) and `merge_with` (a persistent put per entry of the
 second map, by design) are their own items.
+
+**The builder itself, priced 2026-12-19 and left alone.** The `Builder` is allocation bound
+(~5 000 slot-indexed nodes of two 32-wide arrays each for 20 000 keys; 472 collections in a
+300-build run). A build by PARTITIONING instead — a counting sort per level on the level's 5
+hash bits, every node allocated once at its exact size, Int values straight into `long[]` —
+was written, matched the builder entry for entry, and measured SLOWER: 48 ns an entry
+against the builder's 42 (Java `HashMap` 9.6). Reverted. An immutable trie with exact-size
+nodes costs ~4x a mutable hash table to build either way; the remaining map-build gap is that,
+not a defect.
