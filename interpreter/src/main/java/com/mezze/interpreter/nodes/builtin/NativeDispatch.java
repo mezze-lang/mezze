@@ -1819,6 +1819,8 @@ public final class NativeDispatch extends MezzeNode {
             MapNatives.keysSeq(getMap(r, "m")));
         reg("__native_map_values_seq", (r, c) ->
             MapNatives.valuesSeq(getMap(r, "m")));
+        reg("__native_map_with_values", (r, c) ->
+            MapNatives.withValuesSeq(getMap(r, "m"), getSeq(r, "vs")));
         reg("__native_map_singleton", (r, c) ->
             MapNatives.singleton(getField(r, "k"), getField(r, "v")));
         reg("__native_map_partition", (r, c) ->

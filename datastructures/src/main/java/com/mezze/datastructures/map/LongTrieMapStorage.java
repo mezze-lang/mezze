@@ -564,6 +564,31 @@ public final class LongTrieMapStorage implements MapStorage {
      * <p>Walks in {@link #values()} order — a node's own entries, then its
      * children — so the flat {@code newValues} lines up as it goes.
      */
+    /**
+     * This map with new Int values, given as primitives in {@link #values()} order.
+     * The keys and the trie's shape are shared; no value is boxed on the way in.
+     */
+    public MapStorage withValuesLong(long[] newValues) {
+        if (size == 0) return this;
+        return new LongTrieMapStorage(mapNodeValuesLong(root, newValues, new int[1]), size);
+    }
+
+    private static Node mapNodeValuesLong(Node n, long[] newValues, int[] at) {
+        int len = n.keys.length;
+        long[] lv = null;
+        if (len != 0) {
+            lv = java.util.Arrays.copyOfRange(newValues, at[0], at[0] + len);
+            at[0] += len;
+        }
+        Node[] kids = n.nodes.length == 0 ? n.nodes : new Node[n.nodes.length];
+        for (int i = 0; i < n.nodes.length; i++) {
+            kids[i] = mapNodeValuesLong(n.nodes[i], newValues, at);
+        }
+        return lv != null
+            ? new Node(n.dataMap, n.nodeMap, n.keys, lv, kids)
+            : new Node(n.dataMap, n.nodeMap, n.keys, NO_VALUES, kids);
+    }
+
     private static Node mapNodeValues(Node n, Object[] newValues, int[] at) {
         // Primitive first: when every new value of this node is an Int, no Object[]
         // is built only to be scanned and unboxed by the constructor.

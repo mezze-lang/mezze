@@ -170,3 +170,31 @@ from a typed wrapper; it has ONE type per module, fixed by its first typed use; 
 stages take pure callbacks only, `seq::map` carries effects. And a gate that prints
 "tests 0", or thousands of `NoClassDefFoundError: PrecompiledStdlib`, is a stdlib that
 did not compile — run `:cli:compileStdlib` after any stdlib edit before anything else.
+
+## Step 4 built: `map_values` at the call site (2026-12-19)
+
+`ChainCanonicalizer.mapValuesAsMappedCopy`: `map::map_values { m, f }` with a literal,
+capture-free mapper becomes `__native_map_with_values { m, vs = <fused: values_seq m,
+mapped by f, to a sequence> }`. The rebuild shares the keys and the trie's shape and
+takes Int values as primitives.
+
+| | original (boxed) | after unboxing | now |
+|---|---|---|---|
+| `mapsurface` map_values, 20 000 entries | 213.5 µs | 236-259 µs | **135-144 µs** |
+| the same, 20 entries | — | 206 ns | **143 ns** |
+| `collfold` k41, 20 000 / 20 / 200 000, ps/elem | — | 11 442 / 10 911 / 27 347 | **6 998 / 7 472 / 16 621** |
+
+So step 1's regression on `map_values` is paid back, as `count`'s was. `filter` (30 ns an
+element) is the one whole-map operation left on the boxed callback path.
+
+**Three dead routes on the way**, each caught by the test that asserts the fused route
+ran, and each answered by a build-time trace rather than a guess: a bare sequence map
+(no sink — not a chain); the iter pipeline (peels to an opaque source owned by ITER,
+which promotion refuses); finally the chain is CONSTRUCTED directly. Its fallback is the
+original `map_values` call with the values read back out — never a sequence map, which
+would hand the mapper a record field named `x`.
+
+**A bug it exposed, older than this work:** the long pipeline's fallback for a sequence
+that is not long-backed had no case for a materialising sink and returned its
+accumulator — a Long where a sequence was promised. An emptied map's values are such a
+sequence. Fixed in `FusedLongPipeline.doFallback`.

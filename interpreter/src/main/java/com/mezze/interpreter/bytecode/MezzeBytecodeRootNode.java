@@ -4748,6 +4748,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             long foundVal = 0;
             boolean reduceNeedInit = sinkKind == FLP_SINK_REDUCE;
             if (reduceNeedInit && n == 0) return flpResultReduceEmpty();
+            // A MATERIALISING SINK HAS TO MATERIALISE HERE TOO. This fallback — a
+            // sequence of Ints that is not long-backed, which includes every EMPTY one
+            // built from an Object[] — had no case for to_seq / to_list and fell out
+            // of the loop into `flpResult`, handing back the untouched accumulator: a
+            // Long where a sequence was promised. Found 2026-12-19 through
+            // `map::map_values` over an emptied map ("Expected MezzeSeq for field
+            // 'vs', got: Long").
+            boolean materializes = sinkKind == FLP_SINK_TO_SEQ || sinkKind == FLP_SINK_TO_LIST;
+            long[] matData = materializes ? new long[n] : null;
+            int matCount = 0;
             for (int i = 0; i < n; i++) {
                 Object raw = seq.get(i);
                 long v = raw instanceof Long l ? l : ((Number) raw).longValue();
@@ -4763,7 +4773,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                             ? flpOp(filterPreOp, v, filterPreRhs) : v;
                     if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
                 }
-                if (sinkKind == FLP_SINK_SUM) { acc = flpOp(foldOp, acc, v); }
+                if (materializes) { matData[matCount++] = v; }
+                else if (sinkKind == FLP_SINK_SUM) { acc = flpOp(foldOp, acc, v); }
                 else if (sinkKind == FLP_SINK_REDUCE) {
                     if (reduceNeedInit) { acc = v; reduceNeedInit = false; }
                     else { acc = flpOp(foldOp, acc, v); }
@@ -4792,6 +4803,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 }
             }
             if (sinkKind == FLP_SINK_REDUCE && reduceNeedInit) return flpResultReduceEmpty();
+            if (sinkKind == FLP_SINK_TO_SEQ) return FusedLongRangePipeline.flpResultToSeq(matData, matCount);
+            if (sinkKind == FLP_SINK_TO_LIST) return FusedLongRangePipeline.flpResultToList(matData, matCount);
             return flpResult(sinkKind, acc, found, foundVal);
         }
 

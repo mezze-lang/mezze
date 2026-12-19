@@ -721,6 +721,24 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
     }
 
     /**
+     * THIS MAP WITH NEW VALUES taken from a sequence in {@link #values()} order,
+     * sharing every key. A sequence of Ints over the long-keyed trie is handed across
+     * as primitives; anything else goes through {@code withValues(Object[])}.
+     */
+    @SuppressWarnings("unchecked")
+    public <V2> MezzeMap<K, V2> withValuesFrom(com.mezze.datastructures.seq.MezzeSeq<?> vs) {
+        if (vs.size() != size()) {
+            throw new IllegalArgumentException(
+                "withValuesFrom: " + vs.size() + " values for a map of " + size() + " entries");
+        }
+        if (isEmpty()) return (MezzeMap<K, V2>) this;
+        if (storage instanceof LongTrieMapStorage trieStorage && vs.isLongStorage()) {
+            return (MezzeMap<K, V2>) new MezzeMap<>(trieStorage.withValuesLong(vs.toLongArray()));
+        }
+        return (MezzeMap<K, V2>) new MezzeMap<>(storage.withValues(vs.toArray()));
+    }
+
+    /**
      * The values as primitives, in {@link #keysLongOrNull()} order, or null unless
      * this is a long-keyed trie whose every value is an Int. The trie keeps such
      * values unboxed, so this is a copy of {@code long[]}s with no box built.

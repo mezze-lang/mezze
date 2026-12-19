@@ -274,6 +274,7 @@ object ChainCanonicalizer {
         }
         // Try to canonicalize this node itself (only CallDirectIRs can
         // become FusedChainIRs).
+        mapValuesAsMappedCopy(descended, allFunctions)?.let { return it }
         val mark = ext.mark()
         val result = tryCanonicalize(descended, classifier, allFunctions, ext)
         if (result == null) {
@@ -781,6 +782,67 @@ object ChainCanonicalizer {
         // parameters; it takes captures too. Whether a body is a formula now decides
         // HOW it is emitted, never WHETHER the chain fuses.
         return true
+    }
+
+    /**
+     * `map::map_values { m, f }` as a mapped COPY of the values followed by one rebuild
+     * that shares the keys and the map's shape — or null.
+     *
+     *   __native_map_with_values { m, vs = <values_seq { m } mapped by f, fused> }
+     *
+     * The native calls `f` once per trie entry through an indirect call, boxing each
+     * Int value since those went primitive: MEASURED 2026-12-19, `bench/cases/collfold`
+     * k41, 20 000 entries, 11 442 ps/elem, against 2 590 for the mapping half written
+     * by hand over `values_seq`. (A stdlib-level version of this was tried the same
+     * day and was SLOWER: inside the stdlib function the mapper is a parameter, so
+     * nothing fused. It has to happen here, where the mapper is a literal.)
+     *
+     * THE FALLBACK IS NOT THE SEQUENCE MAP. If the emitter declines the chain it runs
+     * the chain's `fallback`, and a native sequence map would hand `f` a record with a
+     * field named `x` where `f` declares `val`. So the fallback is the original
+     * `map_values` call with its values read back out — double work, never wrong.
+     *
+     * Only for a capture-free one-parameter mapper (the emitter can always call one
+     * from the loop) and an `m` that can be read three times for free.
+     */
+    private fun mapValuesAsMappedCopy(node: NodeIR, allFunctions: Map<Hash, FunctionIR>): NodeIR? {
+        if (node !is CallNativeIR || node.isScalarABI) return null
+        if (node.name != NativeHofNames.native(NativeHofNames.MAP, "map_values")) return null
+        val trace = System.getenv("MEZZE_TRACE_FUSION") != null
+        fun no(why: String): NodeIR? { if (trace) System.err.println("[map-values] declined: $why"); return null }
+        val mr = node.arg as? MakeRecordIR ?: return null
+        var m: NodeIR? = null; var f: NodeIR? = null
+        for (fld in mr.fields) when (fld.name) {
+            NativeHofNames.M -> m = fld.value
+            "f" -> f = fld.value
+        }
+        val mExpr = m ?: return no("no m field")
+        val fLambda = f as? MakeLambdaIR ?: return no("f is ${f?.let { it::class.simpleName }}, not a lambda literal")
+        val fn = allFunctions[fLambda.functionHash] ?: return no("mapper function not found")
+        if (fn.paramSlots.size != 1 || fLambda.captures.isNotEmpty() || fn.captureSlots.isNotEmpty()) return no("mapper has captures or is not unary")
+        if (mExpr !is ReadLocalIR && mExpr !is ReadArgIR && mExpr !is ReadCaptureIR) return no("m is ${mExpr::class.simpleName}")
+
+        fun native(name: String, fields: List<FieldIR>, produces: CollectionKind?) = CallNativeIR(
+            name = name, arg = MakeRecordIR(fields, node.src), src = node.src,
+            producesKind = produces,
+            ownerKind = NativeHofNames.ownerOf(name), opKind = NativeHofNames.opOf(name),
+        )
+        val valuesSeq = NativeHofNames.native(NativeHofNames.MAP, "values_seq")
+        // The chain is built DIRECTLY — a sequence source, one map stage, a to-seq
+        // sink — instead of by handing a synthetic call to `tryCanonicalize`. Both
+        // spellings tried that way were declined: a bare sequence map has no sink and
+        // is not a chain; the iter pipeline `to_seq(map(from_seq(values_seq m), f))`
+        // peels down to an opaque source owned by ITER, which promotion refuses.
+        val safe = FusedChainIR(
+            source = SourceIR.RawSeq(native(valuesSeq, listOf(FieldIR(NativeHofNames.M, mExpr)), CollectionKind.SEQ)),
+            stages = listOf(StageIR.Map(fLambda)),
+            sink = SinkIR.ToSeq,
+            src = node.src,
+            fallback = native(valuesSeq, listOf(FieldIR(NativeHofNames.M, node)), CollectionKind.SEQ),
+        )
+        if (trace) System.err.println("[map-values] rewritten")
+        return native(NativeHofNames.native(NativeHofNames.MAP, "with_values"),
+            listOf(FieldIR(NativeHofNames.M, mExpr), FieldIR("vs", safe)), null)
     }
 
     /**

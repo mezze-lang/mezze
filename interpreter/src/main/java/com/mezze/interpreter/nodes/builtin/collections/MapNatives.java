@@ -574,6 +574,17 @@ public final class MapNatives {
         return MezzeSeq.fromArray(map.keys());
     }
 
+    /**
+     * The map with its values replaced by [vs], which lists them in `values_seq`
+     * order. The fusion pass turns `map::map_values` into a mapped copy of the values
+     * followed by this (`ChainCanonicalizer.mapValuesAsMappedCopy`). One boundary for
+     * the whole rebuild.
+     */
+    @TruffleBoundary
+    public static MezzeMap withValuesSeq(MezzeMap map, MezzeSeq vs) {
+        return map.withValuesFrom(vs);
+    }
+
     @TruffleBoundary
     public static MezzeSeq valuesSeq(MezzeMap map) {
         long[] raw = map.valuesLongOrNull();

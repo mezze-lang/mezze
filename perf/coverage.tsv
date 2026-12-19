@@ -1850,3 +1850,11 @@ map	values_seq_then_seq_map_by_hand	2590	1e7	20000	collfold:42	2026-12-19
 map	values_seq_only	2840	1e7	20000	collfold:44	2026-12-19
 map	filter_then_size	30428	1e7	20000	collfold:43	2026-12-19
 map	filter_then_size_20_entries	21955	6e6	20	collfold:43	2026-12-19
+# map::map_values AS A FUSED MAPPED COPY + ONE KEY-SHARING REBUILD (call-site rewrite), 2026-12-19.
+# Before: collfold k41 11 442 / 10 911 (20 entries) / 27 347 (200 000); mapsurface sel 21 236 µs (213.5 original
+# boxed), 206 665 ps at 20 entries.
+map	map_values_then_size	6998	1e7	20000	collfold:41	2026-12-19
+map	map_values_then_size_20_entries	7472	6e6	20	collfold:41	2026-12-19
+map	map_values_then_size_200k	16621	1e7	200000	collfold:41	2026-12-19
+map	map_values_20k	135126610	1e2	20000	mapsurface:21	2026-12-19
+map	map_values_20_entries	142655	1e5	20	mapsurface:21	2026-12-19
