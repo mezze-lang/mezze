@@ -2164,16 +2164,19 @@ public final class SeqNatives {
     /** See {@link #toSortedSet}: the key's `Ord` comes from the caller. */
     @TruffleBoundary
     public static MezzeSortedMap toSortedMap(MezzeSeq seq, MezzeFunction cmpFn) {
-        MezzeSortedMap result = MezzeSortedMap.empty(ElementComparator.of(cmpFn));
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof MezzeRecord rec) {
-                Object k = rec.getField("k");
-                Object v = rec.getField("v");
-                result = result.putObject(k, v);
+        // One sort, not one insert per entry: see MezzeSortedMap.fromUnsorted.
+        int size = seq.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int n = 0;
+        for (int i = 0; i < size; i++) {
+            if (seq.get(i) instanceof MezzeRecord rec) {
+                ks[n] = rec.getField("k");
+                vs[n] = rec.getField("v");
+                n++;
             }
         }
-        return result;
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary

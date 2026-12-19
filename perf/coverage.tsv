@@ -2208,3 +2208,10 @@ map	to_sorted_map_200_entries	210016	10000	200	mapops:44	2026-12-19
 map	values_200_entries	4299	360000	200	mapops:45	2026-12-19
 map	values_seq_200_entries	2421	360000	200	mapops:46	2026-12-19
 map	zip_maps_200_entries	35683	60000	200	mapops:47	2026-12-19
+# QUADRATIC BUILDERS FIXED 2026-12-19 (quick runs, reps=20; per-entry cost now flat across sizes)
+map	remove_all_16k_before	9154357	20	16000	mapops:36	2026-12-19
+map	remove_all_16k	122410	20	16000	mapops:36	2026-12-19
+map	to_sorted_map_16k_before	5833588	20	16000	mapops:44	2026-12-19
+map	to_sorted_map_16k	424647	20	16000	mapops:44	2026-12-19
+seq	to_sorted_map_20k_before	301777	20	20000	seqops:110	2026-12-19
+seq	to_sorted_map_20k	74751	20	20000	seqops:110	2026-12-19

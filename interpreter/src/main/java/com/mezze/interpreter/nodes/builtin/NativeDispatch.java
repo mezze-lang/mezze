@@ -2769,12 +2769,11 @@ public final class NativeDispatch extends MezzeNode {
      * Convert a MezzeList to Object[]
      */
     @TruffleBoundary
+    /** One walk. It was `list.get(i)` per index on a cons list — O(n) each, O(n^2) in all:
+     *  `map::remove_all` over 16 000 keys cost 9.3 µs an entry against 0.86 µs at 1 000
+     *  (`bench/cases/mapops` k36, 2026-12-19), and `map::from_keys` paid the same. */
     private static Object[] listToObjectArray(MezzeList list) {
-        Object[] result = new Object[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            result[i] = list.get(i);
-        }
-        return result;
+        return list.toArray();
     }
 
     private static MezzeFunction getFunction(MezzeRecord r, String name) {

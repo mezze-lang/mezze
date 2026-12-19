@@ -127,6 +127,31 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
     /**
      * Returns an empty sorted set with custom comparator.
      */
+    /**
+     * The first {@code n} of {@code elems}, in ANY order, as a sorted set — one stable sort
+     * and one pass, O(n log n). Of elements that compare equal the FIRST is kept, as a chain
+     * of {@link #addObject} keeps the one already present.
+     *
+     * <p>WHY: this set is a flat sorted array, so {@code addObject} of an out-of-order
+     * element copies the tail, and building one element at a time was O(n^2) — the same
+     * defect as {@code MezzeSortedMap.fromUnsorted} fixes (2026-12-19).
+     */
+    @SuppressWarnings("unchecked")
+    public static <A> MezzeSortedSet<A> fromUnsorted(Object[] elems, int n, Comparator<?> comparator) {
+        if (n == 0) return (MezzeSortedSet<A>) empty((Comparator<? super A>) comparator);
+        Comparator<Object> cmp = comparator != null
+                ? (Comparator<Object>) comparator
+                : (a, b) -> ((Comparable<Object>) a).compareTo(b);
+        Object[] sorted = java.util.Arrays.copyOf(elems, n);
+        java.util.Arrays.sort(sorted, cmp);               // TimSort on objects: stable
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            if (m > 0 && cmp.compare(sorted[m - 1], sorted[i]) == 0) continue;
+            sorted[m++] = sorted[i];
+        }
+        return new MezzeSortedSet<>(sorted, m, comparator, null);
+    }
+
     public static <A> MezzeSortedSet<A> empty(Comparator<? super A> comparator) {
         return new MezzeSortedSet<>(new Object[0], comparator);
     }

@@ -1333,19 +1333,23 @@ public final class ListNatives {
     @TruffleBoundary
     public static MezzeSortedMap toSortedMap(MezzeList list, MezzeFunction cmpFn) {
         // Expects list of {k, v} records.
+        // One sort, not one insert per entry: see MezzeSortedMap.fromUnsorted.
         Object[] src = list.toArray();
-        MezzeSortedMap result = SortedMapNatives.empty();
-        for (int i = 0; i < src.length; i++) {
-            Object elem = src[i];
+        Object[] ks = new Object[src.length];
+        Object[] vs = new Object[src.length];
+        int n = 0;
+        for (Object elem : src) {
             if (elem instanceof MezzeRecord rec) {
                 int keyIdx = rec.getFieldIndex("k");
                 int valIdx = rec.getFieldIndex("v");
                 if (keyIdx >= 0 && valIdx >= 0) {
-                    result = SortedMapNatives.insert(result, rec.getField(keyIdx), rec.getField(valIdx), cmpFn);
+                    ks[n] = rec.getField(keyIdx);
+                    vs[n] = rec.getField(valIdx);
+                    n++;
                 }
             }
         }
-        return result;
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary

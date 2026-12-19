@@ -230,3 +230,20 @@ trimming the growth and the extra copy was ~26 000. Two lessons kept: the fallba
 chain must not assume the original map's key order (a filtered trie walks in another order
 — the first version silently dropped keys and was caught by the checksum); and the general
 one — a materialising fused chain over Ints builds an `ArrayList<Object>` when the emitter cannot prove the element kind. **Priced the same day and NOT worth it on its own:** an adaptive builder (a `long[]` until the first non-Int) left `seq::filter` / `seq::map` over a materialised Int sequence unchanged (196 vs 188, 174 vs 164 ps/elem, `parallelops` k30/k31) — those chains already take a primitive route; the boxed builder was only on the reverted filter's path. Reverted.
+
+## Quadratic builders — found by the sweep, fixed 2026-12-19
+
+Two defects, both O(n^2), both invisible at the sizes anyone had tried:
+
+- **A `List` argument walked by index.** `NativeDispatch.listToObjectArray` called
+  `list.get(i)` per position on a cons list. `map::remove_all` cost 0.84 / 2.4 / 9.2 µs an
+  entry at 1 000 / 4 000 / 16 000 keys; now 122 ns and flat. `map::from_keys` and
+  `sorted_set::from_list` paid the same.
+- **Sorted maps and sets built one insert at a time.** Both are flat sorted arrays, so an
+  out-of-order insert copies the tail. `map::to_sorted_map` cost 5.8 µs an entry at 16 000
+  (timed out at 20 000 in the sweep); now ~425 ns and flat. `seq::to_sorted_map` 302 -> 75 ns
+  at 20 000. `MezzeSortedMap.fromUnsorted` / `MezzeSortedSet.fromUnsorted`: one stable sort,
+  ties resolved exactly as the insert chain did (`FromUnsortedTest`).
+
+What is left of `to_sorted_map`'s ~425 ns is the user comparator called ~14 times an entry
+through the generic call path — the same per-call cost as the callback scans.

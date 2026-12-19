@@ -279,11 +279,10 @@ public final class SortedMapNatives {
 
     @TruffleBoundary
     public static MezzeSortedMap fromMap(MezzeMap map, MezzeFunction cmpFn) {
-        MezzeSortedMap result = MezzeSortedMap.<Comparable, Object>empty(ElementComparator.of(cmpFn));
-        for (MezzeMap.Entry entry : (Iterable<MezzeMap.Entry>) (Object) map) {
-            result = result.putObject(entry.key(), entry.value());
-        }
-        return result;
+        // One sort, not one insert per entry: see MezzeSortedMap.fromUnsorted.
+        Object[] ks = map.keys();
+        Object[] vs = map.values();
+        return MezzeSortedMap.fromUnsorted(ks, vs, ks.length, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary

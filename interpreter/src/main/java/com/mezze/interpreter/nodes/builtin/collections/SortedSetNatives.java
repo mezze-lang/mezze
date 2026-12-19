@@ -35,11 +35,10 @@ public final class SortedSetNatives {
 
     @TruffleBoundary
     public static MezzeSortedSet fromList(MezzeList list, MezzeFunction cmpFn) {
-        MezzeSortedSet result = MezzeSortedSet.<Comparable>empty(ElementComparator.of(cmpFn));
-        for (int i = 0; i < list.size(); i++) {
-            result = result.addObject(list.get(i));
-        }
-        return result;
+        // One walk (`list.get(i)` on a cons list is O(i)) and one sort (an insert per element
+        // into this flat array is O(n)): MezzeSortedSet.fromUnsorted.
+        Object[] es = list.toArray();
+        return MezzeSortedSet.fromUnsorted(es, es.length, ElementComparator.of(cmpFn));
     }
 
     /**
@@ -54,11 +53,9 @@ public final class SortedSetNatives {
      */
     @TruffleBoundary
     public static MezzeSortedSet fromSet(MezzeSet set, MezzeFunction cmpFn) {
-        MezzeSortedSet result = MezzeSortedSet.empty(ElementComparator.of(cmpFn));
-        for (Object elem : set) {
-            result = result.addObject(elem);
-        }
-        return result;
+        java.util.ArrayList<Object> es = new java.util.ArrayList<>();
+        for (Object elem : set) es.add(elem);
+        return MezzeSortedSet.fromUnsorted(es.toArray(), es.size(), ElementComparator.of(cmpFn));
     }
 
     // ==================== Basic Operations ====================
@@ -211,11 +208,7 @@ public final class SortedSetNatives {
 
     @TruffleBoundary
     public static MezzeSortedSet fromArray(Object[] arr, MezzeFunction cmpFn) {
-        MezzeSortedSet result = MezzeSortedSet.<Comparable>empty(ElementComparator.of(cmpFn));
-        for (Object elem : arr) {
-            result = result.addObject(elem);
-        }
-        return result;
+        return MezzeSortedSet.fromUnsorted(arr, arr.length, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary
@@ -272,14 +265,17 @@ public final class SortedSetNatives {
                                      MezzeFunction cmpFn,
                                      com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         var ctx = ScalarCall.prepare1(f, "val");
-        MezzeSortedSet result = MezzeSortedSet.empty(ElementComparator.of(cmpFn));
         java.util.List<Object> dbgMapped = System.getenv("MEZZE_DICT_DEBUG") != null
                 ? new java.util.ArrayList<>() : null;
+        // Mapped values arrive in any order: collect, then one sort (MezzeSortedSet.fromUnsorted).
+        Object[] mappedAll = new Object[set.size()];
+        int n = 0;
         for (Object element : set) {
             Object mapped = ctx.call1(callNode, element);
             if (dbgMapped != null) dbgMapped.add(mapped);
-            result = result.addObject(mapped);
+            mappedAll[n++] = mapped;
         }
+        MezzeSortedSet result = MezzeSortedSet.fromUnsorted(mappedAll, n, ElementComparator.of(cmpFn));
         if (dbgMapped != null) {
             // ASK THE COMPARATOR THAT ACTUALLY ARRIVED which way it orders the
             // first two mapped elements. A wrong ANSWER here means the

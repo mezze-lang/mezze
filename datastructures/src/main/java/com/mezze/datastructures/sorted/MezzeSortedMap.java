@@ -116,6 +116,42 @@ public final class MezzeSortedMap<K, V> implements TruffleObject, Iterable<Mezze
     /**
      * Returns an empty sorted map with custom comparator.
      */
+    /**
+     * The first {@code n} entries of {@code ks}/{@code vs}, in ANY order, as a sorted map —
+     * one stable sort and one pass, O(n log n). Keys that compare equal behave exactly as a
+     * chain of {@link #putObject} would: the FIRST key is kept with the LAST value.
+     *
+     * <p>WHY: this map is a flat sorted array, so {@code putObject} of an out-of-order key
+     * copies the tail — O(n) — and building one entry at a time from a hash map, a sequence
+     * or a list was O(n^2): `map::to_sorted_map` timed out at 20 000 entries
+     * (`bench/cases/mapops` k44, 2026-12-19) and `seq::to_sorted_map` topped the seq sweep at
+     * 141 296 ps an element over 200.
+     */
+    @SuppressWarnings("unchecked")
+    public static <K, V> MezzeSortedMap<K, V> fromUnsorted(Object[] ks, Object[] vs, int n, Comparator<?> comparator) {
+        Comparator<Object> cmp = comparator != null
+                ? (Comparator<Object>) comparator
+                : (a, b) -> ((Comparable<Object>) a).compareTo(b);
+        if (n == 0) return (MezzeSortedMap<K, V>) empty((Comparator<? super K>) comparator);
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) order[i] = i;
+        java.util.Arrays.sort(order, (x, y) -> cmp.compare(ks[x], ks[y]));   // TimSort: stable
+        Object[] keys = new Object[n];
+        Object[] values = new Object[n];
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int at = order[i];
+            if (m > 0 && cmp.compare(keys[m - 1], ks[at]) == 0) {
+                values[m - 1] = vs[at];      // a later duplicate: its value, the first key
+            } else {
+                keys[m] = ks[at];
+                values[m] = vs[at];
+                m++;
+            }
+        }
+        return new MezzeSortedMap<>(keys, values, m, cmp, null);
+    }
+
     public static <K, V> MezzeSortedMap<K, V> empty(Comparator<? super K> comparator) {
         return new MezzeSortedMap<>(new Object[0], new Object[0], comparator);
     }

@@ -830,17 +830,23 @@ public final class DequeNatives {
     @TruffleBoundary
     public static MezzeSortedMap toSortedMap(MezzeDeque deque, MezzeFunction cmpFn) {
         // Expects deque of {k, v} records.
-        MezzeSortedMap result = MezzeSortedMap.empty(ElementComparator.of(cmpFn));
+        // One sort, not one insert per entry: see MezzeSortedMap.fromUnsorted.
+        int size = deque.size();
+        Object[] ks = new Object[size];
+        Object[] vs = new Object[size];
+        int n = 0;
         for (Object elem : deque) {
             if (elem instanceof MezzeRecord rec) {
                 int keyIdx = rec.getFieldIndex("k");
                 int valIdx = rec.getFieldIndex("v");
                 if (keyIdx >= 0 && valIdx >= 0) {
-                    result = result.putObject(rec.getField(keyIdx), rec.getField(valIdx));
+                    ks[n] = rec.getField(keyIdx);
+                    vs[n] = rec.getField(valIdx);
+                    n++;
                 }
             }
         }
-        return result;
+        return MezzeSortedMap.fromUnsorted(ks, vs, n, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary
