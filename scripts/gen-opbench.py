@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+"""Generate a per-operation bench case for one stdlib collection module.
+
+    python3 scripts/gen-opbench.py seq        ->  bench/cases/seqops/
+
+WHY THIS EXISTS. `perf/README.md` (generated) says 15% of the stdlib's operations have
+a number. Nearly every cliff found by hand came from a shape nobody had benched, so the
+remedy is to bench every operation, mechanically: read each `pub let` signature,
+synthesise an argument for every field from its TYPE, consume the result by its type so
+the work cannot be optimised away, and emit one kernel per operation.
+
+WHAT IT WILL NOT DO. An operation whose arguments or result it cannot synthesise is
+SKIPPED AND LISTED (stderr, and `SKIPPED.txt` beside the case) — never dropped silently.
+Those need a hand-written kernel.
+
+The emitted case takes `<k> <n> <reps>` like `collfold`: three warm-up calls, three
+timed passes of `reps` calls, each reported as ps per ELEMENT of an n-element input.
+`KERNELS.tsv` maps k to the operation, for the runner and for `perf/coverage.tsv`.
+"""
+import re, sys, os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+def top_split(s, sep):
+    """Split s on sep at bracket depth 0."""
+    out, depth, cur, i = [], 0, '', 0
+    while i < len(s):
+        c = s[i]
+        if c in '{[(<' and not s.startswith('<...>', i): depth += 1
+        elif c in '}])>' and not (c == '>' and s[i-1] == '-') and not s.startswith('...>', i-3): depth -= 1
+        if depth == 0 and s.startswith(sep, i):
+            out.append(cur); cur = ''; i += len(sep); continue
+        cur += c; i += 1
+    out.append(cur)
+    return [x.strip() for x in out]
+
+def parse_signatures(src):
+    sigs = {}
+    for m in re.finditer(r"^pub let (\w+)\s*:\s*", src, re.M):
+        name = m.group(1)
+        # the signature runs to the ` = {` that opens the implementation, at depth 0
+        i, depth = m.end(), 0
+        while i < len(src):
+            c = src[i]
+            if c in '{[(': depth += 1
+            elif c in '}])': depth -= 1
+            elif c == '=' and depth == 0 and src[i-1] != '-' and src[i+1] != '=': break
+            i += 1
+        sig = ' '.join(src[m.end():i].split())
+        sigs[name] = sig
+    # `pub let name\n  : sig`
+    for m in re.finditer(r"^pub let (\w+)\s*\n\s*:\s*", src, re.M):
+        name = m.group(1)
+        if name in sigs: continue
+        i, depth = m.end(), 0
+        while i < len(src):
+            c = src[i]
+            if c in '{[(': depth += 1
+            elif c in '}])': depth -= 1
+            elif c == '=' and depth == 0 and src[i-1] != '-' and src[i+1] != '=': break
+            i += 1
+        sigs[name] = ' '.join(src[m.end():i].split())
+    return sigs
+
+def strip_row(t):
+    return re.sub(r"\s*<[^<>]*>\s*$", '', t.strip()).strip()
+
+def split_fn(t):
+    """`{ a: T, b: U } -> R <...>` -> ([(a, T), (b, U)], R) or None."""
+    t = t.strip()
+    if not t.startswith('{'): return None
+    # `{ … } with Eq 'a, Hash 'a -> R`: the constraint clause is not part of the type.
+    t = re.sub(r"\} with [^{}\[\]]*? ->", "} ->", t, count=1)
+    parts = top_split(t, '->')
+    if len(parts) < 2: return None
+    rec, ret = parts[0], strip_row('->'.join(parts[1:]))
+    inner = rec.strip()[1:-1].strip()
+    fields = []
+    if inner:
+        for f in top_split(inner, ','):
+            if not f: continue
+            if ':' not in f: return None
+            n, ty = f.split(':', 1)
+            fields.append((n.strip(), ty.strip()))
+    return fields, ret
+
+class Skip(Exception): pass
+
+def is_tvar(t): return re.fullmatch(r"'\w+", t) is not None
+
+def callback(fields, ret):
+    names = [n for n, _ in fields]
+    if any(not (is_tvar(t) or t in ('Int',)) for _, t in fields):
+        raise Skip('callback parameter type ' + ', '.join(t for _, t in fields))
+    head = '{ ' + ', '.join(names) + ' } -> '
+    if ret == 'Bool':
+        if len(names) == 1: return head + f'{names[0]} % 3 == 0'
+        if len(names) == 2: return head + f'{names[0]} < {names[1]}'
+    elif is_tvar(ret) or ret == 'Int':
+        if len(names) == 1: return head + f'{names[0]} + 1'
+        if len(names) == 2: return head + f'{names[0]} + {names[1]}'
+    elif ret.startswith('['):
+        if len(names) == 1: return head + f'[{names[0]}, {names[0]}]'
+    raise Skip(f'callback {{{", ".join(names)}}} -> {ret}')
+
+INT_BY_NAME = {'i': 'n / 2', 'j': 'n / 4', 'k': '2', 'n': 'n / 2', 'size': '4',
+               'start': '1', 'end': 'n / 2', 'step': '2', 'count': 'n / 2', 'index': 'n / 2'}
+
+def arg_for(name, ty, prep):
+    ty = ty.strip()
+    if ty in ("['a]", "['b]", "['t]", '[Int]') or re.fullmatch(r"\['\w+\]", ty): return 'base'
+    if ty == '[Float]':
+        prep.add('fbase'); return 'fbase'
+    if re.fullmatch(r"\[\['\w+\]\]", ty):
+        prep.add('nested'); return 'nested'
+    if re.fullmatch(r"\[\{ k: '\w+, v: '\w+ \}\]", ty):
+        prep.add('pairs'); return 'pairs'
+    if re.fullmatch(r"\[\{ fst: '\w+, snd: '\w+ \}\]", ty):
+        prep.add('fsts'); return 'fsts'
+    for coll, (var, _) in COLLS.items():
+        if ty.startswith(coll + ' '):
+            prep.add(var); return var
+    if ty == 'Int': return INT_BY_NAME.get(name, 'n / 2')
+    if is_tvar(ty): return 'n / 2'
+    if ty == 'Float': return '1.5'
+    fn = split_fn(ty)
+    if fn is not None: return callback(*fn)
+    raise Skip(f'argument {name}: {ty}')
+
+def consume(ret):
+    ret = strip_row(ret)
+    if ret == 'Int': return 'r'
+    if ret == 'Bool': return 'if r then 1 else 0'
+    if ret.startswith('['): return 'seq::size { xs = r }'
+    for coll, (_, size) in COLLS.items():
+        if ret.startswith(coll + ' '): return size
+    m = re.match(r"\{ (\w+): \[", ret)          # a record whose first field is a sequence
+    if m: return 'seq::size { xs = r.%s }' % m.group(1)
+    if ret.startswith('Option'): return 'if option::is_some { opt = r } then 1 else 0'
+    if ret == 'Float': return 'if r > 0.0 then 1 else 0'
+    if is_tvar(ret): return 'r'
+    if re.fullmatch(r"\{ ?\}", ret) or ret == 'Unit': return '0'
+    raise Skip(f'result {ret}')
+
+# other collections as an argument (how to build one from `base`) and as a result (how
+# to read its size). Longest names first so `SortedSet` is not taken for `Set`.
+COLLS = {
+    'SortedMap': ('smbase', 'sorted_map::size { m = r }'),
+    'SortedSet': ('ssbase', 'sorted_set::size { s = r }'),
+    'Deque':     ('dbase',  'deque::size { d = r }'),
+    'List':      ('lbase',  'list::size { xs = r }'),
+    'Map':       ('mbase',  'map::size { m = r }'),
+    'Set':       ('sbase',  'set::size { s = r }'),
+}
+
+PREP = {
+    'lbase':  "    let lbase = list::from_seq { xs = base }\n",
+    'dbase':  "    let dbase = deque::from_seq { xs = base }\n",
+    'sbase':  "    let sbase = set::from_seq { xs = base }\n",
+    'ssbase': "    let ssbase = sorted_set::from_seq { xs = base }\n",
+    'mbase':  "    let mbase = map::from_iter { it = iter::from_seq { xs = seq::map { xs = base, f = { x } -> { k = x, v = x } } } }\n",
+    'smbase': "    let smbase = sorted_map::from_iter { it = iter::from_seq { xs = seq::map { xs = base, f = { x } -> { k = x, v = x } } } }\n",
+    'fbase':  "    let fbase = seq::map { xs = base, f = { x } -> float::from_int { n = x } }\n",
+    'nested': "    let nested = seq::map { xs = seq::range { start = 0, end = n / 4 + 1 }, f = { x } -> [x, x + 1, x + 2, x + 3] }\n",
+    'pairs':  "    let pairs = seq::map { xs = base, f = { x } -> { k = x, v = x } }\n",
+    'fsts':   "    let fsts = seq::map { xs = base, f = { x } -> { fst = x, snd = x } }\n",
+}
+
+HEADER = '''## GENERATED by scripts/gen-opbench.py %(module)s — do not edit; edit the generator.
+## One kernel per operation of std::collections::%(module)s. `<k> <n> <reps>`.
+use std::collections::iter
+use std::collections::seq
+use std::collections::list
+use std::collections::deque
+use std::collections::set
+use std::collections::sorted_set
+use std::collections::map
+use std::collections::sorted_map
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+use std::float
+use std::option
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, reps, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result / reps })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let thrice = { f } -> do
+  f {}
+  f {}
+  f {}
+
+let repeat = { f, k, acc } ->
+  if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 20000 }
+  let reps = arg_at { args = args, i = 2, def = 100 }
+  let base = seq::range { start = 0, end = n }
+
+  if k == 0 then do
+    let f = {} -> seq::fold { xs = base, init = 1, f = { acc, x } -> acc + x }
+    thrice { f = f }
+    report { name = "0 walk floor (fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "0 walk floor (fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "0 walk floor (fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+'''
+
+def main():
+    module = sys.argv[1]
+    only = set(sys.argv[2:])        # optional: restrict to these ops
+    src = open(os.path.join(ROOT, 'stdlib/std/collections', module + '.mz')).read()
+    sigs = parse_signatures(src)
+    out = HEADER % {'module': module}
+    kernels, skipped, k = [], [], 0
+    for name in sorted(sigs):
+        if only and name not in only: continue
+        sig = sigs[name]
+        try:
+            fn = split_fn(sig)
+            if fn is None: raise Skip('not a function: ' + sig[:60])
+            fields, ret = fn
+            prep = set()
+            args = ', '.join(f'{fname} = {arg_for(fname, ty, prep)}' for fname, ty in fields)
+            use = consume(ret)
+        except Skip as e:
+            skipped.append((name, str(e))); continue
+        k += 1
+        label = f'{k} {name}'
+        call = f'{module}::{name} {{ {args} }}' if args else f'{module}::{name} {{}}'
+        out += f'  else if k == {k} then do\n'
+        for p in sorted(prep): out += PREP[p]
+        if use == '0':      # a Unit result: nothing to bind
+            out += f'    let f = {{}} -> do\n      {call}\n      0\n'
+        else:
+            out += f'    let f = {{}} -> do\n      let r = {call}\n      {use}\n'
+        out += '    thrice { f = f }\n'
+        rep = f'    report {{ name = "{label}", n = n, reps = reps, r = time_it {{ f = {{}} -> repeat {{ f = f, k = reps, acc = 0 }} }} }}\n'
+        out += rep * 3
+        kernels.append((k, name, sig))
+    out += '  else\n    println { msg = "no such kernel" }\n'
+    case = os.path.join(ROOT, 'bench/cases', module + 'ops')
+    os.makedirs(os.path.join(case, 'src'), exist_ok=True)
+    open(os.path.join(case, 'src/app.mz'), 'w').write(out)
+    toml = open(os.path.join(ROOT, 'bench/cases/collfold/Mezze.toml')).read().replace('collfold', module + 'ops')
+    open(os.path.join(case, 'Mezze.toml'), 'w').write(toml)
+    with open(os.path.join(case, 'KERNELS.tsv'), 'w') as f:
+        for kk, name, sig in kernels: f.write(f'{kk}\t{name}\t{sig}\n')
+    with open(os.path.join(case, 'SKIPPED.txt'), 'w') as f:
+        for name, why in skipped: f.write(f'{name}\t{why}\n')
+    print(f'{module}: {len(sigs)} signatures, {len(kernels)} kernels, {len(skipped)} skipped', file=sys.stderr)
+    for name, why in skipped: print(f'  skipped {name}: {why}', file=sys.stderr)
+
+if __name__ == '__main__':
+    main()

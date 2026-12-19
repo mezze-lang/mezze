@@ -31,7 +31,7 @@
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, dequeabi, fuseall, mutabi, no number |
+| `from_seq` | — | | | | called in collfold, dequeabi, fuseall, mutabi, seqops, no number |
 | `from_set` | **UNMEASURED** | | | | |
 | `from_sorted_map` | **UNMEASURED** | | | | |
 | `from_sorted_set` | **UNMEASURED** | | | | |

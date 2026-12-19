@@ -19,7 +19,7 @@
 | `filter_values` | **UNMEASURED** | | | | |
 | `floor_key` | — | | | | called in dsmore, no number |
 | `fold` | — | | | | called in collfold, no number |
-| `from_iter` | — | | | | called in collfold, no number |
+| `from_iter` | — | | | | called in collfold, seqops, no number |
 | `from_list` | **UNMEASURED** | | | | |
 | `from_map` | **UNMEASURED** | | | | |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |

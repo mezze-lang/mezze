@@ -52,7 +52,7 @@
 | `remove_all` | **UNMEASURED** | | | | |
 | `remove_with_evidence` | **UNMEASURED** | | | | |
 | `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in mapsurface, seq_reconstruct, no number |
+| `size` | — | | | | called in mapsurface, seq_reconstruct, seqops, no number |
 | `sum` | 440 400 000 | 200000 | 2 202 | 1.3x walk | collfold:5 |
 | `sum_float` | **UNMEASURED** | | | | |
 | `symmetric_difference` | 10 712 623 | 1000 | 10 712 | 6.4x walk | mapsurface:31 |

@@ -22,7 +22,7 @@
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | — | | | | called in collfold, fuseall, no number |
-| `from_iter` | — | | | | called in collfold, no number |
+| `from_iter` | — | | | | called in collfold, seqops, no number |
 | `from_keys` | **UNMEASURED** | | | | |
 | `from_list` | — | | | | called in fuseall, no number |
 | `get` | 11 653 |  |  | 28.1x | mapsurface:11 |

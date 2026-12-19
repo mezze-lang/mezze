@@ -4,140 +4,140 @@
 
 # seq
 
-`std::collections::seq` · 124 operations · 36 with a bench row · 20 with a number · walk floor `seq::fold` = 212 ps/elem
+`std::collections::seq` · 124 operations · 123 with a bench row · 122 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add` | — | | | | called in polyglot_array_read, no number |
-| `all` | — | | | | called in seq_fusion, no number |
-| `any` | — | | | | called in collfold, ds_matrix, seq_fusion, no number |
-| `average` | **UNMEASURED** | | | | |
-| `binary_search` | 121 162 | 100 | 1 211 | 5.7x walk | seqsurface:18 |
-| `binary_search_by` | **UNMEASURED** | | | | |
-| `binary_search_insert_point` | **UNMEASURED** | | | | |
-| `cartesian_product` | **UNMEASURED** | | | | |
-| `chunk` | 106 712 | 100 | 1 067 | 5.0x walk | seqsurface:6 |
-| `chunks_exact` | **UNMEASURED** | | | | |
-| `combinations` | **UNMEASURED** | | | | |
-| `compare` | **UNMEASURED** | | | | |
-| `concat` | — | | | | called in qsort_pure, no number |
-| `contains` | **UNMEASURED** | | | | |
-| `count` | — | | | | called in collfold, ds_matrix, fusegaps, no number |
-| `count_element` | **UNMEASURED** | | | | |
-| `dedup` | 2 049 522 | 100 | 20 495 | 96.7x walk | seqsurface:2 |
-| `dedup_by` | **UNMEASURED** | | | | |
-| `distinct` | **UNMEASURED** | | | | |
-| `drop` | **UNMEASURED** | | | | |
-| `drop_while` | **UNMEASURED** | | | | |
-| `empty` | **UNMEASURED** | | | | |
-| `ends_with` | **UNMEASURED** | | | | |
-| `enumerate` | **UNMEASURED** | | | | |
+| `add` | 3 107 | 200 | 15 | — | seqops:1 |
+| `all` | 76 | 200 | 0 | — | seqops:2 |
+| `any` | 19 105 | 200 | 95 | — | seqops:3 |
+| `average` | 11 898 | 200 | 59 | — | seqops:4 |
+| `binary_search` | 14 741 | 200 | 73 | — | seqops:5 |
+| `binary_search_by` | 12 338 | 200 | 61 | — | seqops:6 |
+| `binary_search_insert_point` | 3 777 | 200 | 18 | — | seqops:7 |
+| `cartesian_product` | 1 488 632 | 200 | 7 443 | — | seqops:8 |
+| `chunk` | 1 788 | 200 | 8 | — | seqops:9 |
+| `chunks_exact` | 2 386 | 200 | 11 | — | seqops:10 |
+| `combinations` | 2 235 482 | 200 | 11 177 | — | seqops:11 |
+| `compare` | 15 241 | 20000 | 0 | — | seqops:12 |
+| `concat` | 4 768 | 200 | 23 | — | seqops:13 |
+| `contains` | 11 472 | 200 | 57 | — | seqops:14 |
+| `count` | 735 | 200 | 3 | — | seqops:15 |
+| `count_element` | 207 | 200 | 1 | — | seqops:16 |
+| `dedup` | 22 144 | 20000 | 1 | — | seqops:17 |
+| `dedup_by` | 31 621 | 20000 | 1 | — | seqops:18 |
+| `distinct` | 10 383 | 20000 | 0 | — | seqops:19 |
+| `drop` | 743 | 200 | 3 | — | seqops:20 |
+| `drop_while` | 924 | 200 | 4 | — | seqops:21 |
+| `empty` | 183 | 200 | 0 | — | seqops:22 |
+| `ends_with` | 16 303 | 20000 | 0 | — | seqops:23 |
+| `enumerate` | 632 | 200 | 3 | — | seqops:24 |
 | `equal_range` | **UNMEASURED** | | | | |
-| `equals` | **UNMEASURED** | | | | |
-| `fill` | **UNMEASURED** | | | | |
-| `fill_with` | **UNMEASURED** | | | | |
-| `filter` | — | | | | called in capthresh, collfold, ds_matrix, fusegaps, iter_perf_compare, list_ops_compare, qsort_pure, seq_fusion, no number |
-| `find` | — | | | | called in codec-decode, seq_fusion, no number |
-| `find_index` | **UNMEASURED** | | | | |
-| `first` | **UNMEASURED** | | | | |
-| `flat_map` | 1 693 122 | 100 | 16 931 | 79.9x walk | seqsurface:19 |
-| `flatten` | **UNMEASURED** | | | | |
-| `fold` | 42 400 000 | 200000 | 212 | 1.0x walk | collfold:2 |
-| `for_each` | **UNMEASURED** | | | | |
-| `from_deque` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_map` | **UNMEASURED** | | | | |
-| `from_set` | **UNMEASURED** | | | | |
-| `from_sorted_map` | **UNMEASURED** | | | | |
-| `from_sorted_set` | **UNMEASURED** | | | | |
-| `get` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesurface, chain, collfold, constrained_call, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, iter_perf_compare, iterremit, iterstage, jsonsurface, letcost, list_fold_compare, list_ops_compare, listwalk, mandelannot, mapsurface, mutabi, mutvsimmut, polyglot_js, polyglot_jvm, polyglot_numpy, polyglot_python, polyglot_tax, qsort_mut, qsort_native, qsort_pure, random_cost, recfields, recordcost, recsplit, seq_fold_compare, seqsurface, setprobe, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
-| `group_by` | 1 909 696 | 100 | 19 096 | 90.1x walk | seqsurface:7 |
-| `group_consecutive` | **UNMEASURED** | | | | |
-| `group_consecutive_by` | **UNMEASURED** | | | | |
-| `head` | **UNMEASURED** | | | | |
-| `index_of` | **UNMEASURED** | | | | |
-| `init` | **UNMEASURED** | | | | |
-| `insert_at` | 284 888 | 100 | 2 848 | 13.4x walk | seqsurface:10 |
-| `intersperse` | 390 398 | 100 | 3 903 | 18.4x walk | seqsurface:4 |
-| `is_empty` | — | | | | called in allocsurface, no number |
-| `is_sorted` | 944 678 | 100 | 9 446 | 44.6x walk | seqsurface:16 |
-| `is_sorted_by` | 1 532 995 | 100 | 15 329 | 72.3x walk | seqsurface:17 |
-| `is_sorted_descending` | **UNMEASURED** | | | | |
-| `join` | 937 582 | 100 | 9 375 | 44.2x walk | seqsurface:3 |
-| `last` | **UNMEASURED** | | | | |
-| `last_index_of` | **UNMEASURED** | | | | |
-| `lower_bound` | **UNMEASURED** | | | | |
-| `map` | — | | | | called in bytesurface, capthresh, codec-decode, codec-encode-walker, codec-vs-handwritten, collfold, concurrent_map_compare, contloop, contsurface, ds_matrix, fuseall, fusegaps, http-work-route, iter_perf_compare, iterremit, list_ops_compare, listwalk, polyglot_seq_crossing, seq_fold_compare, seq_fusion, no number |
-| `max` | **UNMEASURED** | | | | |
-| `max_by` | 229 406 | 100 | 2 294 | 10.8x walk | seqsurface:15 |
-| `max_float` | **UNMEASURED** | | | | |
-| `median` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `min_by` | 226 149 | 100 | 2 261 | 10.7x walk | seqsurface:14 |
-| `min_float` | **UNMEASURED** | | | | |
-| `none` | **UNMEASURED** | | | | |
-| `nth` | **UNMEASURED** | | | | |
-| `of` | **UNMEASURED** | | | | |
-| `partition` | **UNMEASURED** | | | | |
-| `permutations` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
-| `product_float` | **UNMEASURED** | | | | |
-| `push` | — | | | | called in asyncsurface, buffersurface, bytesurface, datetimesurface, ds_matrix, dsmore, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, polyglot_seq_crossing, qsort_pure, seq_fold_compare, seqsurface, surface, no number |
-| `push_front` | **UNMEASURED** | | | | |
-| `range` | — | | | | called in allocsurface, capchain, capthresh, codec-decode, codec-encode-walker, codec-vs-handwritten, collfold, concurrent_map_compare, contloop, contsurface, count_positive, defunc, ds_matrix, filter_map_fold, fuseall, fusegaps, http-work-route, iter_perf_compare, iterremit, list_fusion, list_ops_compare, list_perf, listwalk, map_only, polyglot_jvm, polyglot_numpy, range_alloc_probe, seq_fold_compare, seq_fusion, seq_reconstruct, setprobe, steady_state_probe, sum_fold, sum_native, sum_only, no number |
-| `range_step` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `remove` | **UNMEASURED** | | | | |
-| `remove_at` | **UNMEASURED** | | | | |
-| `replace` | **UNMEASURED** | | | | |
-| `replace_all` | **UNMEASURED** | | | | |
-| `reverse` | **UNMEASURED** | | | | |
-| `rotate_left` | **UNMEASURED** | | | | |
-| `rotate_right` | **UNMEASURED** | | | | |
-| `scan` | **UNMEASURED** | | | | |
-| `set` | — | | | | called in mutvsimmut, no number |
-| `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in allocsurface, asyncsurface, buffersurface, bytesurface, collfold, datetimesurface, ds_matrix, dsmore, fusegaps, iter_perf_compare, jsonsurface, list_fold_compare, list_ops_compare, mapsurface, mutvsimmut, polyglot_array_read, qsort_pure, range_alloc_probe, seq_fold_compare, seq_fusion, seqsurface, surface, no number |
-| `slice` | — | | | | called in qsort_mut, qsort_native, qsort_pure, no number |
-| `sliding` | **UNMEASURED** | | | | |
-| `sort` | 1 272 217 | 1000 | 1 272 | 6.0x walk | seqsurface:20 |
-| `sort_by` | 1 274 164 | 100 | 12 741 | 60.1x walk | seqsurface:8 |
-| `sort_by_key` | 1 987 264 | 100 | 19 872 | 93.7x walk | seqsurface:13 |
-| `span` | **UNMEASURED** | | | | |
-| `split` | **UNMEASURED** | | | | |
-| `split_at` | **UNMEASURED** | | | | |
-| `starts_with` | **UNMEASURED** | | | | |
-| `stddev` | **UNMEASURED** | | | | |
-| `subsequences` | **UNMEASURED** | | | | |
-| `sum` | 49 580 | 100 | 495 | 2.3x walk | seqsurface:11 |
-| `sum_float` | **UNMEASURED** | | | | |
-| `swap` | **UNMEASURED** | | | | |
-| `tail` | **UNMEASURED** | | | | |
-| `take` | **UNMEASURED** | | | | |
-| `take_while` | **UNMEASURED** | | | | |
-| `to_deque` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_map` | **UNMEASURED** | | | | |
-| `to_set` | — | | | | called in seqsurface, no number |
-| `to_sorted_map` | **UNMEASURED** | | | | |
-| `to_sorted_set` | **UNMEASURED** | | | | |
-| `unique` | 921 495 | 100 | 9 214 | 43.5x walk | seqsurface:1 |
-| `unzip` | **UNMEASURED** | | | | |
-| `update` | **UNMEASURED** | | | | |
-| `upper_bound` | **UNMEASURED** | | | | |
-| `variance` | **UNMEASURED** | | | | |
-| `windows` | 364 353 | 100 | 3 643 | 17.2x walk | seqsurface:5 |
-| `zip` | 398 120 | 100 | 3 981 | 18.8x walk | seqsurface:9 |
-| `zip3` | **UNMEASURED** | | | | |
-| `zip4` | **UNMEASURED** | | | | |
-| `zip_with` | **UNMEASURED** | | | | |
-| `zip_with_index` | **UNMEASURED** | | | | |
+| `equals` | 16 359 | 20000 | 0 | — | seqops:25 |
+| `fill` | 1 136 | 200 | 5 | — | seqops:26 |
+| `fill_with` | 13 203 | 20000 | 0 | — | seqops:27 |
+| `filter` | 812 | 200 | 4 | — | seqops:28 |
+| `find` | 15 405 | 200 | 77 | — | seqops:29 |
+| `find_index` | 93 | 200 | 0 | — | seqops:30 |
+| `first` | 55 | 200 | 0 | — | seqops:31 |
+| `flat_map` | 26 080 | 20000 | 1 | — | seqops:32 |
+| `flatten` | 4 491 | 20000 | 0 | — | seqops:33 |
+| `fold` | 237 | 200 | 1 | — | seqops:34 |
+| `for_each` | 685 | 200 | 3 | — | seqops:35 |
+| `from_deque` | 2 466 | 200 | 12 | — | seqops:36 |
+| `from_list` | 5 654 | 20000 | 0 | — | seqops:37 |
+| `from_map` | 9 719 | 20000 | 0 | — | seqops:38 |
+| `from_set` | 3 731 | 200 | 18 | — | seqops:39 |
+| `from_sorted_map` | 5 669 | 20000 | 0 | — | seqops:40 |
+| `from_sorted_set` | 3 544 | 20000 | 0 | — | seqops:41 |
+| `get` | 285 | 200 | 1 | — | seqops:42 |
+| `group_by` | 61 876 | 20000 | 3 | — | seqops:43 |
+| `group_consecutive` | 27 456 | 20000 | 1 | — | seqops:44 |
+| `group_consecutive_by` | 40 992 | 20000 | 2 | — | seqops:45 |
+| `head` | 313 | 200 | 1 | — | seqops:46 |
+| `index_of` | 736 | 200 | 3 | — | seqops:47 |
+| `init` | 287 | 200 | 1 | — | seqops:48 |
+| `insert_at` | 3 838 | 20000 | 0 | — | seqops:49 |
+| `intersperse` | 5 178 | 20000 | 0 | — | seqops:50 |
+| `is_empty` | 82 | 200 | 0 | — | seqops:51 |
+| `is_sorted` | 12 127 | 20000 | 0 | — | seqops:52 |
+| `is_sorted_by` | 15 786 | 20000 | 0 | — | seqops:53 |
+| `is_sorted_descending` | 1 028 | 200 | 5 | — | seqops:54 |
+| `join` | 937 582 | 100 | 9 375 | — | seqsurface:3 |
+| `last` | 711 | 200 | 3 | — | seqops:55 |
+| `last_index_of` | 7 414 | 20000 | 0 | — | seqops:56 |
+| `lower_bound` | 4 157 | 200 | 20 | — | seqops:57 |
+| `map` | 128 | 200 | 0 | — | seqops:58 |
+| `max` | 5 906 | 20000 | 0 | — | seqops:59 |
+| `max_by` | 820 | 200 | 4 | — | seqops:60 |
+| `max_float` | 644 | 200 | 3 | — | seqops:61 |
+| `median` | 3 618 | 20000 | 0 | — | seqops:62 |
+| `min` | 7 934 | 20000 | 0 | — | seqops:63 |
+| `min_by` | 818 | 200 | 4 | — | seqops:64 |
+| `min_float` | 584 | 200 | 2 | — | seqops:65 |
+| `none` | 71 | 200 | 0 | — | seqops:66 |
+| `nth` | 619 | 200 | 3 | — | seqops:67 |
+| `of` | 1 381 | 200 | 6 | — | seqops:68 |
+| `partition` | 7 338 | 20000 | 0 | — | seqops:69 |
+| `permutations` | — | | | | called in seqops, no number |
+| `product` | 730 | 200 | 3 | — | seqops:71 |
+| `product_float` | 3 554 | 200 | 17 | — | seqops:72 |
+| `push` | 3 215 | 200 | 16 | — | seqops:73 |
+| `push_front` | 1 624 | 200 | 8 | — | seqops:74 |
+| `range` | 2 286 | 200 | 11 | — | seqops:75 |
+| `range_step` | 520 | 200 | 2 | — | seqops:76 |
+| `reduce` | 16 802 | 200 | 84 | — | seqops:77 |
+| `remove` | 15 329 | 200 | 76 | — | seqops:78 |
+| `remove_at` | 3 392 | 200 | 16 | — | seqops:79 |
+| `replace` | 10 978 | 20000 | 0 | — | seqops:80 |
+| `replace_all` | 19 153 | 20000 | 0 | — | seqops:81 |
+| `reverse` | 1 170 | 200 | 5 | — | seqops:82 |
+| `rotate_left` | 3 703 | 200 | 18 | — | seqops:83 |
+| `rotate_right` | 4 616 | 200 | 23 | — | seqops:84 |
+| `scan` | 6 703 | 20000 | 0 | — | seqops:85 |
+| `set` | 17 472 | 200 | 87 | — | seqops:86 |
+| `singleton` | 437 | 200 | 2 | — | seqops:87 |
+| `size` | 7 904 | 200 | 39 | — | seqops:88 |
+| `slice` | 329 | 200 | 1 | — | seqops:89 |
+| `sliding` | 4 707 | 20000 | 0 | — | seqops:90 |
+| `sort` | 779 | 200 | 3 | — | seqops:91 |
+| `sort_by` | 12 973 | 20000 | 0 | — | seqops:92 |
+| `sort_by_key` | 22 808 | 20000 | 1 | — | seqops:93 |
+| `span` | 2 161 | 200 | 10 | — | seqops:94 |
+| `split` | 12 272 | 20000 | 0 | — | seqops:95 |
+| `split_at` | 1 528 | 200 | 7 | — | seqops:96 |
+| `starts_with` | 16 313 | 20000 | 0 | — | seqops:97 |
+| `stddev` | 4 379 | 20000 | 0 | — | seqops:98 |
+| `subsequences` | 335 028 | 200 | 1 675 | — | seqops:99 |
+| `sum` | 741 | 200 | 3 | — | seqops:100 |
+| `sum_float` | 3 843 | 200 | 19 | — | seqops:101 |
+| `swap` | 3 575 | 20000 | 0 | — | seqops:102 |
+| `tail` | 295 | 200 | 1 | — | seqops:103 |
+| `take` | 97 | 200 | 0 | — | seqops:104 |
+| `take_while` | 837 | 200 | 4 | — | seqops:105 |
+| `to_deque` | 8 779 | 20000 | 0 | — | seqops:106 |
+| `to_list` | 8 808 | 20000 | 0 | — | seqops:107 |
+| `to_map` | 103 113 | 20000 | 5 | — | seqops:108 |
+| `to_set` | 81 967 | 20000 | 4 | — | seqops:109 |
+| `to_sorted_map` | 280 780 | 20000 | 14 | — | seqops:110 |
+| `to_sorted_set` | 19 312 | 20000 | 0 | — | seqops:111 |
+| `unique` | 9 307 | 20000 | 0 | — | seqops:112 |
+| `unzip` | 15 346 | 20000 | 0 | — | seqops:113 |
+| `update` | 2 224 | 200 | 11 | — | seqops:114 |
+| `upper_bound` | 3 440 | 200 | 17 | — | seqops:115 |
+| `variance` | 3 713 | 20000 | 0 | — | seqops:116 |
+| `windows` | 5 281 | 20000 | 0 | — | seqops:117 |
+| `zip` | 8 558 | 20000 | 0 | — | seqops:118 |
+| `zip3` | 10 554 | 20000 | 0 | — | seqops:119 |
+| `zip4` | 12 985 | 20000 | 0 | — | seqops:120 |
+| `zip_with` | 21 372 | 20000 | 1 | — | seqops:121 |
+| `zip_with_index` | 8 627 | 20000 | 0 | — | seqops:122 |
 
-## Unmeasured (88 of 124)
+## Unmeasured (1 of 124)
 
-`average`, `binary_search_by`, `binary_search_insert_point`, `cartesian_product`, `chunks_exact`, `combinations`, `compare`, `contains`, `count_element`, `dedup_by`, `distinct`, `drop`, `drop_while`, `empty`, `ends_with`, `enumerate`, `equal_range`, `equals`, `fill`, `fill_with`, `find_index`, `first`, `flatten`, `for_each`, `from_deque`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `group_consecutive`, `group_consecutive_by`, `head`, `index_of`, `init`, `is_sorted_descending`, `last`, `last_index_of`, `lower_bound`, `max`, `max_float`, `median`, `min`, `min_float`, `none`, `nth`, `of`, `partition`, `permutations`, `product`, `product_float`, `push_front`, `range_step`, `reduce`, `remove`, `remove_at`, `replace`, `replace_all`, `reverse`, `rotate_left`, `rotate_right`, `scan`, `singleton`, `sliding`, `span`, `split`, `split_at`, `starts_with`, `stddev`, `subsequences`, `sum_float`, `swap`, `tail`, `take`, `take_while`, `to_deque`, `to_list`, `to_map`, `to_sorted_map`, `to_sorted_set`, `unzip`, `update`, `upper_bound`, `variance`, `zip3`, `zip4`, `zip_with`, `zip_with_index`
+`equal_range`
 
-## Rows that bind to no declared op (27)
+## Rows that bind to no declared op (28)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -172,3 +172,4 @@ real; the name needs a home.
 | `seq::map_sum_plain` | 146 | collfold:19 |
 | `seq::sum_via_fold_rewrite` | 132 | collfold:2 |
 | `seq::sum_via_fold_rewrite_small` | 241 | collfold:2 |
+| `seq::walk_floor_fold` | 148 | seqops:0 |

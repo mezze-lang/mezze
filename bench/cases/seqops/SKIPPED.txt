@@ -1,0 +1,2 @@
+equal_range	result { start: Int, end: Int }
+join	argument xs: [Str]

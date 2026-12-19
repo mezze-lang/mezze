@@ -4,7 +4,7 @@
 
 # option
 
-`std::option` · 16 operations · 1 with a bench row · 0 with a number
+`std::option` · 16 operations · 2 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -16,7 +16,7 @@
 | `if_none` | **UNMEASURED** | | | | |
 | `if_some` | **UNMEASURED** | | | | |
 | `is_none` | **UNMEASURED** | | | | |
-| `is_some` | **UNMEASURED** | | | | |
+| `is_some` | — | | | | called in seqops, no number |
 | `map` | **UNMEASURED** | | | | |
 | `map2` | **UNMEASURED** | | | | |
 | `or_else` | **UNMEASURED** | | | | |
@@ -25,6 +25,6 @@
 | `zip` | **UNMEASURED** | | | | |
 | `zip_with` | **UNMEASURED** | | | | |
 
-## Unmeasured (15 of 16)
+## Unmeasured (14 of 16)
 
-`filter`, `flat_map`, `flatten`, `fold`, `if_none`, `if_some`, `is_none`, `is_some`, `map`, `map2`, `or_else`, `to_list`, `to_result`, `zip`, `zip_with`
+`filter`, `flat_map`, `flatten`, `fold`, `if_none`, `if_some`, `is_none`, `map`, `map2`, `or_else`, `to_list`, `to_result`, `zip`, `zip_with`
