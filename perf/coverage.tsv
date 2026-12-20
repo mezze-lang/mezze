@@ -3535,3 +3535,4 @@ json	to_bytes	4540940	2e4	2293	jsonsurface:2	2026-12-20
 json	to_str	4152444	2e4	2293	jsonsurface:1	2026-12-20
 json	to_bytes	3921842	2e4	2293	jsonsurface:2	2026-12-20
 # json to_str / to_bytes: Seqs walked in place (no toArray copy per array/object) and canonical {key, value} members read by index — to_str 4 736 826 -> 4 152 444, to_bytes 4 540 940 -> 3 921 842.
+# codec derived vs hand-written, 2026-12-20 (wall time of the built programs, x2 interleaved, same output asserted): ENCODE bench/cases/codec-vs-handwritten (400 000 encodes of 20 rows) derived 2 136-2 190 ms vs hand 2 103-2 142 — parity (W-P1 had derived 15.5% behind); DECODE bench/cases/codec-decode derived 994-1 087 ms vs hand 1 069-1 136 — parity. codec-decode had bit-rotted (LocalDisk -> LocalFileSystem, renamed in 419bde0b0).

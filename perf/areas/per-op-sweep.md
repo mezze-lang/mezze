@@ -358,3 +358,8 @@ index — 4.74 -> 4.15 µs (to_bytes 4.54 -> 3.92); the rest is spread over writ
 identical (same cached shape object), so the 300 JSON / codec tests cover it. Follow-up: the
 HTTP / WebSocket servers build per-request records with `fromFields(new String[]{…})` — one such
 lookup per request.
+
+**Derived codecs vs hand-written, 2026-12-20.** Encode (`codec-vs-handwritten`, 400 000 encodes of
+20 rows) and decode (`codec-decode`) now run at parity with the hand-written versions, same
+output asserted — the 15.5% W-P1 measured on encode is gone. `codec-decode` had bit-rotted on
+the `LocalDisk -> LocalFileSystem` rename and is fixed.
