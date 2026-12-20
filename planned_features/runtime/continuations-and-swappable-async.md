@@ -26,7 +26,7 @@
 > `setUncachedThreshold(0)` on every root — exactly its old BE-OFF number (98). The ~90 ns left above
 > the reproducer's 9 ns is that design's machine, not the tiering. A Truffle bug worth reporting upstream.
 
-> **PHASE 1 PROTOTYPE 2026-12-20 (`MEZZE_BDSL_PARK=1`, off by default).** A parked task holds its
+> **PHASE 1 2026-12-20: ON BY DEFAULT for CoopAsync (`MEZZE_BDSL_PARK=0` = carrier path, A/B only; LoomAsync and OSThreadAsync unaffected).** A parked task holds its
 > chain of BDSL continuations instead of a carrier: call sites that may suspend get the
 > `IsSuspension`/`Yield` wrapper back, roots that may suspend skip the uncached tier, `cont.park` on a
 > carrier returns its request, and `TaskMachine.execute` absorbs the chain, frees the carrier and

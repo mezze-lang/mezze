@@ -7068,7 +7068,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * boxing elimination on and 98 ns with it compiled out). Routing the value through an
      * Object-typed operation keeps that slot generic, and boxing elimination everywhere else.
      */
-    /** BDSL suspension (MEZZE_BDSL_PARK=1): routes a call's result through an Object-typed
+    /** BDSL suspension (the default; off with MEZZE_BDSL_PARK=0): routes a call's result through an Object-typed
      *  operation so the propagation slot stays generic under boxing elimination. */
     @Operation
     public static final class AsObject {

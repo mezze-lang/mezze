@@ -80,7 +80,7 @@ public final class HandlerChainRegistry {
         // for chain dispatch on a spawned task."
         int bdslHandleDepth = 0;
 
-        /** BDSL suspension (MEZZE_BDSL_PARK=1): how many native calls with an effectful callback
+        /** BDSL suspension (the default; off with MEZZE_BDSL_PARK=0): how many native calls with an effectful callback
          *  are on this thread's stack. A park beneath one cannot yield through the native's Java
          *  frames, so it blocks its carrier instead (pinned, as Loom pins a thread). */
         int pins = 0;

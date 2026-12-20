@@ -15,7 +15,7 @@ import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.RootNode;
 
 /**
- * Resumes a parked task's chain of BDSL continuations from COMPILED code (MEZZE_BDSL_PARK=1).
+ * Resumes a parked task's chain of BDSL continuations from COMPILED code (the default; off with MEZZE_BDSL_PARK=0).
  *
  * <p>The machine used to call {@code ContinuationResult.continueWith} from Java once per suspended
  * root, and each of those is an uncached host-to-guest call (argument profiling, no inlining). This

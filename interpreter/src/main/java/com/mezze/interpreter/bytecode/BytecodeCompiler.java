@@ -2603,10 +2603,12 @@ public final class BytecodeCompiler {
         emitNodeBody(node, b, argCount, localMap);
     }
 
-    /** BDSL suspension, behind MEZZE_BDSL_PARK=1 while it is being rebuilt: a parked task is a
-     *  chain of BDSL continuations, not a blocked carrier. Read at run time (the lowering runs in
-     *  the process that executes). */
-    public static final boolean BDSL_PARK = "1".equals(System.getenv("MEZZE_BDSL_PARK"));
+    /** BDSL suspension, ON by default: a parked CoopAsync task is a chain of BDSL continuations
+     *  (~1.3 KB), not a blocked carrier thread, so live tasks cost memory, not threads.
+     *  `MEZZE_BDSL_PARK=0` selects the carrier path, for A/B measurement only. In a native image
+     *  this is fixed when the app-less shell is BUILT (`com.mezze` initialises at build time and
+     *  native-image passes an env var only with `-E<NAME>`), never at run time. */
+    public static final boolean BDSL_PARK = !"0".equals(System.getenv("MEZZE_BDSL_PARK"));
 
     /** Whether a fused chain's CALLBACKS may suspend, read from the original call's arguments: a
      *  lambda by its compiled FunctionIR's verdict and a nested call by its own flag; a variable read

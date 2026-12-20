@@ -117,7 +117,7 @@ public final class TaskMachine {
         Object scope;                              // the performer scope variable where it was spawned (per thread, like the chain)
         MezzeFunction spawnedFn;                   // for diagnostics, resolved lazily
         Carrier carrier;
-        /** BDSL suspension (MEZZE_BDSL_PARK=1): the innermost suspended root, resumed with the
+        /** BDSL suspension (the default; off with MEZZE_BDSL_PARK=0): the innermost suspended root, resumed with the
          *  park's outcome, and the suspended roots above it, innermost on top. */
         com.oracle.truffle.api.bytecode.ContinuationResult leaf;
         /** The suspended roots above the leaf, innermost on top (a plain array: ResumeDriver walks it

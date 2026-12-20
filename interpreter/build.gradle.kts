@@ -291,18 +291,19 @@ val testTiming by tasks.registering(Test::class) {
     dependsOn("runtimeShadowJar")
 }
 
-// BDSL suspension (MEZZE_BDSL_PARK=1, the prototype on feat/better-continuations): the suites that
-// park, spawn and fold, with a parked task held as a chain of continuations instead of a carrier.
-// Not part of `test` while the prototype is off by default; run it beside any change to the task
-// machine, the suspension wrapper, the pin rule or the native callback verdict.
-val testBdslPark by tasks.registering(Test::class) {
-    description = "Continuation, async and iterator suites with BDSL suspension on (MEZZE_BDSL_PARK=1)."
+// The CARRIER path (MEZZE_BDSL_PARK=0): the suites that park, spawn and fold, with a parked
+// CoopAsync task held on a blocked carrier thread instead of as a chain of BDSL continuations.
+// BDSL suspension is the default, so `test` covers it; the carrier path is still what runs when a
+// task cannot be suspended (a pinned native between the park and its boundary), so keep it green:
+// run this beside any change to the task machine, the suspension wrapper or the pin rule.
+val testCarrierPark by tasks.registering(Test::class) {
+    description = "Continuation, async and iterator suites on the carrier path (MEZZE_BDSL_PARK=0)."
     group = "verification"
     applyCommonTestConfig()
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     systemProperty("mezze.test.isolation", "true")
-    environment("MEZZE_BDSL_PARK", "1")
+    environment("MEZZE_BDSL_PARK", "0")
     maxParallelForks = (System.getenv("MEZZE_TEST_FORKS")?.toIntOrNull() ?: 4)
     filter {
         includeTestsMatching("com.mezze.interpreter.continuation.*")
