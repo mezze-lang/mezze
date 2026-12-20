@@ -3118,3 +3118,6 @@ datetime	diff_nanos_typed	20386	40	20000	datetimeops:15	2026-12-20
 datetime	duration_millis_typed	6121	40	20000	datetimeops:21	2026-12-20
 datetime	instant_to_millis_typed	9343	40	20000	datetimeops:41	2026-12-20
 # datetime typed rows: interleaved same-build A/B min of 3 (MEZZE_NO_TYPED_DT=1): add 26 505, add_duration 24 293, add_seconds 24 217, after 22 148, day 34 940, diff_nanos 26 307, duration_millis 14 259, instant_to_millis 13 417.
+int	abs_of_get_or	1173	40	20000	natprobe:91 (scratchpad)	2026-12-20
+nat	to_int_of_match_payload	15414	40	20000	natprobe:93 (scratchpad)	2026-12-20
+# B-23 deopt cycle (boxed operand into a force-quickened typed native), before the fix: abs_of_get_or 249 355, to_int_of_match_payload 422 071, natops to_int 224 106 / is_zero 242 096 / clamp 194 861 -> after 31 765 / 34 286 / 36 044.

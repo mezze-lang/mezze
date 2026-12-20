@@ -207,3 +207,14 @@ callbacks sit beside them. 83 operations; rows include ~600-700 ps of harness.
   `MEZZE_NO_TYPED_DT=1` = A side): after 22.1 -> 10.7 ns, duration_millis 14.3 -> 6.1,
   add_seconds 24.2 -> 15.7, instant_to_millis 13.4 -> 9.3, add_duration 24.3 -> 18.8,
   diff_nanos 26.3 -> 20.4, add 26.5 -> 22.1, day 34.9 -> 28.2.
+
+## B-23: a boxed value into a typed native was a deopt cycle — 2026-12-20
+
+Found by the `nat` sweep: every op taking a `Nat` read 160-250 ns. `MEZZE_TRACE_TTI=1
+MEZZE_TRACE_COMPILATION=1` showed 237 deopts against 96 compilations and Truffle's "Deopt taken
+too many times" at `CallNativeLL$unboxed` -> `expectLong`. Any boxed operand (variant payload,
+`option::get_or`'s result) reaching a force-quickened, primitive-only typed op re-quickened into
+the same unboxed form forever. Each such op now has a replacing `doBoxed(Object…)`:
+`int::abs(option::get_or …)` 249 -> 1.2 ns, a `match` payload into `nat::to_int` 422 -> 15 ns.
+`ForceQuickenedNativeOpsSettleTest` guards it. Lesson: a per-op row far above its neighbours
+with the same body is a mechanism failure — trace it before optimising the op.

@@ -11,6 +11,20 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-23 — a boxed operand into a force-quickened typed native was a deopt cycle (FIXED 2026-12-20)
+
+`int::abs { n = option::get_or { opt = Some { val = x }, def = 0 } }` cost 249 ns a call in a
+built app; `get_or` alone is 1.1 ns. A boxed value — a variant payload, a generic function's
+result — reached `CallNativeLL`'s quickened unboxed form, `expectLong` failed,
+`transferToInterpreterAndInvalidate`, and BDSL quickened straight back into the same form:
+Truffle reported "Deopt taken too many times … a deopt cycle". Every typed op with only primitive
+operands (LL LLL LLLL LLB DD DDD DDB DB LD DL BB BBB DDDD LO LLO DO) had nowhere else to settle.
+Each now has `@Specialization(replaces = "doInvoke") doBoxed(Object…)`. After: 1.2 ns; a `match`
+payload into `nat::to_int` 422 -> 15 ns; every `nat` op taking a `Nat` 160-250 -> ~30 ns;
+pure long chains unchanged. Guard: `ForceQuickenedNativeOpsSettleTest` (structural — the
+interpreter harness never compiles, so no value test can see a deopt cycle). Found by the `nat`
+sweep of the per-op generator.
+
 ### B-22 — `seq::sum` wraps on Int overflow while `+` traps (OPEN — a semantics decision)
 
 Found 2026-12-19 writing SeqSumTest: an explicit loop of `+` over a range near 2^62 raises

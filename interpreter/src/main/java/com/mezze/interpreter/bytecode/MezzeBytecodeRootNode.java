@@ -3892,6 +3892,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static double doInvoke(TypedNativeHandlers.DDDD handler, double a, double b, double c) {
             return handler.invoke(a, b, c);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DDDD handler, Object a, Object b, Object c) {
+            return handler.invoke((Double) a, (Double) b, (Double) c);
+        }
     }
 
     @Operation
@@ -3902,6 +3914,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static long doInvoke(TypedNativeHandlers.LLLL handler, long a, long b, long c) {
             return handler.invoke(a, b, c);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.LLLL handler, Object a, Object b, Object c) {
+            return handler.invoke((Long) a, (Long) b, (Long) c);
+        }
     }
 
     @Operation
@@ -3911,6 +3935,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static long doInvoke(TypedNativeHandlers.LLL handler, long a, long b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.LLL handler, Object a, Object b) {
+            return handler.invoke((Long) a, (Long) b);
         }
     }
 
@@ -3978,6 +4014,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static Object doInvoke(TypedNativeHandlers.LO handler, long a) {
             return handler.invoke(a);
         }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.LO handler, Object a) {
+            return handler.invoke((Long) a);
+        }
     }
 
     /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
@@ -3988,6 +4030,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static Object doInvoke(TypedNativeHandlers.DO handler, double a) {
             return handler.invoke(a);
         }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.DO handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path, (long, long) -> Object: `frac::make`. */
@@ -3997,6 +4045,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.LLO handler, long a, long b) {
             return handler.invoke(a, b);
+        }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.LLO handler, Object a, Object b) {
+            return handler.invoke((Long) a, (Long) b);
         }
     }
 
@@ -4088,6 +4142,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static long doInvoke(TypedNativeHandlers.LL handler, long a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.LL handler, Object a) {
+            return handler.invoke((Long) a);
+        }
     }
 
     /**
@@ -4102,6 +4168,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.LLB handler, long a, long b) {
             return handler.invoke(a, b);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.LLB handler, Object a, Object b) {
+            return handler.invoke((Long) a, (Long) b);
+        }
     }
 
     /** Typed fast path for (double, double) -> double natives: float arith. */
@@ -4112,6 +4190,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static double doInvoke(TypedNativeHandlers.DDD handler, double a, double b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DDD handler, Object a, Object b) {
+            return handler.invoke((Double) a, (Double) b);
         }
     }
 
@@ -4124,6 +4214,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static double doInvoke(TypedNativeHandlers.DD handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DD handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (double, double) -> boolean natives: float comparisons. */
@@ -4134,6 +4236,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static boolean doInvoke(TypedNativeHandlers.DDB handler, double a, double b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.DDB handler, Object a, Object b) {
+            return handler.invoke((Double) a, (Double) b);
         }
     }
 
@@ -4146,6 +4260,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.DB handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.DB handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (long) -> double natives: int→float conversion. */
@@ -4156,6 +4282,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static double doInvoke(TypedNativeHandlers.LD handler, long a) {
             return handler.invoke(a);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.LD handler, Object a) {
+            return handler.invoke((Long) a);
         }
     }
 
@@ -4168,6 +4306,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static long doInvoke(TypedNativeHandlers.DL handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.DL handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (boolean) -> boolean natives: bool_not. */
@@ -4179,6 +4329,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.BB handler, boolean a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.BB handler, Object a) {
+            return handler.invoke((Boolean) a);
+        }
     }
 
     /** Typed fast path for (boolean, boolean) -> boolean natives: and/or/xor/eq/neq. */
@@ -4189,6 +4351,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static boolean doInvoke(TypedNativeHandlers.BBB handler, boolean a, boolean b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.BBB handler, Object a, Object b) {
+            return handler.invoke((Boolean) a, (Boolean) b);
         }
     }
 
