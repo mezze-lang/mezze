@@ -298,3 +298,13 @@ measured stm `tqueue` 14.3 -> 10.4 ns, but `empty` is a fuser op name and
 `SeqOpsFusionGuardTest` forbids declaring any native that shares one (a scalar-ABI declaration
 makes ChainCanonicalizer's guards refuse the chain silently) — the guard wins over 4 ns.
 
+
+## channel, mutex, semaphore, waitgroup, latch — 2026-12-20
+
+LoomAsync performer per pass; the primitive built per pass. Ops that block, retry or raise in a
+per-element loop (recv on empty, unlock unheld, await a positive latch, done below zero) and ops
+with an OPEN effect row (`channel::send`, `with_lock` — no single performer closes `...`) are not
+generated. 22 converged at 8.5-18 ns a call (mutex lock 14.9, semaphore acquire 14.6, latch
+count_down 11.7, channel try_send 23.1; `chan_bounded` 1.66 µs — it allocates the buffer). Java
+uncontended: ReentrantLock lock/unlock ~15-20 ns, Semaphore acquire ~10, CountDownLatch
+countDown ~5. ALL 23 natives are record-ABI (census) — next batch.

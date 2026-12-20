@@ -4,21 +4,21 @@
 
 # mutex
 
-`std::effects::async::mutex` · 7 operations · 0 with a bench row · 0 with a number
+`std::effects::async::mutex` · 7 operations · 4 with a bench row · 4 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `is_held_by_current_thread` | **UNMEASURED** | | | | |
-| `lock` | **UNMEASURED** | | | | |
+| `is_held_by_current_thread` | 8 553 | 20000 | 0 | — | mutexops:1 |
+| `lock` | 14 859 | 20000 | 0 | — | mutexops:2 |
 | `lock_async` | **UNMEASURED** | | | | |
-| `mutex` | **UNMEASURED** | | | | |
-| `try_lock` | **UNMEASURED** | | | | |
+| `mutex` | 10 747 | 20000 | 0 | — | mutexops:3 |
+| `try_lock` | 10 504 | 20000 | 0 | — | mutexops:4 |
 | `unlock` | **UNMEASURED** | | | | |
 | `with_lock` | **UNMEASURED** | | | | |
 
-## Unmeasured (7 of 7)
+## Unmeasured (3 of 7)
 
-`is_held_by_current_thread`, `lock`, `lock_async`, `mutex`, `try_lock`, `unlock`, `with_lock`
+`lock_async`, `unlock`, `with_lock`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `mutex::set`) are NOT counted here — the scan looks for

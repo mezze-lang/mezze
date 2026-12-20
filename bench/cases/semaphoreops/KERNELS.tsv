@@ -1,0 +1,8 @@
+1	acquire	{ sem: Semaphore } -> {} <Async>
+2	acquire_n	{ sem: Semaphore, permits: Int } -> {} <Async>
+3	available	{ sem: Semaphore } -> Int <Async>
+4	release	{ sem: Semaphore } -> {} <Async>
+5	release_n	{ sem: Semaphore, permits: Int } -> {} <Async>
+6	semaphore	{ permits: Int } -> Semaphore <Async>
+7	try_acquire	{ sem: Semaphore } -> Bool <Async>
+8	try_acquire_n	{ sem: Semaphore, permits: Int } -> Bool <Async>

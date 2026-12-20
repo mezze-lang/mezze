@@ -1,0 +1,4 @@
+1	is_held_by_current_thread	{ mutex: Mutex } -> Bool <Async>
+2	lock	{ mutex: Mutex } -> {} <Async>
+3	mutex	{} -> Mutex <Async>
+4	try_lock	{ mutex: Mutex } -> Bool <Async>

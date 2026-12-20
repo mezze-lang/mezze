@@ -3413,3 +3413,26 @@ nat	from_str_typed	16365	1200	20000	natops:4	2026-12-20
 char	from_str_typed	9901	1200	20000	charops:4	2026-12-20
 float	from_str_typed	30240	1200	20000	floatops:4	2026-12-20
 # record-ABI batches 3-4 (scalar ABI + typed), record-path baseline = committed RESULTS: int_to_mut 8 786, int_to_immut 7 663, float_to_mut 8 867, float_to_immut 8 411, bool_to_immut 8 408, char_to_mut 13 440, string_to_mut 25 088 (inlined it read 53 135 — now behind a boundary), string_to_immut 16 043, nat from_float 16 576, nat from_str 24 764, char from_str 14 326, float from_str 40 249. string_with_capacity 390 435 -> ~650 is EA deleting an unused allocation (kernel artefact).
+# CHANNEL / MUTEX / SEMAPHORE / WAITGROUP / LATCH SWEEPS 2026-12-20 (generated: one perform LoomAsync per pass, the primitive built per pass; one call per element incl. ~600 ps harness; ops that block, retry or raise in a per-element loop, and ops with an OPEN effect row, are not generated; acquire_n/release_n/try_acquire_n with permits = x drain the 1e9 permits = unconverged). All 23 natives here are RECORD-ABI.
+channel	chan	27497	200	20000	channelops:1	2026-12-20
+channel	chan_bounded	1662192	200	20000	channelops:2	2026-12-20
+channel	is_closed	9687	1200	20000	channelops:3	2026-12-20
+channel	try_recv	9137	1200	20000	channelops:4	2026-12-20
+channel	try_send	23141	200	20000	channelops:5	2026-12-20
+mutex	is_held_by_current_thread	8553	1200	20000	mutexops:1	2026-12-20
+mutex	lock	14859	200	20000	mutexops:2	2026-12-20
+mutex	mutex	10747	1200	20000	mutexops:3	2026-12-20
+mutex	try_lock	10504	1200	20000	mutexops:4	2026-12-20
+semaphore	acquire	14550	200	20000	semaphoreops:1	2026-12-20
+semaphore	available	12592	200	20000	semaphoreops:3	2026-12-20
+semaphore	release	11059	1200	20000	semaphoreops:4	2026-12-20
+semaphore	semaphore	17050	1200	20000	semaphoreops:6	2026-12-20
+semaphore	try_acquire	9126	1200	20000	semaphoreops:7	2026-12-20
+waitgroup	add	16396	200	20000	waitgroupops:1	2026-12-20
+waitgroup	get_count_wg	8591	1200	20000	waitgroupops:2	2026-12-20
+waitgroup	wait	14641	200	20000	waitgroupops:3	2026-12-20
+waitgroup	wait_group	10381	1200	20000	waitgroupops:4	2026-12-20
+waitgroup	wait_timeout	16754	200	20000	waitgroupops:5	2026-12-20
+latch	count_down	11671	1200	20000	latchops:1	2026-12-20
+latch	get_count	10462	1200	20000	latchops:2	2026-12-20
+latch	latch	18444	200	20000	latchops:3	2026-12-20

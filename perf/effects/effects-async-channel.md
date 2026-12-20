@@ -4,24 +4,24 @@
 
 # channel
 
-`std::effects::async::channel` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::async::channel` · 10 operations · 5 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `chan` | **UNMEASURED** | | | | |
-| `chan_bounded` | **UNMEASURED** | | | | |
+| `chan` | 27 497 | 20000 | 1 | — | channelops:1 |
+| `chan_bounded` | 1 662 192 | 20000 | 83 | — | channelops:2 |
 | `close` | **UNMEASURED** | | | | |
-| `is_closed` | **UNMEASURED** | | | | |
+| `is_closed` | 9 687 | 20000 | 0 | — | channelops:3 |
 | `recv` | **UNMEASURED** | | | | |
 | `recv_any` | **UNMEASURED** | | | | |
 | `recv_any_timeout` | **UNMEASURED** | | | | |
 | `send` | **UNMEASURED** | | | | |
-| `try_recv` | **UNMEASURED** | | | | |
-| `try_send` | **UNMEASURED** | | | | |
+| `try_recv` | 9 137 | 20000 | 0 | — | channelops:4 |
+| `try_send` | 23 141 | 20000 | 1 | — | channelops:5 |
 
-## Unmeasured (10 of 10)
+## Unmeasured (5 of 10)
 
-`chan`, `chan_bounded`, `close`, `is_closed`, `recv`, `recv_any`, `recv_any_timeout`, `send`, `try_recv`, `try_send`
+`close`, `recv`, `recv_any`, `recv_any_timeout`, `send`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `channel::set`) are NOT counted here — the scan looks for

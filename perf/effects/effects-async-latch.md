@@ -4,20 +4,20 @@
 
 # latch
 
-`std::effects::async::latch` · 6 operations · 0 with a bench row · 0 with a number
+`std::effects::async::latch` · 6 operations · 3 with a bench row · 3 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `await_latch` | **UNMEASURED** | | | | |
 | `await_latch_async` | **UNMEASURED** | | | | |
 | `await_latch_timeout` | **UNMEASURED** | | | | |
-| `count_down` | **UNMEASURED** | | | | |
-| `get_count` | **UNMEASURED** | | | | |
-| `latch` | **UNMEASURED** | | | | |
+| `count_down` | 11 671 | 20000 | 0 | — | latchops:1 |
+| `get_count` | 10 462 | 20000 | 0 | — | latchops:2 |
+| `latch` | 18 444 | 20000 | 0 | — | latchops:3 |
 
-## Unmeasured (6 of 6)
+## Unmeasured (3 of 6)
 
-`await_latch`, `await_latch_async`, `await_latch_timeout`, `count_down`, `get_count`, `latch`
+`await_latch`, `await_latch_async`, `await_latch_timeout`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `latch::set`) are NOT counted here — the scan looks for

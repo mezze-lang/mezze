@@ -127,12 +127,26 @@ MUTCELLS = {
     'TMVar':     ('mtmvar', None,    "stm::tmvar { init = 0 }"),
     'TQueue':    ('mtq', 'lbase',    "stm::tqueue_from_list { items = lbase }"),
     'TBQueue':   ('mtbq', None,      "stm::tbqueue { capacity = 1000000 }"),
+    'Chan':      ('mchan', None,     "channel::chan {}"),
+    'Mutex':     ('mmutex', None,    "mutex::mutex {}"),
+    'Semaphore': ('msem', None,      "semaphore::semaphore { permits = 1000000000 }"),
+    'WaitGroup': ('mwg', None,       "waitgroup::wait_group {}"),
+    'Latch':     ('mlatch', None,    "latch::latch { count = 1000000000 }"),
 }
 
 # Ops that BLOCK (retry) on the state a per-element loop drives them into — an empty TMVar or
 # queue, a false `check`, a full bounded queue — would hang the kernel: not generated.
 BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 'read_tbqueue',
-                    'peek_tqueue', 'peek_tbqueue', 'read_tmvar'}}
+                    'peek_tqueue', 'peek_tbqueue', 'read_tmvar'},
+            # a receive on an empty channel blocks; a repeated close may raise
+            'channel': {'recv', 'recv_any', 'close'},
+            # unlock without a matching lock raises; the async forms suspend
+            'mutex': {'unlock', 'lock_async'},
+            'semaphore': {'acquire_async', 'acquire_n_async'},
+            # done below zero raises
+            'waitgroup': {'done', 'wait_async'},
+            # every await blocks while the count is above zero (and `ms = x` would sleep x ms)
+            'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'}}
 
 # Modules whose ops need a performer: every kernel's pass runs inside `perform <P> in`, with its
 # cells built there. module -> (performer, extra import)
@@ -141,6 +155,11 @@ PERFORMERS = {
     'atom':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
     # one pass = one transaction (initialize_scope / finalize_scope bracket the perform)
     'stm':      ('OptimisticSTM', 'use std::effects::stm::{ OptimisticSTM }\n'),
+    'channel':   ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    'mutex':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    'semaphore': ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    'waitgroup': ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    'latch':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
 }
 CELLS_USED = set()
 
@@ -375,7 +394,11 @@ def main():
     for name in sorted(sigs):
         if only and name not in only: continue
         if name in BLOCKING.get(module, ()):
-            skipped.append((name, 'blocks (retries) in a per-element loop')); continue
+            skipped.append((name, 'blocks, retries or raises in a per-element loop')); continue
+        # An op whose effect row stays OPEN (`<Async, ...>`) leaves a row variable no single
+        # performer closes, and it would leak to the entry: not generated.
+        if module in PERFORMERS and re.search(r"<[^<>]*\.\.\.[^<>]*>\s*$", sigs[name].strip()):
+            skipped.append((name, 'open effect row')); continue
         sig = sigs[name]
         try:
             fn = split_fn(sig)

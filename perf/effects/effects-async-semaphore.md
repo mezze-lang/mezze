@@ -4,25 +4,25 @@
 
 # semaphore
 
-`std::effects::async::semaphore` · 11 operations · 0 with a bench row · 0 with a number
+`std::effects::async::semaphore` · 11 operations · 8 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `acquire` | **UNMEASURED** | | | | |
+| `acquire` | 14 550 | 20000 | 0 | — | semaphoreops:1 |
 | `acquire_async` | **UNMEASURED** | | | | |
-| `acquire_n` | **UNMEASURED** | | | | |
+| `acquire_n` | — | | | | called in semaphoreops, no number |
 | `acquire_n_async` | **UNMEASURED** | | | | |
-| `available` | **UNMEASURED** | | | | |
-| `release` | **UNMEASURED** | | | | |
-| `release_n` | **UNMEASURED** | | | | |
-| `semaphore` | **UNMEASURED** | | | | |
-| `try_acquire` | **UNMEASURED** | | | | |
-| `try_acquire_n` | **UNMEASURED** | | | | |
+| `available` | 12 592 | 20000 | 0 | — | semaphoreops:3 |
+| `release` | 11 059 | 20000 | 0 | — | semaphoreops:4 |
+| `release_n` | — | | | | called in semaphoreops, no number |
+| `semaphore` | 17 050 | 20000 | 0 | — | semaphoreops:6 |
+| `try_acquire` | 9 126 | 20000 | 0 | — | semaphoreops:7 |
+| `try_acquire_n` | — | | | | called in semaphoreops, no number |
 | `with_permit` | **UNMEASURED** | | | | |
 
-## Unmeasured (11 of 11)
+## Unmeasured (3 of 11)
 
-`acquire`, `acquire_async`, `acquire_n`, `acquire_n_async`, `available`, `release`, `release_n`, `semaphore`, `try_acquire`, `try_acquire_n`, `with_permit`
+`acquire_async`, `acquire_n_async`, `with_permit`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `semaphore::set`) are NOT counted here — the scan looks for

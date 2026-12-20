@@ -1,0 +1,5 @@
+1	add	{ wg: WaitGroup, delta: Int } -> {} <Async>
+2	get_count_wg	{ wg: WaitGroup } -> Int <Async>
+3	wait	{ wg: WaitGroup } -> {} <Async>
+4	wait_group	{} -> WaitGroup <Async>
+5	wait_timeout	{ wg: WaitGroup, ms: Int } -> Bool <Async>

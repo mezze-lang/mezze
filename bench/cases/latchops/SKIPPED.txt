@@ -1,0 +1,3 @@
+await_latch	blocks, retries or raises in a per-element loop
+await_latch_async	blocks, retries or raises in a per-element loop
+await_latch_timeout	blocks, retries or raises in a per-element loop

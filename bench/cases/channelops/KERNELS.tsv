@@ -1,0 +1,5 @@
+1	chan	{} -> Chan 'a <Async>
+2	chan_bounded	{ cap: Int } -> Chan 'a <Async>
+3	is_closed	{ ch: Chan 'a } -> Bool <Async>
+4	try_recv	{ ch: Chan 'a } -> Option 'a <Async>
+5	try_send	{ ch: Chan 'a, val: 'a } -> Bool <Async>
