@@ -291,6 +291,34 @@ val testTiming by tasks.registering(Test::class) {
     dependsOn("runtimeShadowJar")
 }
 
+// BDSL suspension (MEZZE_BDSL_PARK=1, the prototype on feat/better-continuations): the suites that
+// park, spawn and fold, with a parked task held as a chain of continuations instead of a carrier.
+// Not part of `test` while the prototype is off by default; run it beside any change to the task
+// machine, the suspension wrapper, the pin rule or the native callback verdict.
+val testBdslPark by tasks.registering(Test::class) {
+    description = "Continuation, async and iterator suites with BDSL suspension on (MEZZE_BDSL_PARK=1)."
+    group = "verification"
+    applyCommonTestConfig()
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    systemProperty("mezze.test.isolation", "true")
+    environment("MEZZE_BDSL_PARK", "1")
+    maxParallelForks = (System.getenv("MEZZE_TEST_FORKS")?.toIntOrNull() ?: 4)
+    filter {
+        includeTestsMatching("com.mezze.interpreter.continuation.*")
+        includeTestsMatching("*Async*")
+        includeTestsMatching("*Promise*")
+        includeTestsMatching("*Scoped*")
+        includeTestsMatching("*Cancel*")
+        includeTestsMatching("*IterCursor*")
+        includeTestsMatching("*FoldFusion*")
+        includeTestsMatching("*FusionTest*")
+    }
+    useJUnitPlatform()
+    benchClassPatterns.forEach { exclude(it) }
+    dependsOn("runtimeShadowJar")
+}
+
 // ─── Native contracts ──────────────────────────────────────────────────
 //
 // The type checker proves Mezze code uses each native as its declared type says;
