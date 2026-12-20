@@ -81,7 +81,7 @@ internal fun TypedASTCompiler.nativeMaySuspend(arg: TypedExpr, argIR: List<NodeI
     // read through the solved substitution (a callback parameter passed straight on), and the
     // lowered argument IR (a lambda whose body may suspend, by its FunctionIR verdict).
     fun mayBeEffectful(type: MezzeType): Boolean = when (val t = substitution.apply(type)) {
-        is MezzeType.FunctionType -> t.effects != null
+        is MezzeType.FunctionType -> t.effects?.let { it.allEffectNames.isNotEmpty() || it.rowVar != null } ?: false
         is MezzeType.VarType -> true   // not in hand: may be an effectful function
         else -> false
     }

@@ -2608,11 +2608,34 @@ public final class BytecodeCompiler {
      *  the process that executes). */
     public static final boolean BDSL_PARK = "1".equals(System.getenv("MEZZE_BDSL_PARK"));
 
-    private static boolean fallbackMaySuspend(NodeIR n) {
-        if (n instanceof CallNativeIR cn) return cn.getMaySuspend();
-        if (n instanceof CallDirectIR cd) return cd.getMaySuspend();
-        if (n instanceof CallIndirectIR ci) return ci.getMaySuspend();
-        return true;   // unknown shape: do not fuse a chain we cannot vouch for
+    /** Whether a fused chain's CALLBACKS may suspend, read from the original call's arguments: a
+     *  lambda by its compiled FunctionIR's verdict and a nested call by its own flag; a variable read
+     *  is data, since only chains with literal lambda callbacks are fused. The call's own flag is not
+     *  used: every stdlib HOF has an open row, so it says may-suspend for a pure folder too. */
+    private boolean chainCallbacksMaySuspend(NodeIR call) {
+        java.util.List<NodeIR> args = new java.util.ArrayList<>();
+        if (call instanceof CallDirectIR cd) args.addAll(cd.getArgs());
+        else if (call instanceof CallNativeIR cn) { args.add(cn.getArg()); args.addAll(cn.getArgs()); }
+        else return true;
+        for (NodeIR a : args) if (argMaySuspend(a)) return true;
+        return false;
+    }
+
+    private boolean argMaySuspend(NodeIR n) {
+        if (n instanceof MakeRecordIR rec) {
+            for (var f : rec.getFields()) if (argMaySuspend(f.getValue())) return true;
+            return false;
+        }
+        if (n instanceof MakeLambdaIR ml) {
+            var ir = language == null ? null : language.lookupFunctionIR(ml.getFunctionHash());
+            return ir == null || ir.getMaySuspend();
+        }
+        // A variable read is the chain's DATA (its source, an init): the canonicalizer fuses only
+        // chains whose callbacks are literal lambdas, which are judged above.
+        // A nested call (an inner chain stage such as `iter::map {…}`) is evaluated by emitted code,
+        // which propagates its own suspensions; what matters is the lambdas it hands the fused loop.
+        if (n instanceof CallDirectIR || n instanceof CallNativeIR) return chainCallbacksMaySuspend(n);
+        return false;   // literals and other value nodes: not a callback
     }
 
     /** The root's tail `perform` op being emitted, which needs no propagation wrapper. */
@@ -3034,7 +3057,7 @@ public final class BytecodeCompiler {
             // BDSL suspension: the fused loop calls its callbacks from a Java op, where a park cannot
             // yield; a chain whose callbacks may suspend runs as its original native call instead,
             // which pins the thread for the call (see emitNode).
-            boolean suspendingChain = BDSL_PARK && chain.getFallback() != null && fallbackMaySuspend(chain.getFallback());
+            boolean suspendingChain = BDSL_PARK && chain.getFallback() != null && chainCallbacksMaySuspend(chain.getFallback());
             if (!suspendingChain && emitCanonicalIterChain(chain, b, argCount, localMap)) return;
             // The emitter can't handle this chain (complex fold body,
             // un-classifiable predicate, etc.). Fall back to the original

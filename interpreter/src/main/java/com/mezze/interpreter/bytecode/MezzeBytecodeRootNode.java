@@ -7961,8 +7961,13 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 acc = iterFoldCallBody(foldCall, fArgs, acc, once.value, scalar, accSlot, elemSlot);
             } else if (desc instanceof com.mezze.datastructures.iter.EmptyIterNode) {
                 // No elements — acc stays as init.
+            } else if (iterMayBeEndless(desc)) {
+                // A generator (`unfold`) may never end, and collecting first would run it forever
+                // before the folder sees an element — an early `return` in the folder could never
+                // stop it. Walk it element by element instead.
+                return iterFoldLazy(iter, acc, folder);
             } else {
-                // Complex descriptor — collect behind boundary, fold outside it.
+                // Complex FINITE descriptor — collect behind boundary, fold outside it.
                 Object[] elements = com.mezze.interpreter.nodes.builtin.collections.IterNatives.collectToArray(iter);
                 for (int idx = 0; idx < elements.length; idx++) {
                     acc = iterFoldCallBody(foldCall, fArgs, acc, elements[idx], scalar, accSlot, elemSlot);
@@ -7993,6 +7998,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
 
         /** The route verdict at THIS execution: the entry's static verdict, and a park being possible now. */
+
+        /** Does this descriptor contain a generator, i.e. may it never end? */
+        static boolean iterMayBeEndless(com.mezze.datastructures.iter.IterNode d) {
+            if (d instanceof com.mezze.datastructures.iter.UnfoldIterNode) return true;
+            if (d instanceof com.mezze.datastructures.iter.FlatMapIterNode) return true;   // its inner iters are built at run time
+            if (d instanceof com.mezze.datastructures.iter.UnaryOpIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.EnumerateIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.DropIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.TakeIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.TakeWhileIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.DropWhileIterNode n) return iterMayBeEndless(n.src);
+            if (d instanceof com.mezze.datastructures.iter.ZipIterNode n) return iterMayBeEndless(n.first) || iterMayBeEndless(n.second);
+            if (d instanceof com.mezze.datastructures.iter.ChainIterNode n) return iterMayBeEndless(n.first) || iterMayBeEndless(n.second);
+            return false;
+        }
+
+        @TruffleBoundary
+        static Object iterFoldLazy(com.mezze.datastructures.iter.MezzeIter iter, Object acc, MezzeFunction folder) {
+            return com.mezze.interpreter.nodes.builtin.collections.IterNatives.fold(iter, acc, folder, IndirectCallNode.getUncached());
+        }
 
         static Class<?> iterFoldDescClass(com.mezze.datastructures.iter.MezzeIter iter) {
             return iter.getDescriptor().getClass();
