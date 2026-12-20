@@ -115,6 +115,10 @@ public final class TaskMachine {
         Object scope;                              // the performer scope variable where it was spawned (per thread, like the chain)
         MezzeFunction spawnedFn;                   // for diagnostics, resolved lazily
         Carrier carrier;
+        /** BDSL suspension (MEZZE_BDSL_PARK=1): the innermost suspended root, resumed with the
+         *  park's outcome, and the suspended roots above it, innermost on top. */
+        com.oracle.truffle.api.bytecode.ContinuationResult leaf;
+        final ArrayDeque<com.oracle.truffle.api.bytecode.ContinuationResult> frames = new ArrayDeque<>();
         /** A FOREIGN parker (a Loom task, an HTTP handler, a polyglot callback) that called
          *  `cont.park` under this boundary: no carrier, no baton — the outcome is delivered to
          *  its own thread, which blocks meanwhile. Null for the machine's own tasks. */
@@ -649,10 +653,27 @@ public final class TaskMachine {
         me.current = t;
         Object[] prev = HandlerChainRegistry.installTaskChain(es, t.chain);
         Object prevScope = HandlerChainRegistry.installScopeVar(es, t.scope);
+        boolean suspended = false;
         try {
-            Object r = callWith(t.thunk, MezzeRecord.empty());
-            t.result = r;
-            t.state = DONE;
+            Object r;
+            if (t.leaf != null) {                      // BDSL: resume the parked chain with its outcome
+                com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;
+                Object d = t.deliver;
+                t.leaf = null; t.deliver = null; t.parkedOn = null;
+                if (d == ABANDON) throw new BoundaryAbandoned();
+                r = continueBounced(leaf, d);
+            } else {
+                r = callWith(t.thunk, MezzeRecord.empty());
+            }
+            while (true) {
+                r = absorb(t, r);
+                if (r != SUSPENDED) { t.result = r; t.state = DONE; break; }
+                Object now = suspendWithoutCarrier(t);
+                if (now == null) { suspended = true; break; }
+                com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
+                t.leaf = null; t.parkedOn = null;
+                r = continueBounced(leaf, now);
+            }
         } catch (MachineClosed closed) {
             throw closed;
         } catch (Throwable e) {
@@ -665,7 +686,9 @@ public final class TaskMachine {
         Boundary b = t.owner;
         Carrier mine = t.carrier;
         t.carrier = null;
-        if (t.promise != null) {
+        if (suspended) {
+            // parked (or re-queued by a yield) holding its continuation, not this thread
+        } else if (t.promise != null) {
             if (t.state == DONE) t.promise.complete(t.result); else t.promise.fail(t.failure);
         } else if (t.state == FAILED && b.failure == null) {
             b.failure = t.failure;                     // the body's failure is the perform's, rethrown on the entry thread
@@ -684,6 +707,16 @@ public final class TaskMachine {
      * {@code cont.park} on the running task's carrier: hand the baton back with the request
      * and block until the driver delivers the outcome. Called from the `cont-park` root.
      */
+    /** `cont.park`: under BDSL suspension, on one of the machine's own carriers, the request is
+     *  RETURNED, and the op body's root and every propagating call site above it yield it to
+     *  {@link #execute}, which parks the task without holding a thread. Otherwise the carrier
+     *  blocks ({@link #park}). */
+    @TruffleBoundary
+    public Object parkOrSuspend(ParkRequest request) {
+        if (com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK && currentTask() != null) return request;
+        return park(request);
+    }
+
     @TruffleBoundary
     public Object park(ParkRequest request) {
         Task t = currentTask();
@@ -1176,6 +1209,82 @@ public final class TaskMachine {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    // ---------------------------------------------------------------- BDSL suspension
+
+    private static final Object SUSPENDED = new Object();
+
+    /** Walk a run's result: descend nested continuations to the leaf (a park), or hand completed
+     *  values outward through the suspended roots until the task's own result comes back. */
+    private static Object absorb(Task t, Object cur) {
+        while (true) {
+            if (cur instanceof com.oracle.truffle.api.bytecode.ContinuationResult cr) {
+                Object yielded = cr.getResult();
+                if (yielded instanceof com.oracle.truffle.api.bytecode.ContinuationResult) {
+                    t.frames.push(cr);
+                    cur = yielded;
+                    continue;
+                }
+                if (yielded instanceof ParkRequest pr) {
+                    t.leaf = cr;
+                    t.parkedOn = pr;
+                    return SUSPENDED;
+                }
+                throw new IllegalStateException("a root yielded neither a continuation nor a park request: " + yielded);
+            }
+            if (cur instanceof ParkRequest) {
+                throw new IllegalStateException("a park request reached a task's top without a suspended root");
+            }
+            if (t.frames.isEmpty()) return cur;
+            cur = continueBounced(t.frames.pop(), cur);
+        }
+    }
+
+    private static Object continueBounced(com.oracle.truffle.api.bytecode.ContinuationResult cr, Object value) {
+        try {
+            return cr.continueWith(value);
+        } catch (com.mezze.interpreter.nodes.function.TailCallException tce) {
+            return bounce(tce);   // a resumed root has no trampoline above it
+        }
+    }
+
+    /** Park {@code t} on {@code t.parkedOn} holding no thread. Returns the outcome when the wait
+     *  already holds (resume at once, no dispatch), else null: the task is queued or parked. */
+    private Object suspendWithoutCarrier(Task t) {
+        Boundary b = t.owner;
+        ParkRequest request = t.parkedOn;
+        boolean yield = isYield(request);
+        if (!yield) {
+            int now = readyIndex(request);
+            if (now >= 0) return parkReady(now);
+        }
+        t.turn = TURN_DRIVER;
+        t.parkEpoch++;
+        t.signalled = false;
+        t.waitOn = false;
+        if (yield) {
+            // The carrier machine's "woken at once": when nothing else can run, a yield is a no-op
+            // turn, and the only pick `drive` could make is this task. Wake whatever became ready
+            // first, so the others still get their turn.
+            if (b.drive == null && b.inbox.isEmpty()) {
+                wakeParked(b, t.carrier.es);
+                if (b.ready.isEmpty()) return parkReady(0);
+            }
+            t.deliver = parkReady(0);
+            t.state = RUNNABLE;
+            b.ready.addLast(t);
+            return null;
+        }
+        t.state = PARKED;
+        addParked(b, t, request);
+        int nowReady = readyIndex(request);
+        if (nowReady >= 0) {
+            removeParked(b, t);
+            t.state = RUNNING;
+            return parkReady(nowReady);
+        }
+        return null;
+    }
 
     private static Object callWithImpl(MezzeFunction fn, MezzeRecord arg) {
         Object[] cv = fn.getClosureValues();

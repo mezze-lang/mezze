@@ -7068,6 +7068,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * boxing elimination on and 98 ns with it compiled out). Routing the value through an
      * Object-typed operation keeps that slot generic, and boxing elimination everywhere else.
      */
+    /** BDSL suspension (MEZZE_BDSL_PARK=1): routes a call's result through an Object-typed
+     *  operation so the propagation slot stays generic under boxing elimination. */
+    @Operation
+    public static final class AsObject {
+        @Specialization
+        public static Object box(Object value) {
+            return value;
+        }
+    }
+
+    /** BDSL suspension: is this call's result a suspension to yield onward? */
+    @Operation
+    public static final class IsSuspension {
+        @Specialization
+        public static boolean doCheck(Object value) {
+            return value instanceof com.oracle.truffle.api.bytecode.ContinuationResult
+                || value instanceof com.mezze.interpreter.nodes.continuation.ParkRequest;
+        }
+    }
+
     /**
      * The perform BOUNDARY of a cont-capable handler. The operand is the body's THUNK
      * (its own root); the context's {@link

@@ -26,6 +26,26 @@
 > `setUncachedThreshold(0)` on every root — exactly its old BE-OFF number (98). The ~90 ns left above
 > the reproducer's 9 ns is that design's machine, not the tiering. A Truffle bug worth reporting upstream.
 
+> **PHASE 1 PROTOTYPE 2026-12-20 (`MEZZE_BDSL_PARK=1`, off by default).** A parked task holds its
+> chain of BDSL continuations instead of a carrier: call sites that may suspend get the
+> `IsSuspension`/`Yield` wrapper back, roots that may suspend skip the uncached tier, `cont.park` on a
+> carrier returns its request, and `TaskMachine.execute` absorbs the chain, frees the carrier and
+> resumes innermost-first later. Pure-Mezze chains only (a native between the park and the boundary is
+> not handled yet). Measured, same build, flag off / on:
+>
+> | | carrier | BDSL |
+> |---|---|---|
+> | yield_now (contloop 3, 2M) | 59 ns | 121 ns |
+> | park on true (contloop 4) | 48 ns | 112 ns |
+> | spawn+await (contloop 2) | 137 ns | 442 ns |
+> | spawn+park 10k live tasks (contscale) | 764 ms, 369 MB RSS | 210 ms, 336 MB |
+> | spawn+park 100k live tasks | 83 009 ms, 721 MB | 511 ms, 470 MB |
+> | spawn+park 1M live tasks | (hours: quadratic) | 2 513 ms, 1.6 GB |
+>
+> The scale rows are the point: no thread per parked task, so Truffle's thread registry walk is gone
+> (162x at 100k) and a parked task is ~1.3 KB, not 4-5 KB. The per-park cost is ~2x the carrier's: a
+> park resumes one `continueWith` per suspended root (two or three here), each an uncached call.
+
 **Status 2026-11-16: the design is settled and the mechanisms are measured.
 Nothing here waits on a number.** What remains is implementation, listed under
 *Phases*. The measurement record that produced this design is kept verbatim

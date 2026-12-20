@@ -2029,6 +2029,13 @@ public final class BytecodeCompiler {
         });
         RootNode inner = nodes.getNode(0);
         if (inner instanceof MezzeBytecodeRootNode mbr) mbr.maySuspend = ir.getMaySuspend();   // C4
+        // A root that may yield never runs on the UNCACHED tier: Truffle's uncached->cached transition
+        // re-tags only the EXECUTING frame, so a continuation suspended across it resumes with its loads
+        // quickened against untagged locals, a permanent deopt cycle (405 -> 99 ns a yield; see
+        // bench/repro/bdsl_yield_uncached).
+        if (BDSL_PARK && ir.getMaySuspend() && inner instanceof MezzeBytecodeRootNode mbr2) {
+            mbr2.getBytecodeNode().setUncachedThreshold(0);
+        }
         // PROBE: MEZZE_DUMP_BC=<substring> prints the emitted bytecode for any
         // function whose name contains the substring. The three self-tail tiers
         // choose between a fused Java loop, a direct while, and a flag-based
@@ -2565,7 +2572,56 @@ public final class BytecodeCompiler {
         // TAIL call needs none: the callee's continuation IS this frame's. The
         // perform op itself is wrapped the same way (a parking handler returns a
         // park request through it).
+        if (needsSuspendPropagation(node)) {
+            emitWithSuspendPropagation(() -> emitNodeBody(node, b, argCount, localMap), b);
+            return;
+        }
         emitNodeBody(node, b, argCount, localMap);
+    }
+
+    /** BDSL suspension, behind MEZZE_BDSL_PARK=1 while it is being rebuilt: a parked task is a
+     *  chain of BDSL continuations, not a blocked carrier. Read at run time (the lowering runs in
+     *  the process that executes). */
+    public static final boolean BDSL_PARK = "1".equals(System.getenv("MEZZE_BDSL_PARK"));
+
+    private static boolean needsSuspendPropagation(NodeIR node) {
+        if (!BDSL_PARK) return false;
+        if (node instanceof CallDirectIR c) return c.getMaySuspend() && !c.isTailCall();
+        if (node instanceof CallIndirectIR ci) return ci.getMaySuspend() && !ci.isTailCall();
+        if (node instanceof com.mezze.language.truffleir.CallIndirectScalarIR cs) return cs.getMaySuspend() && !cs.isTailCall();
+        if (node instanceof CallLocalIR cl) return cl.getMaySuspend() && !cl.isTailCall();
+        if (node instanceof DictMethodCallIR dm) return dm.getMaySuspend();
+        if (node instanceof PerformOpIR) return true;
+        return false;
+    }
+
+    /**
+     * {@code slot = <call>; if IsSuspension(slot) { slot = Yield(slot) }; slot}. The Yield's own
+     * value, what the machine hands back with {@code continueWith}, is the callee's FINAL result,
+     * so the expression around the call sees what it would have seen had nothing suspended. A
+     * statement {@code if}, not a value-carrying conditional (BUG 76: the ternary form, first-tier
+     * compiled, took the yield branch on a non-suspension).
+     */
+    private void emitWithSuspendPropagation(Runnable emitCall, MezzeBytecodeRootNodeGen.Builder b) {
+        b.beginBlock();
+        BytecodeLocal slot = b.createLocal();
+        b.beginStoreLocal(slot);
+        b.beginAsObject();
+        emitCall.run();
+        b.endAsObject();
+        b.endStoreLocal();
+        b.beginIfThen();
+        b.beginIsSuspension();
+        b.emitLoadLocal(slot);
+        b.endIsSuspension();
+        b.beginStoreLocal(slot);
+        b.beginYield();
+        b.emitLoadLocal(slot);
+        b.endYield();
+        b.endStoreLocal();
+        b.endIfThen();
+        b.emitLoadLocal(slot);
+        b.endBlock();
     }
 
     /** The emission of a node WITHOUT the suspension-propagation gate. */

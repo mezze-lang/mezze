@@ -119,7 +119,7 @@ public final class ContBinding {
                 }
                 // Blocks this carrier until the machine delivers the outcome; no continuation.
                 return com.mezze.interpreter.runtime.MezzeContext.get(this).taskMachine()   // node-based lookup: compiled, no slow path
-                    .park(new ParkRequest(rec.getField(on), rec.getField(set)));
+                    .parkOrSuspend(new ParkRequest(rec.getField(on), rec.getField(set)));
             }
         };
         RootCallTarget target = new MezzeRootNode(language, fd, body, "cont-park", 0, 1, new int[0]).getCallTarget();
