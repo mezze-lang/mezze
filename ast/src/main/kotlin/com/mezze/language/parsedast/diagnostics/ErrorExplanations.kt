@@ -516,8 +516,8 @@ fun ErrorCode.explain(): String = when (this) {
         "ordinary call that returns a `ParkOutcome`."
 
     ErrorCode.V0510_HANDLER_UNNECESSARY ->
-        "This handler is unnecessary because the effect is already handled " +
-        "by an enclosing handler."
+        "This handler can never fire: the `perform` body performs no effect. " +
+        "Move the effectful call inside the body, or remove the `perform`."
 
     ErrorCode.V0601_NON_EXHAUSTIVE_MATCH ->
         "This match expression doesn't cover all possible cases. " +

@@ -1,5 +1,15 @@
 # Continuations and swappable async
 
+> **Status 2026-12-20 — read this first.** What runs today is the CARRIER MACHINE
+> (`TaskMachine.java`, landed 2026-11-19): every task runs on a pooled virtual-thread
+> carrier, `cont.park` blocks that carrier, and no BDSL continuation is captured at run
+> time. Everything below that describes BDSL yields, call-site propagation (C2–C4), V0513
+> or "BDSL cont is the core, Loom on top" (Phase C, ~:660–1530, and :1531–1810) is the
+> design that the carrier machine REPLACED, kept as the measurement record. It is also the
+> design the next step returns to (feat/better-continuations: suspension without a thread,
+> so a parked task does not enter Truffle's per-context thread registry). `WaitSet`
+> (`cont.park`'s `set`) is accepted but not yet read by the machine.
+
 **Status 2026-11-16: the design is settled and the mechanisms are measured.
 Nothing here waits on a number.** What remains is implementation, listed under
 *Phases*. The measurement record that produced this design is kept verbatim

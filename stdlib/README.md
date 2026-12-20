@@ -20,14 +20,16 @@ stdlib/std/
 │   └── set.mz
 ├── math/              # Mathematical functions
 │   ├── core.mz
-│   ├── trig.mz
-│   └── random.mz
-└── effects/           # Algebraic effects
+│   └── trig.mz
+└── effects/           # Algebraic effects (one file per effect)
     ├── log.mz
     ├── filesystem.mz
     ├── time.mz
     ├── random.mz
-    └── environment.mz
+    ├── env.mz
+    ├── exception.mz
+    ├── async.mz        # plus async/ (latch, channels, …)
+    └── …
 ```
 
 ## Module Reference
@@ -103,40 +105,6 @@ use std::frac
 
 let half = frac::create { num = 1, denom = 2 }
 let sum = frac::add { l = half, r = half }  # 1/1
-```
-
-### Generators
-
-**`std::effects::generator`** - Continuation-based generators with associated types
-```mezze
-use std::effects::generator::{Generator, Yieldable, next, to_list}
-
-# Define a generator using the Generator effect
-let fib_gen = { n: Int } -> perform Yieldable in do
-    let value = if n == 0 then 0
-                else if n == 1 then 1
-                else n  # Simplified for example
-    Generator.yield { value = value }
-
-# Use next to extract values
-let main = {} -> do
-    let g = fib_gen { n = 5 }
-    let result = next { gen = g }
-    match result.value is
-        Some { val } -> val
-        None -> 0
-
-# Or use to_list to consume the generator
-let main2 = {} -> do
-    let g = fib_gen { n = 7 }
-    to_list { gen = g }  # [13]
-```
-
-**Key Features:**
-- Built on algebraic effects and delimited continuations
-- Type-safe with associated types: `effect Generator having 'item`
-- Composable with other effects (Log, FileSystem, etc.)
-- Supports map, filter, zip operations for generator transformations
 ```
 
 ### Collections (`std::collections`)
@@ -268,18 +236,16 @@ let test = {} ->
     perform SeededRandom { seed = 42 } in program {}
 ```
 
-**`std::effects::environment`** - Environment and system info
+**`std::effects::env`** - Environment variables
 ```mezze
-use std::effects::environment::{Environment, SystemEnvironment}
+use std::effects::env::{ SystemEnv, MockEnv, lookup }
 
-let program = {} -> do
-    let home = Environment.get_env { name = "HOME" }
-    let cwd = Environment.current_dir { }
-    let os = Environment.os_name { }
-    { home = home, cwd = cwd, os = os }
+let program = {} -> lookup { name = "HOME" }
 
-let main = {} ->
-    perform SystemEnvironment in program {}
+let main = {} -> perform SystemEnv in program {}
+
+# MockEnv for tests
+let test = {} -> perform MockEnv { vars = [{ k = "HOME", v = "/tmp" }] } in program {}
 ```
 
 ## Import Styles
@@ -325,16 +291,15 @@ arr::map { xs = [1, 2, 3], f = { x } -> x * 2 }
 ### Math
 - `std::math::core` - Core math (sqrt, pow, ln, exp, etc.)
 - `std::math::trig` - Trigonometry (sin, cos, tan, etc.)
-- `std::math::random` - Math random utilities
 
 ### Effects
 - `std::effects::log` - Logging (Console, QuietConsole)
 - `std::effects::filesystem` - Files (LocalFileSystem, MemoryFileSystem + MemoryDisk)
 - `std::effects::time` - Time (SystemTime, MockTime)
 - `std::effects::random` - Random (SystemRandom, SeededRandom)
-- `std::effects::environment` - Environment (SystemEnvironment, MockEnvironment)
-- `std::effects::generator` - Continuation-based generators (Yieldable)
-- `std::effects::continuation` - Delimited continuations (Delimited)
+- `std::effects::env` - Environment variables (SystemEnv, MockEnv)
+- `std::effects::exception` - Typed exceptions (ExceptionToResult, ExceptionToOption, CrashException)
+- `std::effects::async` - Tasks and waiting (CoopAsync, LoomAsync, OSThreadAsync)
 
 ## Testing Patterns
 

@@ -296,11 +296,14 @@ error[V0502]: Top-level `x` performs an effect at module-load time.
 The top level is for definitions. Effectful code must run inside a function.
 -->
 
-**The entry point must handle what it uses.** The runtime supplies the ambient
-effects. An effect you declared yourself, left unhandled on the entry's arrow,
-is a compile error rather than a surprise at run time:
+**The entry point must handle what it uses.** Nothing is supplied for you, not
+even `Console`: every effect the entry performs, the stdlib's and your own,
+needs a `perform <Performer> in …` inside it. An effect left unhandled on the
+entry's arrow is a compile error rather than a surprise at run time:
 
 <!--mezze-error
-Entry 'main' performs Audit, but nothing discharges it. The entry has no
-enclosing handler, so it leaks at runtime.
+error[V0514]: Entry 'main' leaves Audit unhandled — the entry is the top of the
+program, so no caller can handle it, and it would leak at run time as a suspended
+value instead of a result. Handle every effect inside the entry: wrap its body in
+`perform <Performer> in …`
 -->

@@ -23,8 +23,9 @@ import java.util.concurrent.locks.LockSupport;
  *
  * <h2>A suspended task is a parked carrier</h2>
  *
- * Each task runs on its own CARRIER, a virtual thread entered into the context through
- * {@code Env.newTruffleThreadBuilder}. Exactly one carrier runs at a time: the DRIVER (the
+ * Each task runs on its own CARRIER, a plain virtual thread that enters the context itself
+ * (see {@link Carrier}: not {@code Env.newTruffleThreadBuilder}, whose per-thread check walks
+ * every live thread). Exactly one carrier runs at a time: the DRIVER (the
  * thread that entered the perform) hands a task the baton, parks until the task hands it
  * back — because it parked ({@code cont.park}) or finished — and then picks the next
  * runnable task. {@code cont.park} is therefore a plain blocking call on the carrier, with
