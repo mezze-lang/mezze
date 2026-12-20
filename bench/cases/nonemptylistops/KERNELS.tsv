@@ -1,0 +1,28 @@
+1	all	{ xs: NonEmptyList 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+2	any	{ xs: NonEmptyList 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+3	append	{ xs: NonEmptyList 'a, ys: NonEmptyList 'a } -> NonEmptyList 'a
+4	append_list	{ xs: NonEmptyList 'a, ys: List 'a } -> NonEmptyList 'a
+5	cons	{ x: 'a, xs: NonEmptyList 'a } -> NonEmptyList 'a
+6	contains	{ xs: NonEmptyList 'a, x: 'a } with Eq 'a -> Bool
+7	fold_left	{ xs: NonEmptyList 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> 'acc <...>
+8	fold_right	{ xs: NonEmptyList 'a, init: 'acc, f: { x: 'a, acc: 'acc } -> 'acc <...> } -> 'acc <...>
+9	from_head_tail	{ head: 'a, tail: List 'a } -> NonEmptyList 'a
+10	from_list	{ xs: List 'a } -> Option (NonEmptyList 'a)
+11	from_seq	{ xs: ['a] } -> Option (NonEmptyList 'a)
+12	get	{ xs: NonEmptyList 'a, index: Int } -> Option 'a
+13	head	{ xs: NonEmptyList 'a } -> 'a
+14	intersperse	{ xs: NonEmptyList 'a, sep: 'a } -> NonEmptyList 'a
+15	last	{ xs: NonEmptyList 'a } -> 'a
+16	map	{ xs: NonEmptyList 'a, f: { x: 'a } -> 'b <...> } -> NonEmptyList 'b <...>
+17	prepend_list	{ xs: List 'a, y: 'a } -> NonEmptyList 'a
+18	reduce	{ xs: NonEmptyList 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> 'a <...>
+19	reverse	{ xs: NonEmptyList 'a } -> NonEmptyList 'a
+20	singleton	{ x: 'a } -> NonEmptyList 'a
+21	size	{ xs: NonEmptyList 'a } -> Int
+22	sort	{ xs: NonEmptyList 'a } with Ord 'a -> NonEmptyList 'a
+23	sort_by	{ xs: NonEmptyList 'a, cmp: { l: 'a, r: 'a } -> Bool <...> } -> NonEmptyList 'a <...>
+24	sum	{ xs: NonEmptyList Int } -> Int
+25	tail	{ xs: NonEmptyList 'a } -> List 'a
+26	to_list	{ xs: NonEmptyList 'a } -> List 'a
+27	to_seq	{ xs: NonEmptyList 'a } -> ['a]
+28	zip	{ xs: NonEmptyList 'a, ys: NonEmptyList 'b } -> NonEmptyList { fst: 'a, snd: 'b }

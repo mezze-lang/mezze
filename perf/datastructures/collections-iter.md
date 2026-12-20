@@ -4,47 +4,47 @@
 
 # iter
 
-`std::collections::iter` · 31 operations · 16 with a bench row · 14 with a number · point floor `iter::fold` = 65 ps
+`std::collections::iter` · 31 operations · 28 with a bench row · 21 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 94 |  |  | 1.4x | scsink |
-| `any` | 74 |  |  | 1.1x | scsink |
-| `chain` | 540 |  |  | 8.3x | iter_perf_compare:12 |
-| `count` | 120 |  |  | 1.8x | iter_perf_compare:4 |
+| `all` | 94 |  |  | — | scsink |
+| `any` | 74 |  |  | — | scsink |
+| `chain` | 883 | 20000 | 0 | — | iterops:3 |
+| `count` | 120 |  |  | — | iter_perf_compare:4 |
 | `cursor` | **UNMEASURED** | | | | |
 | `cursor_next` | **UNMEASURED** | | | | |
-| `drop` | **UNMEASURED** | | | | |
-| `drop_while` | **UNMEASURED** | | | | |
-| `empty` | **UNMEASURED** | | | | |
-| `enumerate` | 654 |  |  | 10.1x | iter_perf_compare:13 |
-| `filter` | 131 |  |  | 2.0x | iter_perf_compare:2 |
-| `find` | 75 |  |  | 1.2x | scsink |
-| `first` | **UNMEASURED** | | | | |
-| `flat_map` | 494 |  |  | 7.6x | iter_perf_compare:10 |
-| `fold` | 65 |  |  | 1.0x | iter_perf_compare:1 |
+| `drop` | 657 | 20000 | 0 | — | iterops:5 |
+| `drop_while` | 4 656 | 20000 | 0 | — | iterops:6 |
+| `empty` | — | | | | called in iterops, no number |
+| `enumerate` | 11 767 | 20000 | 0 | — | iterops:8 |
+| `filter` | 8 499 | 20000 | 0 | — | iterops:9 |
+| `find` | 75 |  |  | — | scsink |
+| `first` | — | | | | called in iterops, no number |
+| `flat_map` | 494 |  |  | — | iter_perf_compare:10 |
+| `fold` | 2 898 | 20000 | 0 | — | iterops:12 |
 | `for_each` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, contloop, contsurface, dequeops, iterremit, listops, mapops, seqops, sorted_mapops, no number |
-| `last` | **UNMEASURED** | | | | |
-| `map` | 133 |  |  | 2.0x | iter_perf_compare:22 |
-| `once` | **UNMEASURED** | | | | |
-| `range` | 65 |  |  | 1.0x | iter_perf_compare:1 |
-| `range_step` | **UNMEASURED** | | | | |
-| `reduce` | 89 |  |  | 1.4x | iter_perf_compare:9 |
-| `sum` | **UNMEASURED** | | | | |
-| `take` | **UNMEASURED** | | | | |
-| `take_while` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 1 719 |  |  | 26.4x | iter_perf_compare:5 |
+| `from_list` | 3 170 | 20000 | 0 | — | iterops:13 |
+| `from_seq` | — | | | | called in collfold, contloop, contsurface, dequeops, iterops, iterremit, listops, mapops, seqops, sorted_mapops, no number |
+| `last` | 1 792 | 20000 | 0 | — | iterops:15 |
+| `map` | 8 080 | 20000 | 0 | — | iterops:16 |
+| `once` | — | | | | called in iterops, no number |
+| `range` | 212 | 20000 | 0 | — | iterops:18 |
+| `range_step` | — | | | | called in iterops, no number |
+| `reduce` | 11 367 | 20000 | 0 | — | iterops:20 |
+| `sum` | 2 558 | 20000 | 0 | — | iterops:21 |
+| `take` | 264 | 20000 | 0 | — | iterops:22 |
+| `take_while` | — | | | | called in iterops, no number |
+| `to_list` | 9 760 | 20000 | 0 | — | iterops:24 |
+| `to_seq` | 6 285 | 20000 | 0 | — | iterops:25 |
 | `unfold` | — | | | | called in iterremit, recfields, no number |
-| `zip` | 754 |  |  | 11.6x | iter_perf_compare:11 |
+| `zip` | 11 499 | 20000 | 0 | — | iterops:26 |
 
-## Unmeasured (15 of 31)
+## Unmeasured (3 of 31)
 
-`cursor`, `cursor_next`, `drop`, `drop_while`, `empty`, `first`, `for_each`, `from_list`, `last`, `once`, `range_step`, `sum`, `take`, `take_while`, `to_list`
+`cursor`, `cursor_next`, `for_each`
 
-## Rows that bind to no declared op (4)
+## Rows that bind to no declared op (26)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -52,7 +52,29 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `iter::any_200` | 218 | iterops:2 |
+| `iter::chain_200` | 1 105 | iterops:3 |
+| `iter::drop_200` | 802 | iterops:5 |
+| `iter::drop_while_200` | 1 979 | iterops:6 |
+| `iter::enumerate_200` | 11 399 | iterops:8 |
+| `iter::filter_200` | 8 618 | iterops:9 |
+| `iter::find_200` | 212 | iterops:10 |
+| `iter::fold_200` | 2 692 | iterops:12 |
 | `iter::fold_cmp_sum_range_no_mod` | 528 | collfold:27 |
 | `iter::fold_cond_sum_range` | 675 | collfold:26 |
 | `iter::fold_cond_sum_range_mod2` | 660 | collfold:26 |
 | `iter::fold_max_range` | 457 | collfold:24 |
+| `iter::from_list_200` | 1 938 | iterops:13 |
+| `iter::from_seq_200` | 142 | iterops:14 |
+| `iter::last_200` | 1 371 | iterops:15 |
+| `iter::map_200` | 8 214 | iterops:16 |
+| `iter::once_200` | 125 | iterops:17 |
+| `iter::range_200` | 252 | iterops:18 |
+| `iter::range_step_200` | 240 | iterops:19 |
+| `iter::reduce_200` | 11 632 | iterops:20 |
+| `iter::sum_200` | 2 439 | iterops:21 |
+| `iter::take_200` | 442 | iterops:22 |
+| `iter::take_while_200` | 310 | iterops:23 |
+| `iter::to_list_200` | 7 830 | iterops:24 |
+| `iter::to_seq_200` | 5 986 | iterops:25 |
+| `iter::zip_200` | 1 879 | iterops:26 |

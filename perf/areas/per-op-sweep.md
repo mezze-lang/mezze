@@ -142,3 +142,13 @@ in-order survivor through the comparator. Now one bulk build (`MezzeSet.fromElem
 with many elements is one union. At 20 000: seq to_set 99 886 -> 34 407, deque to_set 83 887 ->
 32 847, seq to_sorted_set 39 191 -> 10 761, deque to_sorted_set 21 793 -> 9 320 ps an element.
 `SetBulkBuildTest` checks all ten against Kotlin.
+
+## iter, bytes, nonemptylist, str — 2026-12-20
+
+The generator now builds `Iter`, `Bytes`, `NonEmptyList` and `Str` arguments (and handles
+modules outside `collections/`), so these four could be swept: 107 operations. Nothing
+structural. `iter::zip` looked quadratic (1 879 -> 11 499 from 200 to 20 000) and is not:
+3 732 at 200 000 — its cost follows the JIT/allocation regime, not n. `repeat` (bytes, str)
+is n^2 by construction in the generated kernel. Note for later: regenerating an already-swept
+case RENUMBERS its kernels when new operations become coverable, which would detach its ledger
+rows — those cases are re-swept deliberately, with fresh rows, not regenerated in place.

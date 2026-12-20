@@ -1,0 +1,29 @@
+1	char_at	{ s: Str, i: Int } -> Option Char
+2	chars	{ s: Str } -> [Char]
+3	concat	{ l: Str, r: Str } -> Str
+4	contains	{ s: Str, substring: Str } -> Bool
+5	ends_with	{ s: Str, suffix: Str } -> Bool
+6	glob_match	{ pattern: Str, s: Str } -> Bool
+7	index_of	{ s: Str, sub: Str } -> Option Int
+8	is_empty	{ s: Str } -> Bool
+9	join	{ strings: [Str], separator: Str } -> Str
+10	last_index_of	{ s: Str, sub: Str } -> Option Int
+11	lines	{ s: Str } -> [Str]
+12	repeat	{ s: Str, n: Int } -> Str
+13	replace	{ s: Str, old: Str, new: Str } -> Str
+14	replace_all	{ s: Str, old: Str, new: Str } -> Str
+15	reverse	{ s: Str } -> Str
+16	size	{ s: Str } -> Int
+17	split	{ s: Str, delimiter: Str } -> [Str]
+18	starts_with	{ s: Str, prefix: Str } -> Bool
+19	substring	{ s: Str, start: Int, end: Int } -> Str
+20	to_camel_case	{ s: Str } -> Str
+21	to_kebab_case	{ s: Str } -> Str
+22	to_lower	{ s: Str } -> Str
+23	to_screaming_snake_case	{ s: Str } -> Str
+24	to_snake_case	{ s: Str } -> Str
+25	to_upper	{ s: Str } -> Str
+26	trim	{ s: Str } -> Str
+27	trim_end	{ s: Str } -> Str
+28	trim_start	{ s: Str } -> Str
+29	words	{ s: Str } -> [Str]

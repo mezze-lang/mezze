@@ -84,7 +84,7 @@
 | `rotate_right` | 9 143 | 20000 | 0 | — | listops:71 |
 | `scan` | 17 258 | 20000 | 0 | — | listops:72 |
 | `singleton` | 12 166 |  |  | — | listsurface |
-| `size` | — | | | | called in dequeops, ds_matrix, list_fusion, list_ops_compare, list_perf, listops, mapops, mapsurface, seq_reconstruct, seqops, setops, sorted_mapops, sorted_setops, no number |
+| `size` | — | | | | called in dequeops, ds_matrix, iterops, list_fusion, list_ops_compare, list_perf, listops, mapops, mapsurface, nonemptylistops, seq_reconstruct, seqops, setops, sorted_mapops, sorted_setops, no number |
 | `slice` | 4 108 | 20000 | 0 | — | listops:75 |
 | `sliding` | — | | | | called in listops, no number |
 | `sort` | 9 573 | 20000 | 0 | — | listops:77 |

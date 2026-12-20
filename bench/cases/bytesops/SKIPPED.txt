@@ -1,0 +1,2 @@
+concat_all	argument bs: [Bytes]
+to_str	result Result Str Str

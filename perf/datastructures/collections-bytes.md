@@ -4,37 +4,65 @@
 
 # bytes
 
-`std::collections::bytes` · 26 operations · 16 with a bench row · 13 with a number · point floor `bytes::size` = 416 ps · walk floor `bytes::concat` = 40 ps/elem
+`std::collections::bytes` · 26 operations · 24 with a bench row · 18 with a number · point floor `bytes::size` = 416 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `concat` | 83 335 | 2048 | 40 | 1.0x walk | bytesurface:7 |
+| `concat` | 102 | 20000 | 0 | — | bytesops:1 |
 | `concat_all` | **UNMEASURED** | | | | |
-| `contains` | **UNMEASURED** | | | | |
-| `drop` | — | | | | called in fuseall, no number |
-| `empty` | **UNMEASURED** | | | | |
-| `ends_with` | **UNMEASURED** | | | | |
-| `equals` | **UNMEASURED** | | | | |
-| `fold` | 155 503 | 1024 | 151 | 3.8x walk | bytesurface:8 |
-| `from_base64` | **UNMEASURED** | | | | |
-| `from_hex` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in allocsurface, buffersurface, bytesurface, fuseall, mutabi, no number |
-| `from_str` | — | | | | called in http-work-route, no number |
+| `contains` | 207 | 20000 | 0 | — | bytesops:2 |
+| `drop` | — | | | | called in bytesops, fuseall, no number |
+| `empty` | — | | | | called in bytesops, no number |
+| `ends_with` | 467 | 20000 | 0 | — | bytesops:5 |
+| `equals` | — | | | | called in bytesops, no number |
+| `fold` | 9 572 | 20000 | 0 | — | bytesops:7 |
+| `from_base64` | — | | | | called in bytesops, no number |
+| `from_hex` | 812 | 20000 | 0 | — | bytesops:9 |
+| `from_seq` | 3 111 | 20000 | 0 | — | bytesops:10 |
+| `from_str` | — | | | | called in bytesops, http-work-route, no number |
 | `get` | 9 638 |  |  | 23.2x | bytesurface:3 |
-| `index_of` | 217 562 | 1024 | 212 | 5.3x walk | bytesurface:5 |
+| `index_of` | 210 | 20000 | 0 | — | bytesops:13 |
 | `is_empty` | 311 |  |  | 0.7x | bytesurface:2 |
-| `map` | 265 517 | 1024 | 259 | 6.5x walk | bytesurface:9 |
-| `repeat` | **UNMEASURED** | | | | |
-| `reverse` | 313 201 | 1024 | 305 | 7.6x walk | bytesurface:13 |
+| `map` | 259 | 20000 | 0 | — | bytesops:15 |
+| `repeat` | 911 646 | 20000 | 45 | — | bytesops:16 |
+| `reverse` | 375 | 20000 | 0 | — | bytesops:17 |
 | `size` | 416 |  |  | 1.0x | bytesurface:1 |
-| `slice` | 28 877 | 512 | 56 | 1.4x walk | bytesurface:6 |
-| `starts_with` | 6 142 | 4 | 1 535 | 38.4x walk | bytesurface:4 |
-| `take` | **UNMEASURED** | | | | |
-| `to_base64` | 230 390 | 1024 | 224 | 5.6x walk | bytesurface:11 |
-| `to_hex` | 941 533 | 1024 | 919 | 23.0x walk | bytesurface:10 |
-| `to_seq` | 389 643 | 1024 | 380 | 9.5x walk | bytesurface:12 |
+| `slice` | 28 877 | 512 | 56 | — | bytesurface:6 |
+| `starts_with` | 211 | 20000 | 0 | — | bytesops:20 |
+| `take` | — | | | | called in bytesops, no number |
+| `to_base64` | 139 | 20000 | 0 | — | bytesops:22 |
+| `to_hex` | 1 081 | 20000 | 0 | — | bytesops:23 |
+| `to_seq` | 459 | 20000 | 0 | — | bytesops:24 |
 | `to_str` | **UNMEASURED** | | | | |
 
-## Unmeasured (10 of 26)
+## Unmeasured (2 of 26)
 
-`concat_all`, `contains`, `empty`, `ends_with`, `equals`, `from_base64`, `from_hex`, `repeat`, `take`, `to_str`
+`concat_all`, `to_str`
+
+## Rows that bind to no declared op (19)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `bytes::concat_200` | 177 | bytesops:1 |
+| `bytes::contains_200` | 267 | bytesops:2 |
+| `bytes::drop_200` | 146 | bytesops:3 |
+| `bytes::ends_with_200` | 479 | bytesops:5 |
+| `bytes::fold_200` | 9 279 | bytesops:7 |
+| `bytes::from_base64_200` | 216 | bytesops:8 |
+| `bytes::from_hex_200` | 866 | bytesops:9 |
+| `bytes::from_seq_200` | 1 768 | bytesops:10 |
+| `bytes::from_str_200` | 118 | bytesops:11 |
+| `bytes::index_of_200` | 301 | bytesops:13 |
+| `bytes::map_200` | 336 | bytesops:15 |
+| `bytes::repeat_200` | 6 487 | bytesops:16 |
+| `bytes::reverse_200` | 353 | bytesops:17 |
+| `bytes::starts_with_200` | 279 | bytesops:20 |
+| `bytes::take_200` | 179 | bytesops:21 |
+| `bytes::to_base64_200` | 287 | bytesops:22 |
+| `bytes::to_hex_200` | 1 115 | bytesops:23 |
+| `bytes::to_seq_200` | 537 | bytesops:24 |
+| `bytes::walk_floor_fold` | 55 | bytesops:0 |

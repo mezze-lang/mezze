@@ -4,48 +4,48 @@
 
 # str
 
-`std::str` · 32 operations · 10 with a bench row · 6 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 29 with a bench row · 18 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `char_at` | 2 451 |  |  | 4.8x | surface:25 |
-| `chars` | **UNMEASURED** | | | | |
+| `chars` | 4 998 | 20000 | 0 | — | strops:2 |
 | `concat` | 22 747 |  |  | 44.7x | surface:2 SVM |
 | `contains` | 5 388 |  |  | 10.6x | surface:3 |
-| `ends_with` | **UNMEASURED** | | | | |
-| `glob_match` | **UNMEASURED** | | | | |
-| `index_of` | — | | | | called in polyglot_interop, polyglot_jvm, no number |
-| `is_empty` | **UNMEASURED** | | | | |
-| `join` | — | | | | called in codec-decode, polyglot_seq_crossing, no number |
-| `last_index_of` | **UNMEASURED** | | | | |
-| `lines` | **UNMEASURED** | | | | |
+| `ends_with` | — | | | | called in strops, no number |
+| `glob_match` | — | | | | called in strops, no number |
+| `index_of` | — | | | | called in polyglot_interop, polyglot_jvm, strops, no number |
+| `is_empty` | — | | | | called in strops, no number |
+| `join` | 10 949 | 20000 | 0 | — | strops:9 |
+| `last_index_of` | — | | | | called in strops, no number |
+| `lines` | — | | | | called in strops, no number |
 | `pad_left` | **UNMEASURED** | | | | |
 | `pad_right` | **UNMEASURED** | | | | |
-| `repeat` | — | | | | called in buffersurface, no number |
-| `replace` | **UNMEASURED** | | | | |
-| `replace_all` | **UNMEASURED** | | | | |
-| `reverse` | **UNMEASURED** | | | | |
+| `repeat` | 741 155 | 20000 | 37 | — | strops:12 |
+| `replace` | 103 | 20000 | 0 | — | strops:13 |
+| `replace_all` | 3 461 | 20000 | 0 | — | strops:14 |
+| `reverse` | 320 | 20000 | 0 | — | strops:15 |
 | `size` | 509 |  |  | 1.0x | surface:1 SVM |
-| `split` | 162 159 |  |  | 318.6x | surface:5 |
-| `starts_with` | **UNMEASURED** | | | | |
-| `substring` | — | | | | called in allocsurface, no number |
-| `to_camel_case` | **UNMEASURED** | | | | |
-| `to_kebab_case` | **UNMEASURED** | | | | |
-| `to_lower` | **UNMEASURED** | | | | |
-| `to_screaming_snake_case` | **UNMEASURED** | | | | |
-| `to_snake_case` | **UNMEASURED** | | | | |
+| `split` | 4 344 | 20000 | 0 | — | strops:17 |
+| `starts_with` | — | | | | called in strops, no number |
+| `substring` | — | | | | called in allocsurface, strops, no number |
+| `to_camel_case` | 2 150 | 20000 | 0 | — | strops:20 |
+| `to_kebab_case` | 3 617 | 20000 | 0 | — | strops:21 |
+| `to_lower` | 208 | 20000 | 0 | — | strops:22 |
+| `to_screaming_snake_case` | 4 705 | 20000 | 0 | — | strops:23 |
+| `to_snake_case` | 3 585 | 20000 | 0 | — | strops:24 |
 | `to_str` | **UNMEASURED** | | | | |
-| `to_upper` | 54 934 |  |  | 107.9x | surface:4 |
-| `trim` | **UNMEASURED** | | | | |
-| `trim_end` | **UNMEASURED** | | | | |
-| `trim_start` | **UNMEASURED** | | | | |
-| `words` | **UNMEASURED** | | | | |
+| `to_upper` | 1 001 | 20000 | 0 | — | strops:25 |
+| `trim` | — | | | | called in strops, no number |
+| `trim_end` | — | | | | called in strops, no number |
+| `trim_start` | — | | | | called in strops, no number |
+| `words` | 1 124 | 20000 | 0 | — | strops:29 |
 
-## Unmeasured (22 of 32)
+## Unmeasured (3 of 32)
 
-`chars`, `ends_with`, `glob_match`, `is_empty`, `last_index_of`, `lines`, `pad_left`, `pad_right`, `replace`, `replace_all`, `reverse`, `starts_with`, `to_camel_case`, `to_kebab_case`, `to_lower`, `to_screaming_snake_case`, `to_snake_case`, `to_str`, `trim`, `trim_end`, `trim_start`, `words`
+`pad_left`, `pad_right`, `to_str`
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (20)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -53,5 +53,23 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `str::chars_200` | 3 076 | strops:2 |
+| `str::contains_200` | 78 | strops:4 |
 | `str::eq` | 3 416 | surface:26 |
+| `str::glob_match_200` | 423 | strops:6 |
+| `str::join_200` | 11 644 | strops:9 |
+| `str::lines_200` | 115 | strops:11 |
 | `str::lt_ord` | 7 009 | surface:29 |
+| `str::repeat_200` | 4 322 | strops:12 |
+| `str::replace_200` | 261 | strops:13 |
+| `str::replace_all_200` | 2 860 | strops:14 |
+| `str::reverse_200` | 397 | strops:15 |
+| `str::split_200` | 4 091 | strops:17 |
+| `str::to_camel_case_200` | 3 514 | strops:20 |
+| `str::to_kebab_case_200` | 3 665 | strops:21 |
+| `str::to_lower_200` | 279 | strops:22 |
+| `str::to_screaming_snake_case_200` | 4 713 | strops:23 |
+| `str::to_snake_case_200` | 3 752 | strops:24 |
+| `str::to_upper_200` | 1 069 | strops:25 |
+| `str::walk_floor_fold_200` | 124 | strops:0 |
+| `str::words_200` | 1 529 | strops:29 |
