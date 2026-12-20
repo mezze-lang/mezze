@@ -2830,3 +2830,5 @@ str	to_screaming_snake_case_200	4713	60000	200	strops:23	2026-12-20
 str	to_snake_case_200	3752	360000	200	strops:24	2026-12-20
 str	to_upper_200	1069	360000	200	strops:25	2026-12-20
 str	words_200	1529	360000	200	strops:29	2026-12-20
+seq	ends_with_zipped_scan_before	21509	100	20000	seqops:23	2026-12-20
+seq	ends_with_zipped_scan	1412	100	20000	seqops:23	2026-12-20

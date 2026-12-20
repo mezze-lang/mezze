@@ -814,11 +814,12 @@ object ChainCanonicalizer {
         if (node !is CallNativeIR || node.isScalarABI) return null
         val isEquals = node.name == NativeHofNames.native(NativeHofNames.SEQ, "equals")
         val isStartsWith = node.name == NativeHofNames.native(NativeHofNames.SEQ, "starts_with")
-        if (!isEquals && !isStartsWith) return null
+        val isEndsWith = node.name == NativeHofNames.native(NativeHofNames.SEQ, "ends_with")
+        if (!isEquals && !isStartsWith && !isEndsWith) return null
         val mr = node.arg as? MakeRecordIR ?: return null
         fun field(name: String) = mr.fields.firstOrNull { it.name == name }?.value
         val whole = field(if (isEquals) "l" else NativeHofNames.XS) ?: return null
-        val other = field(if (isEquals) "r" else "prefix") ?: return null
+        val other = field(if (isEquals) "r" else if (isStartsWith) "prefix" else "suffix") ?: return null
         val eq = field("eq") as? MakeLambdaIR ?: return null
         val fn = allFunctions[eq.functionHash] ?: return null
         if (fn.paramSlots.size != 2 || fn.paramNames.toSet() != setOf("a", "b")) return null
@@ -832,9 +833,25 @@ object ChainCanonicalizer {
             producesKind = null, ownerKind = NativeHofNames.ownerOf(sizeName), opKind = NativeHofNames.opOf(sizeName),
         )
         val sizesFit = if (isEquals) InlineBinaryOpIR(InlineOp.EQ, size(whole), size(other), node.src)
+                       // starts_with and ends_with: the other side may not be longer.
                        else InlineBinaryOpIR(InlineOp.LE, size(other), size(whole), node.src)
+        // ends_with: the same scan over the tail of `whole` that is as long as the suffix —
+        // `drop` is an O(1) view, which the fused loop reads in place. (2026-12-20: the
+        // native was ~16 700 ps an element, like equals / starts_with before this rewrite.)
+        val scanned = if (!isEndsWith) whole else {
+            val dropName = NativeHofNames.native(NativeHofNames.SEQ, "drop")
+            CallNativeIR(
+                name = dropName,
+                arg = MakeRecordIR(listOf(
+                    FieldIR(NativeHofNames.XS, whole),
+                    FieldIR("n", InlineBinaryOpIR(InlineOp.SUB, size(whole), size(other), node.src)),
+                ), node.src),
+                src = node.src, producesKind = CollectionKind.SEQ,
+                ownerKind = NativeHofNames.ownerOf(dropName), opKind = NativeHofNames.opOf(dropName),
+            )
+        }
         val scan = FusedChainIR(
-            source = SourceIR.RawSeq(whole),
+            source = SourceIR.RawSeq(scanned),
             stages = listOf(StageIR.Zip(SourceIR.RawSeq(other))),
             sink = SinkIR.All(eq),
             src = node.src,

@@ -439,3 +439,9 @@ it was compared with was fused with the RANGE through its `let` and computed its
 without touching memory. The real comparand is a sum over a `long[]` that is not in cache.
 What changed: `seq::sum` reads a slice in place instead of copying it first (`SeqSumTest`).
 Found on the way: `seq::sum` wraps on overflow where `+` traps — known-bugs B-22, open.
+
+**`seq::ends_with` joins the zipped scan (2026-12-20).** The suffix is compared against
+`drop(xs, size xs - size suffix)` — an O(1) view that the fused loop reads in place — zipped,
+under an `all` sink, after the same size guard: 21 509 -> 1 412 ps an element at 20 000
+(`seqops` k23). A built probe checks the route and six answers (tail, off by one, longer,
+empty, itself, first-of-tail differs); `SeqPairScanTest` checks the values on the native path.
