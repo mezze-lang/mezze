@@ -8601,6 +8601,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             return singleton;
         }
 
+        /** `cont`: a per-language singleton record, so a compilation constant. */
+        @Specialization(guards = {"isContKind(name)"}, excludeForUncached = true)
+        public static Object doCont(
+                String name,
+                @Cached("contRecordConstant()") Object rec) {
+            return rec;
+        }
+
+        static boolean isContKind(String name) {
+            return com.mezze.language.ast.EffectBindingKind.Companion.fromName(name)
+                == com.mezze.language.ast.EffectBindingKind.CONT;
+        }
+
+        static Object contRecordConstant() {
+            return com.mezze.interpreter.nodes.continuation.ContBinding.contRecord();
+        }
+
         /**
          * Fallback: handler chain unstable or SCOPE binding. Delegates
          * to the full EffectBindingNode which crosses @TruffleBoundary

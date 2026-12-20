@@ -651,6 +651,7 @@ public final class TaskMachine {
         Carrier me = t.carrier;
         HandlerChainRegistry.EffectState es = me.es;
         me.current = t;
+        es.currentTask = t;
         Object[] prev = HandlerChainRegistry.installTaskChain(es, t.chain);
         Object prevScope = HandlerChainRegistry.installScopeVar(es, t.scope);
         boolean suspended = false;
@@ -665,21 +666,14 @@ public final class TaskMachine {
             } else {
                 r = callWith(t.thunk, MezzeRecord.empty());
             }
-            while (true) {
-                r = absorb(t, r);
-                if (r != SUSPENDED) { t.result = r; t.state = DONE; break; }
-                Object now = suspendWithoutCarrier(t);
-                if (now == null) { suspended = true; break; }
-                com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
-                t.leaf = null; t.parkedOn = null;
-                r = continueBounced(leaf, now);
-            }
+            suspended = runToParkOrEnd(t, r);
         } catch (MachineClosed closed) {
             throw closed;
         } catch (Throwable e) {
             t.failure = e;
             t.state = FAILED;
         } finally {
+            es.currentTask = null;
             HandlerChainRegistry.restoreScopeVar(es, prevScope);
             HandlerChainRegistry.restoreTaskChain(prev);
         }
@@ -713,13 +707,23 @@ public final class TaskMachine {
      *  blocks ({@link #park}). */
     @TruffleBoundary
     public Object parkOrSuspend(ParkRequest request) {
-        if (com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK && currentTask() != null
-                && !HandlerChainRegistry.pinned()) {
+        if (com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK && HandlerChainRegistry.canYieldPark()) {
             // A predicate that already holds: nothing to wait for and nothing to suspend, as the
             // carrier path's own pre-check. `yield_now` must always give the others a turn.
             if (!isYield(request) && request.on instanceof MezzeVariant on0 && on0.getTag() == tagOnPredicates()) {
                 int now = readyIndex(request);
                 if (now >= 0) return parkReady(now);
+            }
+            HandlerChainRegistry.EffectState es = HandlerChainRegistry.state();
+            Task t = (Task) es.currentTask;
+            Task child = inlineChild(t.owner, request);
+            if (child != null) {
+                // The carrier machine's inline child, without the handoff: the awaited task runs here,
+                // nested on this carrier; if it ends, the parent's wait already holds.
+                if (!runInlineBdsl(t, child, es)) {
+                    int which = readyIndex(request);
+                    if (which >= 0) return parkReady(which);
+                }
             }
             if (BDSL_DEBUG) debugYield();
             return request;
@@ -1282,6 +1286,52 @@ public final class TaskMachine {
         } catch (com.mezze.interpreter.nodes.function.TailCallException tce) {
             return bounce(tce);   // a resumed root has no trampoline above it
         }
+    }
+
+    /** Drive {@code t} from the value its last run returned until it parks holding no thread (true)
+     *  or ends (false, with {@code t.result} set). Throws what the task throws. */
+    private boolean runToParkOrEnd(Task t, Object r) {
+        while (true) {
+            r = absorb(t, r);
+            if (r != SUSPENDED) { t.result = r; t.state = DONE; return false; }
+            Object now = suspendWithoutCarrier(t);
+            if (now == null) return true;
+            com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
+            t.leaf = null; t.parkedOn = null;
+            r = continueBounced(leaf, now);
+        }
+    }
+
+    /** BDSL inline child: run {@code child} nested on {@code parent}'s carrier until it ends or
+     *  parks (then it is an ordinary parked task). Settles its promise when it ends. Returns
+     *  whether it parked. */
+    private boolean runInlineBdsl(Task parent, Task child, HandlerChainRegistry.EffectState es) {
+        Carrier me = parent.carrier;
+        child.state = RUNNING;
+        child.carrier = me;
+        me.current = child;
+        es.currentTask = child;
+        Object[] prev = HandlerChainRegistry.installTaskChain(es, child.chain);
+        Object prevScope = HandlerChainRegistry.installScopeVar(es, child.scope);
+        boolean suspended = false;
+        try {
+            suspended = runToParkOrEnd(child, callWith(child.thunk, MezzeRecord.empty()));
+        } catch (MachineClosed closed) {
+            throw closed;
+        } catch (Throwable e) {
+            child.failure = e;
+            child.state = FAILED;
+        } finally {
+            HandlerChainRegistry.restoreScopeVar(es, prevScope);
+            HandlerChainRegistry.restoreTaskChain(prev);
+            es.currentTask = parent;
+            me.current = parent;
+        }
+        child.carrier = null;
+        if (!suspended) {
+            if (child.state == DONE) child.promise.complete(child.result); else child.promise.fail(child.failure);
+        }
+        return suspended;
     }
 
     /** Park {@code t} on {@code t.parkedOn} holding no thread. Returns the outcome when the wait

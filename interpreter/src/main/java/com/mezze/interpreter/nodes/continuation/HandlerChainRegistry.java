@@ -84,6 +84,9 @@ public final class HandlerChainRegistry {
          *  are on this thread's stack. A park beneath one cannot yield through the native's Java
          *  frames, so it blocks its carrier instead (pinned, as Loom pins a thread). */
         int pins = 0;
+        /** The machine task this carrier thread is running (TaskMachine.execute), so a park reads
+         *  "on a carrier, not pinned" from the one per-thread lookup. */
+        Object currentTask;
 
         // Current active scope value — the scope returned by the innermost
         // scoped handler's initialize_scope. Read by EffectBindingNode(SCOPE)
@@ -226,6 +229,12 @@ public final class HandlerChainRegistry {
 
     /** True when a park here would have a native's Java frames between it and its boundary. */
     public static boolean pinned() { return state().pins > 0; }
+
+    /** On one of the task machine's carriers and not pinned: a park here may yield. */
+    public static boolean canYieldPark() {
+        EffectState s = state();
+        return s.currentTask != null && s.pins == 0;
+    }
 
     static EffectState state() {
         Owned o = LAST;
