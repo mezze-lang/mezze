@@ -59,7 +59,7 @@
 
 `collect_list`, `collect_seq`, `filter_map`, `from_iter`, `partition`
 
-## Rows that bind to no declared op (37)
+## Rows that bind to no declared op (38)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -76,6 +76,7 @@ real; the name needs a home.
 | `sorted_set::drop_200_elements` | 274 | sorted_setops:7 |
 | `sorted_set::equals_200_elements` | 8 803 | sorted_setops:9 |
 | `sorted_set::filter_200_elements` | 4 164 | sorted_setops:10 |
+| `sorted_set::filter_of_sorted` | 18 123 | sorted_setops:10 |
 | `sorted_set::fold_200_elements` | 3 523 | sorted_setops:12 |
 | `sorted_set::fold_elem` | 642 | collfold |
 | `sorted_set::fold_real` | 4 484 | collfold:33 |

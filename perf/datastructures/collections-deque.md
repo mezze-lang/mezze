@@ -86,7 +86,7 @@
 
 `flat_map`, `from_iter`, `partition`, `span`, `split_at`
 
-## Rows that bind to no declared op (58)
+## Rows that bind to no declared op (60)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -146,8 +146,10 @@ real; the name needs a home.
 | `deque::to_map_200_elements` | 29 490 | dequeops:61 |
 | `deque::to_seq_200_elements` | 1 269 | dequeops:62 |
 | `deque::to_set_200_elements` | 30 696 | dequeops:63 |
+| `deque::to_set_bulk` | 32 847 | dequeops:63 |
 | `deque::to_sorted_map_200_elements` | 50 675 | dequeops:64 |
 | `deque::to_sorted_set_200_elements` | 12 847 | dequeops:65 |
+| `deque::to_sorted_set_one_sort` | 9 320 | dequeops:65 |
 | `deque::unique_200_elements` | 19 213 | dequeops:66 |
 | `deque::walk_floor_fold` | 57 | dequeops:0 |
 | `deque::zip_200_elements` | 11 018 | dequeops:67 |

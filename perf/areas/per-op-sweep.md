@@ -133,3 +133,12 @@ The rest that stands out is the known callback class (`set::to_sorted_set`,
 `sorted_set::from_set`: hash-ordered input sorted through the guest comparator; the custom-
 hash `set` variants) or builders checked next (`deque::to_set` / `to_map`, `set::group_by`,
 `sorted_set::map`).
+
+**Whole-set builds, 2026-12-20.** `seq::to_set` and `deque::to_set` did a persistent add per
+element; `seq` / `deque::to_sorted_set` and `sorted_set::filter_map` an insert per element into
+a flat sorted array; `sorted_set::filter`, `range`, `head_set`, `tail_set` binary-searched every
+in-order survivor through the comparator. Now one bulk build (`MezzeSet.fromElements`), one sort
+(`MezzeSortedSet.fromUnsorted`) or no comparison at all (`MezzeSortedSet.ofSorted`); `set::insert_all`
+with many elements is one union. At 20 000: seq to_set 99 886 -> 34 407, deque to_set 83 887 ->
+32 847, seq to_sorted_set 39 191 -> 10 761, deque to_sorted_set 21 793 -> 9 320 ps an element.
+`SetBulkBuildTest` checks all ten against Kotlin.

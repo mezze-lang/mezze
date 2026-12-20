@@ -2111,11 +2111,8 @@ public final class SeqNatives {
 
     @TruffleBoundary
     public static MezzeSet toSet(MezzeSeq seq) {
-        MezzeSet result = MezzeSet.empty();
-        for (int i = 0; i < seq.size(); i++) {
-            result = result.add(seq.get(i));
-        }
-        return result;
+        // One bulk build, not a persistent add per element (MezzeSet.fromElements).
+        return MezzeSet.fromElements(seq.toArray(), seq.size());
     }
 
     @TruffleBoundary
@@ -2144,11 +2141,9 @@ public final class SeqNatives {
      */
     @TruffleBoundary
     public static MezzeSortedSet toSortedSet(MezzeSeq seq, MezzeFunction cmpFn) {
-        MezzeSortedSet result = MezzeSortedSet.empty(ElementComparator.of(cmpFn));
-        for (int i = 0; i < seq.size(); i++) {
-            result = result.addObject(seq.get(i));
-        }
-        return result;
+        // One sort, not an insert per element into a flat sorted array (fromUnsorted).
+        Object[] es = seq.toArray();
+        return MezzeSortedSet.fromUnsorted(es, es.length, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary

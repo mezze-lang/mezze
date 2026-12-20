@@ -136,6 +136,11 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSet insertAll(MezzeSet set, Object[] elements) {
+        // Many elements: one union with a bulk-built set of them instead of a persistent
+        // add each (the threshold removeAll uses).
+        if (elements.length >= 8 && elements.length * 16L >= set.size()) {
+            return set.union(MezzeSet.fromElements(elements, elements.length));
+        }
         MezzeSet result = set;
         for (Object element : elements) {
             result = result.add(element);

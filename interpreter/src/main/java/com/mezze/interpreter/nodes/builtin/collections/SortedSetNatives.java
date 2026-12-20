@@ -229,14 +229,17 @@ public final class SortedSetNatives {
         // Inherits the SOURCE's order. Rebuilding through a bare
         // `empty()` dropped it — the failure `slice`'s doc already
         // names for `take`/`drop`. See known-bugs.md BUG 45.
-        MezzeSortedSet result = MezzeSortedSet.empty(set.customComparator());
+        // Survivors are in order and unique: built with no comparison (MezzeSortedSet.ofSorted).
+        Object[] kept = new Object[Math.min(set.size(), 16)];
+        int n = 0;
         for (Object element : set) {
             Object res = ctx.call1(callNode, element);
             if (res instanceof Boolean && (Boolean) res) {
-                result = result.addObject(element);
+                if (n == kept.length) kept = java.util.Arrays.copyOf(kept, Math.min(set.size(), n * 2));
+                kept[n++] = element;
             }
         }
-        return result;
+        return MezzeSortedSet.ofSorted(kept, n, set.customComparator());
     }
 
     public static Object fold(MezzeSortedSet set, Object init, MezzeFunction f,
@@ -515,13 +518,15 @@ public final class SortedSetNatives {
         // Inherits the SOURCE's order. Rebuilding through a bare
         // `empty()` dropped it — the failure `slice`'s doc already
         // names for `take`/`drop`. See known-bugs.md BUG 45.
-        MezzeSortedSet result = MezzeSortedSet.empty(set.customComparator());
+        // Survivors are in order and unique: built with no comparison (MezzeSortedSet.ofSorted).
+        Object[] kept = new Object[set.size()];
+        int n = 0;
         for (Object elem : set) {
             if (order.compare(elem, lo) >= 0 && order.compare(elem, hi) <= 0) {
-                result = result.addObject(elem);
+                kept[n++] = elem;
             }
         }
-        return result;
+        return MezzeSortedSet.ofSorted(kept, n, set.customComparator());
     }
 
     // ==================== Advanced Operations (Task #14) ====================
@@ -543,13 +548,15 @@ public final class SortedSetNatives {
         // Inherits the SOURCE's order. Rebuilding through a bare
         // `empty()` dropped it — the failure `slice`'s doc already
         // names for `take`/`drop`. See known-bugs.md BUG 45.
-        MezzeSortedSet result = MezzeSortedSet.empty(set.customComparator());
+        // Survivors are in order and unique: built with no comparison (MezzeSortedSet.ofSorted).
+        Object[] kept = new Object[set.size()];
+        int n = 0;
         for (Object elem : set) {
             if (order.compare(elem, toElement) < 0) {
-                result = result.addObject(elem);
+                kept[n++] = elem;
             }
         }
-        return result;
+        return MezzeSortedSet.ofSorted(kept, n, set.customComparator());
     }
 
     @TruffleBoundary
@@ -559,13 +566,15 @@ public final class SortedSetNatives {
         // Inherits the SOURCE's order. Rebuilding through a bare
         // `empty()` dropped it — the failure `slice`'s doc already
         // names for `take`/`drop`. See known-bugs.md BUG 45.
-        MezzeSortedSet result = MezzeSortedSet.empty(set.customComparator());
+        // Survivors are in order and unique: built with no comparison (MezzeSortedSet.ofSorted).
+        Object[] kept = new Object[set.size()];
+        int n = 0;
         for (Object elem : set) {
             if (order.compare(elem, fromElement) >= 0) {
-                result = result.addObject(elem);
+                kept[n++] = elem;
             }
         }
-        return result;
+        return MezzeSortedSet.ofSorted(kept, n, set.customComparator());
     }
 
 
@@ -589,13 +598,16 @@ public final class SortedSetNatives {
         // USES the order it is given. This took `cmpFn` and ignored it for one
         // commit — the signature read as handled while the body still built a
         // naturally-ordered set.
-        MezzeSortedSet result = MezzeSortedSet.empty(ElementComparator.of(cmpFn));
+        // Mapped values arrive in any order: collect, then one sort (fromUnsorted).
+        Object[] mapped0 = new Object[set.size()];
+        int n0 = 0;
         for (Object elem : set) {
             Object mapped = ctx.call1(callNode, elem);
             if (mapped instanceof MezzeVariant v && v.isSome()) {
-                result = result.addObject(v.getPayloadFieldByName("val"));
+                mapped0[n0++] = v.getPayloadFieldByName("val");
             }
         }
+        MezzeSortedSet result = MezzeSortedSet.fromUnsorted(mapped0, n0, ElementComparator.of(cmpFn));
         return result;
     }
 

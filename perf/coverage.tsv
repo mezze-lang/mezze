@@ -2680,3 +2680,8 @@ sorted_set	to_set_200_elements	15357	60000	200	sorted_setops:40	2026-12-19
 sorted_set	union_200_elements	1470	360000	200	sorted_setops:41	2026-12-19
 sorted_set	symmetric_difference_merge	6605	20	20000	sorted_setops:35	2026-12-19
 set	remove_all_bulk_difference	39411	20	20000	setops:35	2026-12-19
+seq	to_set_bulk	34407	40	20000	seqops:109	2026-12-20
+seq	to_sorted_set_one_sort	10761	40	20000	seqops:111	2026-12-20
+deque	to_set_bulk	32847	40	20000	dequeops:63	2026-12-20
+deque	to_sorted_set_one_sort	9320	40	20000	dequeops:65	2026-12-20
+sorted_set	filter_of_sorted	18123	40	20000	sorted_setops:10	2026-12-20

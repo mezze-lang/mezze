@@ -137,7 +137,7 @@
 
 `equal_range`
 
-## Rows that bind to no declared op (30)
+## Rows that bind to no declared op (32)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -172,6 +172,8 @@ real; the name needs a home.
 | `seq::map_sum_plain` | 146 | collfold:19 |
 | `seq::sum_via_fold_rewrite` | 132 | collfold:2 |
 | `seq::sum_via_fold_rewrite_small` | 241 | collfold:2 |
+| `seq::to_set_bulk` | 34 407 | seqops:109 |
 | `seq::to_sorted_map_20k` | 74 751 | seqops:110 |
 | `seq::to_sorted_map_20k_before` | 301 777 | seqops:110 |
+| `seq::to_sorted_set_one_sort` | 10 761 | seqops:111 |
 | `seq::walk_floor_fold` | 57 | seqops:0 |

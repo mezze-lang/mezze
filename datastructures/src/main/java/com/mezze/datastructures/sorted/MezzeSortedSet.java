@@ -136,6 +136,14 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
      * element copies the tail, and building one element at a time was O(n^2) — the same
      * defect as {@code MezzeSortedMap.fromUnsorted} fixes (2026-12-19).
      */
+    /** The first {@code n} of {@code elems}, which the caller guarantees are ASCENDING and
+     *  UNIQUE under {@code comparator} (a filter or a range of a sorted set), as a sorted set
+     *  with no comparison — an {@link #addObject} per survivor binary-searched each through the
+     *  comparator, a guest call per probe. See {@code MezzeSortedMap.ofSorted}. */
+    public static <A> MezzeSortedSet<A> ofSorted(Object[] elems, int n, Comparator<?> comparator) {
+        return new MezzeSortedSet<>(n == elems.length ? elems : Arrays.copyOf(elems, n), n, comparator, null);
+    }
+
     @SuppressWarnings("unchecked")
     public static <A> MezzeSortedSet<A> fromUnsorted(Object[] elems, int n, Comparator<?> comparator) {
         if (n == 0) return (MezzeSortedSet<A>) empty((Comparator<? super A>) comparator);
