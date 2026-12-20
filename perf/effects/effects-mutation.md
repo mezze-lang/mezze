@@ -136,7 +136,7 @@
 
 `for_range`, `for_range1`, `to_immut`, `to_mut`, `toggle_bool`, `while`
 
-## Rows that bind to no declared op (20)
+## Rows that bind to no declared op (28)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -144,11 +144,17 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `mutation::bool_to_immut_typed` | 534 | mutationops:2 |
+| `mutation::char_to_mut_typed` | 6 333 | mutationops:22 |
 | `mutation::counter_IMMUT` | 238 | mutvsimmut:1 |
 | `mutation::counter_IMMUT_bounded` | 217 | mutvsimmut:1 |
 | `mutation::counter_MUT` | 691 | mutvsimmut:2 |
 | `mutation::counter_MUT_bounded_min` | 650 | mutvsimmut:2 |
 | `mutation::deque_push_back_typed` | 8 820 | mutationops:34 |
+| `mutation::float_to_immut_typed` | 552 | mutationops:46 |
+| `mutation::float_to_mut_typed` | 532 | mutationops:47 |
+| `mutation::int_to_immut_typed` | 536 | mutationops:52 |
+| `mutation::int_to_mut_typed` | 536 | mutationops:53 |
 | `mutation::map_get_typed` | 41 767 | mutationops:57 |
 | `mutation::map_insert_IMMUT_1key` | 5 479 | mutvsimmut:5 |
 | `mutation::map_insert_IMMUT_4096keys` | 75 213 | mutvsimmut:7 |
@@ -163,6 +169,8 @@ real; the name needs a home.
 | `mutation::set_add_typed` | 35 258 | mutationops:82 |
 | `mutation::set_typed` | 4 957 | mutationops:81 |
 | `mutation::string_append_typed` | 13 177 | mutationops:97 |
+| `mutation::string_to_immut_typed` | 7 390 | mutationops:107 |
+| `mutation::string_to_mut_typed` | 16 735 | mutationops:108 |
 | `mutation::swap_typed` | 3 681 | mutationops:111 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather

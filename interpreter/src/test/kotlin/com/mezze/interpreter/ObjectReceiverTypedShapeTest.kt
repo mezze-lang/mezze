@@ -372,4 +372,25 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOO("__native_zone_id"))
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_zone_offset_at"))
     }
+
+    /** Batch 3 of the record-ABI census: the scalar-cell conversions (2026-12-20). */
+    @Test
+    fun `the scalar-cell conversions are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_int_to_mut"))
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_int_to_immut"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_mut"))
+        assertNotNull(TypedNativeHandlers.lookupOD("__native_float_to_immut"))
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_bool_to_immut"))
+        for (n in listOf("string_to_mut", "string_to_immut", "char_to_mut", "char_to_immut"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_string_with_capacity"))
+    }
+
+    /** Batch 4 of the record-ABI census: the parsers (2026-12-20). */
+    @Test
+    fun `the parsers are on typed shapes`() {
+        for (n in listOf("float_from_string", "nat_from_string", "char_from_string"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_nat_from_float"))
+    }
 }

@@ -280,3 +280,12 @@ day 26.5 -> 12.1 ns, hour 23.1 -> 8.6, year 24.1 -> 11.4, zone_id 9.7 -> 3.7, zo
 19.9 -> 9.4, format 128 -> 117. B-24: every ZERO-parameter native had run on the record ABI
 because `isScalarABI` was derived from the arg kinds (see known-bugs.md).
 
+**Batches 3-4, 2026-12-20.** Scalar-cell conversions (`int/float/bool/string/char` to/from
+Mut, `string_with_capacity`) and the parsers (`float/nat/char from_string`, `nat_from_float`)
+declared scalar-ABI and typed. Int/Float/Bool cells: 8.4-8.9 -> 0.53-0.55 ns (the cell is
+scalar-replaced — at the harness floor). string_to_mut 25.1 -> 16.7 (it read 53 inlined: the
+String conversions stay behind a boundary), string_to_immut 16.0 -> 7.4, char_to_mut 13.4 -> 6.3,
+parsers 1.3-2x (nat from_float 16.6 -> 8.1, float from_str 40.2 -> 30.2). Left on the record
+path on purpose: the collection conversions (an O(n) copy dominates) and bool_to_mut (no B->O
+shape).
+

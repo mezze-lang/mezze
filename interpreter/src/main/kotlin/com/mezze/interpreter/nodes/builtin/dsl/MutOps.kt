@@ -947,4 +947,67 @@ object MutOps {
         TypedNativeHandlers.registerOLLB("__native_mut_seq_swap", ::tSeqSwap)
       }
     }
+
+    // ── Batch 3 of the record-ABI census (2026-12-20): the SCALAR-cell conversions ───────
+    // Record-ABI only until now (NativeDispatch): a MezzeRecord per call. Declared scalar here
+    // with typed shapes, no boundary — a cell allocation the compiler can scalar-replace, like
+    // the cheap cell ops above. Same mismatch errors as the record forms. Not here: the
+    // collection conversions (an O(n) copy dominates), bool_to_mut (no B->O shape).
+    private val INT_TO_MUT = NativeOp("__native_int_to_mut", listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> MutableInt(a.long(0)) }
+    private val INT_TO_IMMUT = NativeOp("__native_int_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { a -> tIntToImmut(a.obj(0)) }
+    private val FLOAT_TO_MUT = NativeOp("__native_float_to_mut", listOf(Param("n", SlotKind.DOUBLE)), SlotKind.OBJECT,
+    ) { a -> MutableFloat(a.double(0)) }
+    private val FLOAT_TO_IMMUT = NativeOp("__native_float_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.DOUBLE,
+    ) { a -> tFloatToImmut(a.obj(0)) }
+    private val BOOL_TO_IMMUT = NativeOp("__native_bool_to_immut", listOf(Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> tBoolToImmut(a.obj(0)) }
+    private val STRING_TO_MUT = NativeOp("__native_string_to_mut", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tStrToMut(a.obj(0)) }
+    private val STRING_TO_IMMUT = NativeOp("__native_string_to_immut", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tStrToImmut(a.obj(0)) }
+    private val STRING_WITH_CAPACITY = NativeOp("__native_string_with_capacity", listOf(Param("capacity", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> tStrWithCap(a.long(0)) }
+    private val CHAR_TO_MUT = NativeOp("__native_char_to_mut", listOf(Param("c", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tCharToMut(a.obj(0)) }
+    private val CHAR_TO_IMMUT = NativeOp("__native_char_to_immut", listOf(Param("c", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tCharToImmut(a.obj(0)) }
+
+    private fun tIntToMut(n: Long): Any = MutableInt(n)
+    private fun tIntToImmut(x: Any): Long =
+        (x as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).get()
+    private fun tFloatToMut(n: Double): Any = MutableFloat(n)
+    private fun tFloatToImmut(x: Any): Double =
+        (x as? MutableFloat ?: mismatch("__native_float_to_immut", "MutableFloat")).get()
+    private fun tBoolToImmut(x: Any): Boolean =
+        (x as? MutableBool ?: mismatch("__native_bool_to_immut", "MutableBool")).get()
+    // The String conversions stay behind a boundary: inlined, `string_to_mut` measured 25 -> 53 ns
+    // a call (2026-12-20) — MutableString's StringBuilder copy compiles worse inline than called.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tStrToMut(s: Any): Any = MutableString(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tStrToImmut(x: Any): Any = stOf(x, "__native_string_to_immut").get()
+    private fun tStrWithCap(n: Long): Any = MutableString(n.toInt())
+    private fun tCharToMut(c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_char_to_mut", "a non-empty Char")
+        return MutableChar(v[0])
+    }
+    private fun tCharToImmut(x: Any): Any = chOf(x, "__native_char_to_immut").get().toString()
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_MUT3") == null) {
+        TypedNativeHandlers.registerLO("__native_int_to_mut", ::tIntToMut)
+        TypedNativeHandlers.registerOL("__native_int_to_immut", ::tIntToImmut)
+        TypedNativeHandlers.registerDO("__native_float_to_mut", ::tFloatToMut)
+        TypedNativeHandlers.registerOD("__native_float_to_immut", ::tFloatToImmut)
+        TypedNativeHandlers.registerOB("__native_bool_to_immut", ::tBoolToImmut)
+        TypedNativeHandlers.registerOO("__native_string_to_mut", ::tStrToMut)
+        TypedNativeHandlers.registerOO("__native_string_to_immut", ::tStrToImmut)
+        TypedNativeHandlers.registerLO("__native_string_with_capacity", ::tStrWithCap)
+        TypedNativeHandlers.registerOO("__native_char_to_mut", ::tCharToMut)
+        TypedNativeHandlers.registerOO("__native_char_to_immut", ::tCharToImmut)
+      }
+    }
 }

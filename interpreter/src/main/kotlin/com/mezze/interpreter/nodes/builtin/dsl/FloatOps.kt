@@ -286,4 +286,15 @@ object FloatOps {
         TypedNativeHandlers.registerDO("__native_float_to_frac", com.mezze.interpreter.nodes.builtin.primitives.FracNatives::fromFloat)
       }
     }
+
+    // Batch 4 of the record-ABI census (2026-12-20): float from_string was record-ABI only.
+    private val FROM_STRING = NativeOp("__native_float_from_string", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> com.mezze.interpreter.nodes.builtin.NativeDispatch.floatFromString(a.string(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStringT(s: Any): Any = com.mezze.interpreter.nodes.builtin.NativeDispatch.floatFromString(s as String)
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerOO("__native_float_from_string", ::fromStringT)
+      }
+    }
 }

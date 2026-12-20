@@ -25,7 +25,7 @@
 
 none
 
-## Rows that bind to no declared op (14)
+## Rows that bind to no declared op (16)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -35,9 +35,11 @@ real; the name needs a home.
 |---|---|---|
 | `nat::clamp_200` | 6 953 | natops:1 |
 | `nat::from_float_200` | 14 238 | natops:2 |
+| `nat::from_float_typed` | 8 090 | natops:2 |
 | `nat::from_int_200` | 6 634 | natops:3 |
 | `nat::from_int_record_abi` | 11 293 | surface:42 |
 | `nat::from_str_200` | 21 703 | natops:4 |
+| `nat::from_str_typed` | 16 365 | natops:4 |
 | `nat::is_even_200` | 6 966 | natops:5 |
 | `nat::is_odd_200` | 6 717 | natops:6 |
 | `nat::is_zero_200` | 6 642 | natops:7 |

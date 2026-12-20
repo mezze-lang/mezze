@@ -160,4 +160,20 @@ object NatOps {
         TypedNativeHandlers.registerLO("__native_nat_from_int", ::fromIntT)
       }
     }
+
+    // Batch 4 of the record-ABI census (2026-12-20): the parsers were record-ABI only.
+    private val FROM_STRING = NativeOp("__native_nat_from_string", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> NatNatives.fromString(a.string(0)) }
+    private val FROM_FLOAT = NativeOp("__native_nat_from_float", listOf(Param("n", SlotKind.DOUBLE)), SlotKind.OBJECT, pure = true,
+    ) { a -> NatNatives.fromFloat(a.double(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStringT(s: Any): Any = NatNatives.fromString(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromFloatT(n: Double): Any = NatNatives.fromFloat(n)
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
+        TypedNativeHandlers.registerOO("__native_nat_from_string", ::fromStringT)
+        TypedNativeHandlers.registerDO("__native_nat_from_float", ::fromFloatT)
+      }
+    }
 }

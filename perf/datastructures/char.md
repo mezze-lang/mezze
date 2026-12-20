@@ -27,7 +27,7 @@
 
 none
 
-## Rows that bind to no declared op (16)
+## Rows that bind to no declared op (17)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -39,6 +39,7 @@ real; the name needs a home.
 | `char::eq_200` | 25 453 | charops:2 |
 | `char::from_int_200` | 6 571 | charops:3 |
 | `char::from_str_200` | 13 856 | charops:4 |
+| `char::from_str_typed` | 9 901 | charops:4 |
 | `char::is_alpha_numeric_200` | 7 746 | charops:5 |
 | `char::is_digit_200` | 7 635 | charops:6 |
 | `char::is_letter_200` | 8 660 | charops:7 |

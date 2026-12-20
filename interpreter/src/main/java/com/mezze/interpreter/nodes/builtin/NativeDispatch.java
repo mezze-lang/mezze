@@ -563,7 +563,7 @@ public final class NativeDispatch extends MezzeNode {
     }
 
     @TruffleBoundary
-    private static MezzeVariant floatFromString(String s) {
+    public static MezzeVariant floatFromString(String s) {
         try {
             double value = Double.parseDouble(s.trim());
             return MezzeVariant.some(value);

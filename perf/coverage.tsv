@@ -3400,3 +3400,16 @@ datetime	year_typed2	11432	40	20000	datetimeops:54	2026-12-20
 datetime	zone_id_typed2	3735	40	20000	datetimeops:57	2026-12-20
 datetime	zone_offset_at_typed2	9398	40	20000	datetimeops:59	2026-12-20
 # datetime record-ABI batch 2 + B-24 (zone_utc scalar): record-path baseline (RESULTS) day 26 537, format 127 777, hour 23 061, year 24 097, zone_id 9 659, zone_offset_at 19 920.
+mutation	int_to_mut_typed	536	1200	20000	mutationops:53	2026-12-20
+mutation	int_to_immut_typed	536	1200	20000	mutationops:52	2026-12-20
+mutation	float_to_mut_typed	532	1200	20000	mutationops:47	2026-12-20
+mutation	float_to_immut_typed	552	1200	20000	mutationops:46	2026-12-20
+mutation	bool_to_immut_typed	534	1200	20000	mutationops:2	2026-12-20
+mutation	char_to_mut_typed	6333	1200	20000	mutationops:22	2026-12-20
+mutation	string_to_mut_typed	16735	1200	20000	mutationops:108	2026-12-20
+mutation	string_to_immut_typed	7390	1200	20000	mutationops:107	2026-12-20
+nat	from_float_typed	8090	1200	20000	natops:2	2026-12-20
+nat	from_str_typed	16365	1200	20000	natops:4	2026-12-20
+char	from_str_typed	9901	1200	20000	charops:4	2026-12-20
+float	from_str_typed	30240	1200	20000	floatops:4	2026-12-20
+# record-ABI batches 3-4 (scalar ABI + typed), record-path baseline = committed RESULTS: int_to_mut 8 786, int_to_immut 7 663, float_to_mut 8 867, float_to_immut 8 411, bool_to_immut 8 408, char_to_mut 13 440, string_to_mut 25 088 (inlined it read 53 135 — now behind a boundary), string_to_immut 16 043, nat from_float 16 576, nat from_str 24 764, char from_str 14 326, float from_str 40 249. string_with_capacity 390 435 -> ~650 is EA deleting an unused allocation (kernel artefact).

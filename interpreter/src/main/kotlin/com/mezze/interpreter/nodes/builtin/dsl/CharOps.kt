@@ -139,4 +139,15 @@ object CharOps {
         TypedNativeHandlers.registerLO("__native_char_from_int", ::fromIntT)
       }
     }
+
+    // Batch 4 of the record-ABI census (2026-12-20): char from_string was record-ABI only.
+    private val FROM_STRING = NativeOp("__native_char_from_string", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> CharNatives.fromString(a.string(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStringT(s: Any): Any = CharNatives.fromString(s as String)
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
+        TypedNativeHandlers.registerOO("__native_char_from_string", ::fromStringT)
+      }
+    }
 }
