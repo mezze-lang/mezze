@@ -379,3 +379,10 @@ path on purpose: collection Mut conversions (O(n) copy), bool_to_mut, atom reset
 swap_with (guest watchers need a call node), new_validated, remove_watch, mut_seq_sort_by,
 list_empty (fusion-guard name).
 
+
+**seq::compare — design check, deferred (2026-12-20).** The pair-scan rewrite reuses the call's
+own lambda (`equals` -> `All(zip, eq)`). `compare` needs the FIRST NON-ZERO `cmp`, and every
+short-circuit sink (`ANY` / `ALL` / `FIND` / `FIND_INDEX` / `NONE`) takes a Bool predicate:
+either mint `{a, b} -> cmp(a, b) != 0` (no rewrite mints a FunctionIR today) and read that pair's
+result back, or add an Int-returning short-circuit kind through `classifyPredicateMode` and the
+loop emitter. Multi-hour emitter work for one op at ~16.7 ns/elem — deferred.
