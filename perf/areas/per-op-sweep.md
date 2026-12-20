@@ -289,3 +289,12 @@ parsers 1.3-2x (nat from_float 16.6 -> 8.1, float from_str 40.2 -> 30.2). Left o
 path on purpose: the collection conversions (an O(n) copy dominates) and bool_to_mut (no B->O
 shape).
 
+**What the census leaves on a generic path after batches 1-4 (2026-12-20), and why.** 19 natives
+per element, every one on purpose: the collection to/from-Mut conversions (an O(n) copy
+dominates); `bool_to_mut` (no B->O shape); atom `reset` / `swap` / `swap_with` (they call guest
+watchers and need a call node), `cas` (three objects to a Bool, no shape), `new_validated`,
+`remove_watch`; `mut_seq_sort_by` (a guest comparator); and `list_empty`. Declaring `list_empty`
+measured stm `tqueue` 14.3 -> 10.4 ns, but `empty` is a fuser op name and
+`SeqOpsFusionGuardTest` forbids declaring any native that shares one (a scalar-ABI declaration
+makes ChainCanonicalizer's guards refuse the chain silently) — the guard wins over 4 ns.
+
