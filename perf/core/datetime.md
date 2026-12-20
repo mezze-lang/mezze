@@ -8,35 +8,35 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `abs_duration` | 23 625 | 20000 | 1 | — | datetimeops:1 |
-| `add` | 26 292 | 20000 | 1 | — | datetimeops:2 |
-| `add_days` | 22 604 | 20000 | 1 | — | datetimeops:3 |
-| `add_duration` | 23 261 | 20000 | 1 | — | datetimeops:4 |
-| `add_hours` | 23 683 | 20000 | 1 | — | datetimeops:5 |
-| `add_millis` | 24 183 | 20000 | 1 | — | datetimeops:6 |
-| `add_minutes` | 23 287 | 20000 | 1 | — | datetimeops:7 |
-| `add_seconds` | 31 494 | 20000 | 1 | — | datetimeops:8 |
+| `abs_duration` | 8 549 | 20000 | 0 | — | datetimeops:1 |
+| `add` | 16 837 | 20000 | 0 | — | datetimeops:2 |
+| `add_days` | 14 457 | 20000 | 0 | — | datetimeops:3 |
+| `add_duration` | 14 542 | 20000 | 0 | — | datetimeops:4 |
+| `add_hours` | 14 291 | 20000 | 0 | — | datetimeops:5 |
+| `add_millis` | 15 853 | 20000 | 0 | — | datetimeops:6 |
+| `add_minutes` | 13 830 | 20000 | 0 | — | datetimeops:7 |
+| `add_seconds` | 12 965 | 20000 | 0 | — | datetimeops:8 |
 | `after` | 15 651 | 20000 | 0 | — | datetimeops:9 |
-| `before` | 15 175 | 20000 | 0 | — | datetimeops:10 |
+| `before` | 9 280 | 20000 | 0 | — | datetimeops:10 |
 | `compose` | **UNMEASURED** | | | | |
 | `day` | 32 263 | 20000 | 1 | — | datetimeops:11 |
 | `days_in_month` | 644 | 20000 | 0 | — | datetimeops:12 |
 | `decompose` | 60 824 |  |  | — | datetimesurface:5 |
-| `diff` | 24 385 | 20000 | 1 | — | datetimeops:13 |
-| `diff_millis` | 23 922 | 20000 | 1 | — | datetimeops:14 |
-| `diff_nanos` | 24 717 | 20000 | 1 | — | datetimeops:15 |
-| `diff_seconds` | 24 179 | 20000 | 1 | — | datetimeops:16 |
+| `diff` | 14 836 | 20000 | 0 | — | datetimeops:13 |
+| `diff_millis` | 15 250 | 20000 | 0 | — | datetimeops:14 |
+| `diff_nanos` | 14 384 | 20000 | 0 | — | datetimeops:15 |
+| `diff_seconds` | 15 828 | 20000 | 0 | — | datetimeops:16 |
 | `duration_days` | — | | | | called in datetimeops, no number |
 | `duration_decode` | 2 822 418 | 20000 | 141 | — | datetimeops:18 |
 | `duration_encode` | 35 371 | 20000 | 1 | — | datetimeops:19 |
 | `duration_hours` | — | | | | called in datetimeops, no number |
-| `duration_millis` | 11 235 | 20000 | 0 | — | datetimeops:21 |
+| `duration_millis` | 6 100 | 20000 | 0 | — | datetimeops:21 |
 | `duration_minutes` | — | | | | called in datetimeops, no number |
-| `duration_nanos` | 12 644 | 20000 | 0 | — | datetimeops:23 |
+| `duration_nanos` | 6 120 | 20000 | 0 | — | datetimeops:23 |
 | `duration_seconds` | — | | | | called in datetimeops, datetimesurface, no number |
-| `duration_to_millis` | 12 800 | 20000 | 0 | — | datetimeops:25 |
-| `duration_to_nanos` | 12 596 | 20000 | 0 | — | datetimeops:26 |
-| `duration_to_seconds` | 10 249 | 20000 | 0 | — | datetimeops:27 |
+| `duration_to_millis` | 6 309 | 20000 | 0 | — | datetimeops:25 |
+| `duration_to_nanos` | 6 036 | 20000 | 0 | — | datetimeops:26 |
+| `duration_to_seconds` | 5 793 | 20000 | 0 | — | datetimeops:27 |
 | `duration_zero` | — | | | | called in datetimeops, no number |
 | `epoch` | — | | | | called in datetimeops, no number |
 | `format` | 138 621 | 20000 | 6 | — | datetimeops:30 |
@@ -47,28 +47,28 @@
 | `hour` | 27 387 | 20000 | 1 | — | datetimeops:35 |
 | `instant_decode` | 3 120 440 | 20000 | 156 | — | datetimeops:36 |
 | `instant_encode` | 68 067 | 20000 | 3 | — | datetimeops:37 |
-| `instant_from_millis` | 14 467 | 20000 | 0 | — | datetimeops:38 |
-| `instant_from_seconds` | 17 906 | 20000 | 0 | — | datetimeops:39 |
-| `instant_nano_of_second` | 10 537 | 20000 | 0 | — | datetimeops:40 |
-| `instant_to_millis` | 10 739 | 20000 | 0 | — | datetimeops:41 |
-| `instant_to_seconds` | 9 858 | 20000 | 0 | — | datetimeops:42 |
+| `instant_from_millis` | 6 471 | 20000 | 0 | — | datetimeops:38 |
+| `instant_from_seconds` | 6 438 | 20000 | 0 | — | datetimeops:39 |
+| `instant_nano_of_second` | 5 987 | 20000 | 0 | — | datetimeops:40 |
+| `instant_to_millis` | 6 218 | 20000 | 0 | — | datetimeops:41 |
+| `instant_to_seconds` | 5 876 | 20000 | 0 | — | datetimeops:42 |
 | `is_leap_year` | 1 536 | 20000 | 0 | — | datetimeops:43 |
-| `is_negative_duration` | 10 064 | 20000 | 0 | — | datetimeops:44 |
+| `is_negative_duration` | 5 707 | 20000 | 0 | — | datetimeops:44 |
 | `minute` | 26 945 | 20000 | 1 | — | datetimeops:45 |
 | `month` | 29 880 | 20000 | 1 | — | datetimeops:46 |
 | `nanos` | 21 463 | 20000 | 1 | — | datetimeops:47 |
-| `negate_duration` | 57 325 | 20000 | 2 | — | datetimeops:48 |
+| `negate_duration` | 41 214 | 20000 | 2 | — | datetimeops:48 |
 | `parse` | 311 965 |  |  | — | datetimesurface:8 |
-| `second` | 28 710 | 20000 | 1 | — | datetimeops:50 |
-| `sub_duration` | 21 811 | 20000 | 1 | — | datetimeops:51 |
-| `sub_duration_from_instant` | 32 045 | 20000 | 1 | — | datetimeops:52 |
+| `second` | 18 853 | 20000 | 0 | — | datetimeops:50 |
+| `sub_duration` | 14 344 | 20000 | 0 | — | datetimeops:51 |
+| `sub_duration_from_instant` | 14 985 | 20000 | 0 | — | datetimeops:52 |
 | `test_clock_advance` | **UNMEASURED** | | | | |
 | `test_clock_at` | **UNMEASURED** | | | | |
 | `test_clock_monotonic` | **UNMEASURED** | | | | |
 | `test_clock_now` | **UNMEASURED** | | | | |
 | `test_clock_set` | **UNMEASURED** | | | | |
 | `utc` | — | | | | called in datetimeops, datetimesurface, no number |
-| `year` | 31 887 | 20000 | 1 | — | datetimeops:54 |
+| `year` | 24 097 | 20000 | 1 | — | datetimeops:54 |
 | `zone_decode` | 2 952 615 | 20000 | 147 | — | datetimeops:55 |
 | `zone_encode` | 10 263 | 20000 | 0 | — | datetimeops:56 |
 | `zone_id` | 10 138 | 20000 | 0 | — | datetimeops:57 |

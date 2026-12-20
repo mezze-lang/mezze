@@ -3175,3 +3175,34 @@ char	to_int_200	7697	60000	200	charops:11	2026-12-20
 char	to_lower_200	10949	60000	200	charops:12	2026-12-20
 char	to_str_200	6570	60000	200	charops:13	2026-12-20
 char	to_upper_200	14714	60000	200	charops:14	2026-12-20
+# datetime RE-SWEEP 2026-12-20 after the typed datetime core (rows that moved > 1.3x vs the first sweep; fresh scalar-mode rows).
+datetime	abs_duration	8549	1200	20000	datetimeops:1	2026-12-20
+datetime	add	16837	200	20000	datetimeops:2	2026-12-20
+datetime	add_days	14457	200	20000	datetimeops:3	2026-12-20
+datetime	add_duration	14542	200	20000	datetimeops:4	2026-12-20
+datetime	add_hours	14291	200	20000	datetimeops:5	2026-12-20
+datetime	add_millis	15853	200	20000	datetimeops:6	2026-12-20
+datetime	add_minutes	13830	200	20000	datetimeops:7	2026-12-20
+datetime	add_seconds	12965	200	20000	datetimeops:8	2026-12-20
+datetime	before	9280	1200	20000	datetimeops:10	2026-12-20
+datetime	diff	14836	200	20000	datetimeops:13	2026-12-20
+datetime	diff_millis	15250	200	20000	datetimeops:14	2026-12-20
+datetime	diff_nanos	14384	200	20000	datetimeops:15	2026-12-20
+datetime	diff_seconds	15828	200	20000	datetimeops:16	2026-12-20
+datetime	duration_millis	6100	1200	20000	datetimeops:21	2026-12-20
+datetime	duration_nanos	6120	1200	20000	datetimeops:23	2026-12-20
+datetime	duration_to_millis	6309	1200	20000	datetimeops:25	2026-12-20
+datetime	duration_to_nanos	6036	1200	20000	datetimeops:26	2026-12-20
+datetime	duration_to_seconds	5793	1200	20000	datetimeops:27	2026-12-20
+datetime	instant_from_millis	6471	1200	20000	datetimeops:38	2026-12-20
+datetime	instant_from_seconds	6438	1200	20000	datetimeops:39	2026-12-20
+datetime	instant_nano_of_second	5987	1200	20000	datetimeops:40	2026-12-20
+datetime	instant_to_millis	6218	1200	20000	datetimeops:41	2026-12-20
+datetime	instant_to_seconds	5876	1200	20000	datetimeops:42	2026-12-20
+datetime	is_negative_duration	5707	1200	20000	datetimeops:44	2026-12-20
+datetime	negate_duration	41214	200	20000	datetimeops:48	2026-12-20
+datetime	second	18853	200	20000	datetimeops:50	2026-12-20
+datetime	sub_duration	14344	200	20000	datetimeops:51	2026-12-20
+datetime	sub_duration_from_instant	14985	200	20000	datetimeops:52	2026-12-20
+datetime	year	24097	200	20000	datetimeops:54	2026-12-20
+# datetime codec typed (OO, MEZZE_NO_TYPED_DT A/B min of 3): duration_encode 39 072 -> 35 097, instant_encode 80 053 -> 76 592, duration_decode / zone_of (invalid input, ~2.6-2.9 us) within noise — the work dominates. After this the census over all 23 swept cases finds NO native called per element through CallNativeScalar.

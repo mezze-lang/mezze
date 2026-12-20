@@ -228,3 +228,8 @@ Before B-23 every op taking a `Nat` read 160-250 ns (the deopt cycle); after it 
 there) nat ops are 6.9-7.6 ns and char predicates 7.5-8 ns — most of which is building the
 argument (nat from_int alone 6.8 ns, char from_int 8.7). After this batch the census over
 natops / charops finds NO native left on the generic call, harness included.
+
+**Census, all 23 swept cases, 2026-12-20 (after the codec batch): zero natives called per element
+through the generic `CallNativeScalar`.** The datetime re-sweep after its typed core moved 29 rows
+1.3-2.8x (e.g. add_seconds 31.5 -> 13.0 ns, abs_duration 23.6 -> 8.5). The last six (date/time
+encode/decode, zone_of) gained little (<= 10%): their own work dominates.

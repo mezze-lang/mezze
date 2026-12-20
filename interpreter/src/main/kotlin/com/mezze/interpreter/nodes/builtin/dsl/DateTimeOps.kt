@@ -324,8 +324,29 @@ object DateTimeOps {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     private fun durationSubT(p0: Any, p1: Any): Any = DateTimeNatives.durationSub(p0 as DateTimeNatives.MezzeDuration, p1 as DateTimeNatives.MezzeDuration)
 
+    // The codec / zone natives, the last six the all-case census (2026-12-20) still found on the
+    // generic call per element.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantEncodeT(p0: Any): Any = DateTimeNatives.instantEncode(p0 as DateTimeNatives.MezzeInstant)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationEncodeT(p0: Any): Any = DateTimeNatives.durationEncode(p0 as DateTimeNatives.MezzeDuration)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantDecodeT(p0: Any): Any = DateTimeNatives.instantDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationDecodeT(p0: Any): Any = DateTimeNatives.durationDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneDecodeT(p0: Any): Any = DateTimeNatives.zoneDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneOfT(p0: Any): Any = DateTimeNatives.zoneOf(p0 as String)
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_DT") == null) {
+        TypedNativeHandlers.registerOO("__native_instant_encode", ::instantEncodeT)
+        TypedNativeHandlers.registerOO("__native_duration_encode", ::durationEncodeT)
+        TypedNativeHandlers.registerOO("__native_instant_decode", ::instantDecodeT)
+        TypedNativeHandlers.registerOO("__native_duration_decode", ::durationDecodeT)
+        TypedNativeHandlers.registerOO("__native_zone_decode", ::zoneDecodeT)
+        TypedNativeHandlers.registerOO("__native_zone_of", ::zoneOfT)
         TypedNativeHandlers.registerLO("__native_instant_from_millis", ::instantFromMillisT)
         TypedNativeHandlers.registerOL("__native_instant_to_millis", ::instantToMillisT)
         TypedNativeHandlers.registerOL("__native_instant_to_seconds", ::instantToSecondsT)

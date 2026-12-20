@@ -294,6 +294,8 @@ class ObjectReceiverTypedShapeTest {
     /** The Instant / Duration core the census found on the generic call (2026-12-20). */
     @Test
     fun `the datetime core is on typed shapes`() {
+        for (n in listOf("instant_encode", "duration_encode", "instant_decode", "duration_decode", "zone_decode", "zone_of"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
         assertNotNull(TypedNativeHandlers.lookupLO("__native_instant_from_millis"), "instant_from_millis")
         assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_millis"), "instant_to_millis")
         assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_seconds"), "instant_to_seconds")
