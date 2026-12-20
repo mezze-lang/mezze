@@ -20,8 +20,11 @@
 > compiled load of that slot transfers to the interpreter until Graal reports "Deopt taken too many
 > times" and leaves the root interpreted. With the uncached interpreter off, or with
 > `setUncachedThreshold(0)` on ONLY the roots that can yield, BE yields in ~9 ns — faster than without
-> BE. So the carrier machine's premise ("BE must go or yields stay slow") was wrong; still to confirm
-> inside Mezze when the yield path is restored. A Truffle bug worth reporting upstream.
+> BE. So the carrier machine's premise ("BE must go or yields stay slow") was wrong. CONFIRMED IN
+> MEZZE the same day: the pre-carrier design (78bac71bf) with BE on, contloop k=3 (yield_now), 2M,
+> two A/B rounds: 407/402/400 and 409/416/406 ns -> 103/101/99 and 98/99/99 ns with
+> `setUncachedThreshold(0)` on every root — exactly its old BE-OFF number (98). The ~90 ns left above
+> the reproducer's 9 ns is that design's machine, not the tiering. A Truffle bug worth reporting upstream.
 
 **Status 2026-11-16: the design is settled and the mechanisms are measured.
 Nothing here waits on a number.** What remains is implementation, listed under

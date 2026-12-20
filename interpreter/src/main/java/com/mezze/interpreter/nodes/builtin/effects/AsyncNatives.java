@@ -18,6 +18,8 @@ import com.mezze.language.typedast.Hash;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.nodes.IndirectCallNode;
+import com.oracle.truffle.api.exception.AbstractTruffleException;
+import com.mezze.interpreter.runtime.MezzeExitException;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -273,8 +275,8 @@ public final class AsyncNatives {
 
         /** Mark Promise as Failed. `error` can be:
          *    - a Throwable (regular task-body-crashed path); receivers
-         *      convert it to AsyncFailed { msg = e.getMessage() } when
-         *      they need an AsyncError variant for the user.
+         *      convert a GUEST exception to AsyncFailed { msg } and re-raise
+         *      a host one (a Mezze bug) or `exit` (see asyncErrorFromResult).
          *    - a Mezze AsyncError variant (constructed via promiseFail);
          *      receivers pass it through unchanged.
          *  The Promise's result field is Object, so either flavor fits
@@ -543,6 +545,7 @@ public final class AsyncNatives {
             if (o instanceof CompletedOutcome c) return c.value;
             if (o instanceof FailedOutcome f) {
                 if (f.error instanceof Throwable t) {
+                    if (!(t instanceof AbstractTruffleException) || t instanceof MezzeExitException) throw sneakyThrow(t);
                     throw new MezzeGuestException("Task failed: " + t.getMessage(), t);
                 }
                 throw new MezzeGuestException("Task failed with unknown error: " + f.error);
@@ -1700,14 +1703,28 @@ public final class AsyncNatives {
      *  Two shapes the result field can take:
      *    - MezzeVariant (user constructed via promiseFail OR settle paths
      *      already stored a Mezze AsyncError there): pass through.
-     *    - Throwable (regular spawned-body-crash path): wrap as
-     *      AsyncFailed { msg = e.getMessage() }.
+     *    - Throwable (regular spawned-body-crash path): a guest exception
+     *      becomes AsyncFailed { msg }; a host exception or `exit` is re-raised.
      *  Anything else falls through to a generic AsyncFailed for safety. */
     private static Object asyncErrorFromResult(Object r) {
         if (r instanceof MezzeVariant v) return v;
-        if (r instanceof Throwable t)    return createAsyncFailed(t.getMessage());
+        if (r instanceof Throwable t) {
+            // A GUEST failure (`crash`, a guest-language exception) is the task's own outcome: the
+            // awaiter gets it as `AsyncFailed`. Anything else is a HOST exception, i.e. a bug in Mezze
+            // (house rule: a host exception reaching the user is I0004), or `exit`: re-raise the
+            // original, its type and the task's stack intact, exactly as it would surface had the
+            // same code run on the awaiting thread. Flattening it to `AsyncFailed { msg }` hid
+            // Mezze bugs as ordinary-looking task failures with only a Java message left.
+            if (t instanceof AbstractTruffleException && !(t instanceof MezzeExitException)) {
+                return createAsyncFailed(t.getMessage());
+            }
+            throw sneakyThrow(t);
+        }
         return createAsyncFailed(r == null ? "Unknown error" : r.toString());
     }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> RuntimeException sneakyThrow(Throwable t) throws T { throw (T) t; }
 
     // ==================== Helper Methods ====================
 
