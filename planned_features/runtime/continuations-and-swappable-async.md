@@ -46,6 +46,16 @@
 > (162x at 100k) and a parked task is ~1.3 KB, not 4-5 KB. The per-park cost is ~2x the carrier's: a
 > park resumes one `continueWith` per suspended root (two or three here), each an uncached call.
 
+> **PROTOTYPE STATE, end of 2026-12-20 (feat/better-continuations, 343e73687).** Correct across the
+> whole interpreter suite with `MEZZE_BDSL_PARK=1` (8891/8891, incl. testTiming); default mode
+> unchanged. A park beneath a native's Java frames PINS (blocks its carrier, same semantics), decided
+> by the typechecker's native flag, which now reads the callbacks themselves; a fused chain whose
+> callbacks may suspend stays a native call. contloop flag off/on (ns): yield 60/113, park-true
+> 44/43, spawn+await 136/145 (BDSL inline child), seq fold / iter / list fold (pinned) at parity,
+> fan-out 196/211; contscale 100k parked 83 s/0.52 s, 1M 2.5 s. Open: the pure yield path (per-root
+> suspension objects and Java->guest continueWith calls; next lever: resume from a compiled driver
+> root with an inline cache on the continuation root), and making it the default.
+
 **Status 2026-11-16: the design is settled and the mechanisms are measured.
 Nothing here waits on a number.** What remains is implementation, listed under
 *Phases*. The measurement record that produced this design is kept verbatim
