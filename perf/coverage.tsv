@@ -3506,3 +3506,24 @@ random	random_int_capped_recovery	39494	1200	20000	randomops:13	2026-12-20
 # effect-recovery cap (StabilityAssumption.MAX_RECOVERIES = 3): random_int 82 131 -> 39 494; a draw loop under a per-pass perform 96 603 -> 40 442; under one outer perform 5 180 -> 5 235 (unchanged). The ~40 ns left is the CHURNED dispatch tier itself (8x the stable tier) — next.
 random	random_int_by_impl	14551	1200	20000	randomops:13	2026-12-20
 # PerformD doCachedByImpl (churned effect cached by performer SHAPE + op CallTarget, closure values from the current handler): a draw loop under a per-batch perform 41 168 -> 16 084 (it was 98 252 before the recovery cap), random_int 39 192 -> 14 551; one outer perform unchanged ~5 100. What is left (16 vs 5.2): the boundaried resolveHandler per call.
+# random RE-SWEEP 2026-12-20 after the recovery cap + doCachedByImpl (one perform SeededRandom per pass).
+random	walk_floor_fold	55	43200	20000	randomops:0	2026-12-20
+random	bernoulli	15240	200	20000	randomops:1	2026-12-20
+random	box_muller	6956	1200	20000	randomops:2	2026-12-20
+random	exponential	18363	200	20000	randomops:3	2026-12-20
+random	exponential_cdf	5827	1200	20000	randomops:4	2026-12-20
+random	exponential_inverse	5224	1200	20000	randomops:5	2026-12-20
+random	exponential_pdf	5755	1200	20000	randomops:6	2026-12-20
+random	normal	37509	200	20000	randomops:7	2026-12-20
+random	normal_cdf_approx	14319	200	20000	randomops:8	2026-12-20
+random	normal_pdf	7639	1200	20000	randomops:9	2026-12-20
+random	random_boolean	12944	1200	20000	randomops:10	2026-12-20
+random	random_element	29983	200	20000	randomops:11	2026-12-20
+random	random_float	14888	200	20000	randomops:12	2026-12-20
+random	random_int	17623	200	20000	randomops:13	2026-12-20
+random	random_nat	26306	200	20000	randomops:14	2026-12-20
+random	random_range	14623	200	20000	randomops:15	2026-12-20
+random	seed_random	44359	200	20000	randomops:16	2026-12-20
+random	uniform	12739	1200	20000	randomops:17	2026-12-20
+random	uniform_transform	576	7200	20000	randomops:18	2026-12-20
+# effectsurface A/B old (079063033) vs new (doCachedByImpl, doCachedShared limit 1), all 23 kernels, 2 rounds at n=2e6: no kernel slower > 1.2x in both rounds except k3, which at n=2e7 x6 is bimodal on BOTH builds (old 820-1 759, new 884-2 053) — no regression.
