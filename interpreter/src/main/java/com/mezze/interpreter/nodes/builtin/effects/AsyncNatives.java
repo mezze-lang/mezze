@@ -662,9 +662,6 @@ public final class AsyncNatives {
      * Used by initialize_scope/finalize_scope to ensure cleanup.
      */
     public static final class PromiseTracker {
-        private final ConcurrentLinkedQueue<MezzePromise> promises = new ConcurrentLinkedQueue<>();
-        private final AtomicBoolean finalized = new AtomicBoolean(false);
-
         /**
          * This scope's concurrency limits, by permit count.
          *
@@ -685,39 +682,63 @@ public final class AsyncNatives {
             return limits.computeIfAbsent(permits, Semaphore::new);
         }
 
+        /** Tasks of this scope that have not finished running. A task leaves when its body ends. */
+        private final java.util.Set<MezzePromise> live = ConcurrentHashMap.newKeySet();
+        /** Set by finish(cancel=true): a task tracked from now on is cancelled at once. */
+        private volatile boolean cancelling;
+        private volatile Thread finisher;
+
+        /** Called at the spawn site BEFORE the task starts, so the task's end can never precede it. */
         public void track(MezzePromise promise) {
-            if (!finalized.get()) {
-                promises.add(promise);
-            }
+            live.add(promise);
+            if (cancelling) promise.cancel(teardownReason());
+        }
+
+        /** Called by the task itself as the last thing it does, finished, failed or cancelled. */
+        void taskEnded(MezzePromise promise) {
+            live.remove(promise);
+            Thread t = finisher;
+            if (t != null && live.isEmpty()) LockSupport.unpark(t);
         }
 
         /**
-         * Clear the tracker. Called by finalize_scope.
+         * End of the perform block: no task of this scope outlives it.
          *
-         * Like Go and Rust, we don't await unawaited promises - they continue
-         * running but the result is lost. This is the correct behavior for
-         * fire-and-forget tasks. If user wants to wait, they should explicitly
-         * use await, all, or race.
+         * cancel=true (LoomAsync): every unfinished task is cancelled with
+         * CancelScopeTeardown, then this waits until each has actually stopped,
+         * so its cancel hooks have run and it touches none of the block's
+         * handlers afterwards. A task notices at its next wait (await, sleep,
+         * park, a lock or channel); one that only computes runs to its end.
          *
-         * Tasks run to completion; the scope just doesn't wait for them.
+         * cancel=false (OSThreadAsync): waits for every task to finish. A
+         * platform-thread task is usually computing and would not notice a
+         * cancel, so calling this "cancel" would only be a wait in disguise.
+         *
+         * Tasks spawned while this runs (by tasks being torn down) are tracked,
+         * cancelled under cancel=true, and waited for as well.
          */
-        public void clear() {
-            finalized.set(true);
-            promises.clear();
-        }
-
-        /**
-         * Cancel all pending promises. Called on error/exception in scope.
-         */
-        public void cancelAll() {
-            finalized.set(true);
-            for (MezzePromise p : promises) {
-                if (!p.isDone()) {
-                    p.cancel();
-                }
+        void finish(boolean cancel) {
+            finisher = Thread.currentThread();
+            if (cancel) {
+                cancelling = true;
+                Object reason = teardownReason();
+                for (MezzePromise p : live) p.cancel(reason);
             }
-            promises.clear();
+            boolean interrupted = false;
+            while (!live.isEmpty()) {
+                // A bounded park: taskEnded's unpark is the fast path, the timeout
+                // covers a task that ended between the isEmpty check and the park.
+                LockSupport.parkNanos(this, 10_000_000L);
+                if (Thread.interrupted()) interrupted = true;
+            }
+            finisher = null;
+            if (interrupted) Thread.currentThread().interrupt();
         }
+    }
+
+    private static Object teardownReason() {
+        var registry = MezzeVariant.TagRegistry.getGlobal();
+        return MezzeVariant.noPayload(registry, registry.getOrCreateTag("CancelScopeTeardown"));
     }
 
     // ==================== Loom Scope Lifecycle (scoped effects) ====================
@@ -731,17 +752,14 @@ public final class AsyncNatives {
     }
 
     /**
-     * Finalize scope - clean up the tracker.
-     *
-     * Like Go and Rust, unawaited promises continue running but their
-     * results are lost. This is correct for fire-and-forget patterns.
-     * If user wants to wait for all tasks, they should use await/all/race.
+     * End of a LoomAsync perform block: cancel the tasks still running and
+     * wait until they have stopped. See {@link PromiseTracker#finish}.
      */
     @TruffleBoundary
     public static MezzeRecord finalizeScopeNative(MezzeRecord args) {
         Object trackerObj = getFieldValue(args, "tracker");
         if (trackerObj instanceof PromiseTracker tracker) {
-            tracker.clear();
+            tracker.finish(true);
         }
         return MezzeRecord.empty();
     }
@@ -936,18 +954,16 @@ public final class AsyncNatives {
 
         // runPromiseTaskDirect: single lambda (the Runnable), no inner
         // TaskBody lambda — saves ~100 bytes garbage per spawn.
+        // Tracked before it starts, so its end (which leaves the tracker) cannot come first.
+        final PromiseTracker tracker = trackerObj instanceof PromiseTracker t ? t : null;
         Thread vThread = env.newTruffleThreadBuilder(() ->
             runPromiseTaskDirect(handlerChain, parentScope, promise,
-                callTarget, closureValues, callNode, semaphore)
+                callTarget, closureValues, callNode, semaphore, tracker)
         ).virtual(true).build();
 
         promise.setExecutingThread(vThread);
+        if (tracker != null) tracker.track(promise);
         vThread.start();
-
-        // Track for cleanup
-        if (trackerObj instanceof PromiseTracker tracker) {
-            tracker.track(promise);
-        }
 
         return promise;
     }
@@ -960,14 +976,14 @@ public final class AsyncNatives {
     }
 
     /**
-     * Finalize OS thread scope - clean up the tracker.
-     * Same semantics as finalizeScopeNative - unawaited tasks continue running.
+     * End of an OSThreadAsync perform block: wait for every task to finish.
+     * See {@link PromiseTracker#finish}.
      */
     @TruffleBoundary
     public static MezzeRecord osFinalizeScope(MezzeRecord args) {
         Object trackerObj = getFieldValue(args, "tracker");
         if (trackerObj instanceof PromiseTracker tracker) {
-            tracker.clear();
+            tracker.finish(false);
         }
         return MezzeRecord.empty();
     }
@@ -996,17 +1012,15 @@ public final class AsyncNatives {
         MezzePromise promise = new MezzePromise(null, null);
 
         // Platform thread (not virtual). runPromiseTaskDirect: single lambda.
+        final PromiseTracker tracker = trackerObj instanceof PromiseTracker t ? t : null;
         Thread thread = env.newTruffleThreadBuilder(() ->
             runPromiseTaskDirect(handlerChain, parentScope, promise,
-                callTarget, fullArgs, callNode, null)
+                callTarget, fullArgs, callNode, null, tracker)
         ).build();
 
         promise.setExecutingThread(thread);
+        if (tracker != null) tracker.track(promise);
         thread.start();
-
-        if (trackerObj instanceof PromiseTracker tracker) {
-            tracker.track(promise);
-        }
 
         return promise;
     }
@@ -1095,7 +1109,7 @@ public final class AsyncNatives {
         // runPromiseTaskDirect: single lambda, no inner TaskBody.
         Thread vThread = env.newTruffleThreadBuilder(() ->
             runPromiseTaskDirect(handlerChain, parentScope, promise,
-                f.getCallTarget(), fullArgs, callNode, null)
+                f.getCallTarget(), fullArgs, callNode, null, null)
         ).virtual(true).build();
 
         promise.setExecutingThread(vThread);
@@ -1778,7 +1792,8 @@ public final class AsyncNatives {
     private static void runPromiseTaskDirect(
             HandlerChainEntry[] chain, Object scope, MezzePromise promise,
             com.oracle.truffle.api.CallTarget callTarget, Object[] args,
-            IndirectCallNode callNode, java.util.concurrent.Semaphore semaphore) {
+            IndirectCallNode callNode, java.util.concurrent.Semaphore semaphore,
+            PromiseTracker tracker) {
         boolean installed = false;
         try {
             if (scope != null) HandlerChainRegistry.restoreScopeVar(scope);
@@ -1789,6 +1804,8 @@ public final class AsyncNatives {
             if (semaphore != null) semaphore.acquireUninterruptibly();
             Object result;
             try {
+                // Cancelled while it waited for a permit (or before it started): never run the body.
+                if (promise.isDone()) return;
                 result = callNode.call(callTarget, args);
             } finally {
                 if (semaphore != null) semaphore.release();
@@ -1803,6 +1820,7 @@ public final class AsyncNatives {
             promise.fail(e);
         } finally {
             if (installed) HandlerChainRegistry.clearHandlerChain();
+            if (tracker != null) tracker.taskEnded(promise);
         }
     }
 

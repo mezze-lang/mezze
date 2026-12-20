@@ -407,6 +407,11 @@ pub type JoinOutcome 'a = |
 ## Cancelling is asked for with `cancel` and seen on the promise
 ## (`p.is_cancelled {}`). A task notices at its next wait: `await`, `sleep`,
 ## `park`, or a channel or lock. A task that only computes runs to the end.
+##
+## No task outlives the `perform` block that started it. When the block ends,
+## `LoomAsync` and `CoopAsync` cancel the tasks still running (`CancelScopeTeardown`)
+## and wait until they have stopped; `OSThreadAsync` waits for them to finish, since
+## its tasks compute and would not notice a cancel. To keep a result, `await` it.
 #{ unhandled: "Wrap it in a scheduler: `perform LoomAsync in …` (virtual threads), `OSThreadAsync` (platform threads), `CoopAsync` (one thread, repeatable order; install a `Time` performer beside it), or your own `impl Async`." }
 effect Async where {
   ## Start `f` as a task and return its promise at once. `f`'s own effects
@@ -422,7 +427,7 @@ effect Async where {
   park_until: { predicate: {} -> Bool <...>, ms: Int } -> Bool <Async>
 }
 
-# The host's record of a perform block's tasks: what `initialize_scope` opens and `finalize_scope` waits on.
+# The host's record of a perform block's tasks: what `initialize_scope` opens and `finalize_scope` cancels and/or waits on.
 newtype PromiseTracker = __NativePromiseTracker
 let async_init_scope: {} -> PromiseTracker = {} -> __native_async_init_scope {}
 let async_finalize_scope: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope { tracker = tracker }
@@ -431,6 +436,8 @@ let async_finalize_scope_os: { tracker: PromiseTracker } -> {} = { tracker } -> 
 
 # initialize_scope / finalize_scope bracket the perform block: they track its tasks.
 ## A virtual thread per task: millions of cheap tasks. The usual choice.
+## At the end of the block, tasks still running are cancelled and waited for; one in a
+## long computation with no wait in it is waited for until it ends.
 impl Async for LoomAsync where {
   initialize_scope = {} -> async_init_scope {},
   finalize_scope = {} -> async_finalize_scope { tracker = scope },
@@ -458,6 +465,7 @@ impl Async for LoomAsyncWith { max_concurrent: Int } where {
 }
 
 ## A platform thread per task: CPU-bound work running in parallel.
+## At the end of the block, tasks still running are waited for (not cancelled).
 impl Async for OSThreadAsync where {
   initialize_scope = {} -> async_init_scope_os {},
   finalize_scope = {} -> async_finalize_scope_os { tracker = scope },

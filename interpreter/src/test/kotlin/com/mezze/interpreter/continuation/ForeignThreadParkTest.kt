@@ -101,15 +101,14 @@ class ForeignThreadParkTest {
             use std::effects::time::{ SystemTime }
             use std::effects::async::atom::{ atom, deref, reset }
             use std::result
-            perform SystemTime, CoopAsync in do
+            perform SystemTime, LoomAsync in do
               let flag = atom { val = 0 }
-              perform LoomAsync in do
-                Async.spawn { f = {} -> do
-                  sleep { ms = 30 }
-                  reset { atom = flag, val = 1 } }
-                {}
-              park { predicate = {} -> deref { atom = flag } == 1 }
-              deref { atom = flag }
+              Async.spawn { f = {} -> do
+                sleep { ms = 30 }
+                reset { atom = flag, val = 1 } }
+              perform CoopAsync in do
+                park { predicate = {} -> deref { atom = flag } == 1 }
+                deref { atom = flag }
             """,
         ),
     )
@@ -127,14 +126,15 @@ class ForeignThreadParkTest {
             use std::effects::time::{ SystemTime }
             use std::collections::seq
             use std::result
-            perform SystemTime, CoopAsync in do
+            perform SystemTime, LoomAsync in do
               let ch = chan_bounded { cap = 4 }
-              let producer = perform LoomAsync in Async.spawn { f = {} -> do
+              Async.spawn { f = {} -> do
                 seq::range { start = 0, end = 100 }.for_each { f = { x } -> do
                   sleep { ms = 1 }
                   send { ch = ch, val = x } }
                 {} }
-              seq::fold { xs = seq::range { start = 0, end = 100 }, init = 0, f = { acc, x } -> acc + recv { ch = ch } }
+              perform CoopAsync in
+                seq::fold { xs = seq::range { start = 0, end = 100 }, init = 0, f = { acc, x } -> acc + recv { ch = ch } }
             """,
         ),
     )
@@ -175,13 +175,13 @@ class ForeignThreadParkTest {
             use std::effects::async::{ Async, LoomAsync, CoopAsync, await, sleep, promise_from }
             use std::effects::time::{ SystemTime }
             use std::result
-            perform SystemTime, CoopAsync in do
-              let p = promise_from { setup = { complete, fail, on_cancel } -> perform LoomAsync in do
+            perform SystemTime, LoomAsync in do
+              let p = promise_from { setup = { complete, fail, on_cancel } -> do
                 Async.spawn { f = {} -> do
                   sleep { ms = 30 }
                   complete { val = 42 } }
                 {} }
-              result::get_or { result = await { p = p }, def = 0 - 1 }
+              perform CoopAsync in result::get_or { result = await { p = p }, def = 0 - 1 }
             """,
         ),
     )
