@@ -51,7 +51,7 @@
 
 `partition`
 
-## Rows that bind to no declared op (32)
+## Rows that bind to no declared op (33)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -90,4 +90,5 @@ real; the name needs a home.
 | `sorted_map::take_200_entries` | 346 | sorted_mapops:32 |
 | `sorted_map::to_list_200_entries` | 6 388 | sorted_mapops:33 |
 | `sorted_map::to_map_200_entries` | 56 458 | sorted_mapops:34 |
+| `sorted_map::to_map_bulk` | 44 757 | sorted_mapops:34 |
 | `sorted_map::values_200_entries` | 3 016 | sorted_mapops:35 |

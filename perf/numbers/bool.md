@@ -4,18 +4,33 @@
 
 # bool
 
-`std::bool` · 7 operations · 0 with a bench row · 0 with a number
+`std::bool` · 7 operations · 7 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `and` | **UNMEASURED** | | | | |
-| `iff` | **UNMEASURED** | | | | |
-| `implies` | **UNMEASURED** | | | | |
-| `not` | **UNMEASURED** | | | | |
-| `or` | **UNMEASURED** | | | | |
-| `to_str` | **UNMEASURED** | | | | |
-| `xor` | **UNMEASURED** | | | | |
+| `and` | 1 189 | 20000 | 0 | — | boolops:1 |
+| `iff` | 1 440 | 20000 | 0 | — | boolops:2 |
+| `implies` | 1 188 | 20000 | 0 | — | boolops:3 |
+| `not` | 626 | 20000 | 0 | — | boolops:4 |
+| `or` | 1 222 | 20000 | 0 | — | boolops:5 |
+| `to_str` | 891 | 20000 | 0 | — | boolops:6 |
+| `xor` | 1 308 | 20000 | 0 | — | boolops:7 |
 
-## Unmeasured (7 of 7)
+## Unmeasured (0 of 7)
 
-`and`, `iff`, `implies`, `not`, `or`, `to_str`, `xor`
+none
+
+## Rows that bind to no declared op (6)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `bool::and_200` | 1 201 | boolops:1 |
+| `bool::iff_200` | 1 391 | boolops:2 |
+| `bool::implies_200` | 1 349 | boolops:3 |
+| `bool::not_200` | 687 | boolops:4 |
+| `bool::or_200` | 1 251 | boolops:5 |
+| `bool::xor_200` | 1 370 | boolops:7 |

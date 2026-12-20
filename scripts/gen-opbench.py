@@ -162,6 +162,7 @@ def consume(ret):
     if ret.startswith('['): return 'seq::size { xs = r }'
     if ret == 'Bytes': return 'bytes::size { b = r }'
     if ret == 'Str': return 'str::size { s = r }'
+    if ret == 'Frac': return 'frac::numerator { n = r }'
     for coll, (_, size) in COLLS.items():
         if ret.startswith(coll + ' '): return size
     m = re.match(r"\{ (\w+): \[", ret)          # a record whose first field is a sequence
@@ -225,6 +226,7 @@ use std::effects::args::{ SystemArgs, argv }
 use std::int
 use std::str
 use std::float
+use std::frac
 use std::option
 
 let time_it = { f } -> perform SystemTime in do
@@ -283,7 +285,26 @@ def main():
             if fn is None: raise Skip('not a function: ' + sig[:60])
             fields, ret = fn
             prep = set()
-            args = ', '.join(f'{fname} = {arg_for(fname, ty, prep)}' for fname, ty in fields)
+            # SCALAR MODE: when every argument is a scalar, one call per ELEMENT — the kernel
+            # folds over 0..n, the first Int argument is the element (the first Float / Str
+            # is made from it), so the call cannot be hoisted and the row is ps per CALL.
+            scalar = bool(fields) and all(ty.strip() in ('Int', 'Float', 'Bool', 'Str', 'Frac') for _, ty in fields)
+            parts, used = [], set()
+            for fname, ty in fields:
+                t = ty.strip()
+                if scalar and t not in used and t in ('Int', 'Float', 'Str', 'Bool', 'Frac'):
+                    used.add(t)
+                    parts.append(f'{fname} = ' + {'Int': 'x', 'Float': 'float::from_int { n = x }',
+                                                   'Str': 'int::to_str { n = x }', 'Bool': 'x % 2 == 0',
+                                                   'Frac': 'frac::make { numerator = x + 1, denominator = 7 }'}[t])
+                elif scalar and t == 'Bool':
+                    parts.append(f'{fname} = x % 3 == 0')
+                elif scalar and t == 'Frac':
+                    parts.append(f'{fname} = frac::make {{ numerator = 3, denominator = 5 }}')
+                else:
+                    parts.append(f'{fname} = {arg_for(fname, ty, prep)}')
+            scalar = scalar and bool(used)
+            args = ', '.join(parts)
             use = consume(ret)
         except Skip as e:
             skipped.append((name, str(e))); continue
@@ -293,7 +314,11 @@ def main():
         out += f'  else if k == {k} then do\n'
         for p in PREP:  # in definition order: a later one may use an earlier one
             if p in prep: out += PREP[p]
-        if use == '0':      # a Unit result: nothing to bind
+        if scalar:
+            body = f'      {call}\n      0\n' if use == '0' else f'      let r = {call}\n      {use}\n'
+            out += f'    let one = {{ x }} -> do\n{body}'
+            out += '    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }\n'
+        elif use == '0':      # a Unit result: nothing to bind
             out += f'    let f = {{}} -> do\n      {call}\n      0\n'
         else:
             out += f'    let f = {{}} -> do\n      let r = {call}\n      {use}\n'

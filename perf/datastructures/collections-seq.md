@@ -137,7 +137,7 @@
 
 `equal_range`
 
-## Rows that bind to no declared op (32)
+## Rows that bind to no declared op (34)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -153,6 +153,8 @@ real; the name needs a home.
 | `seq::count_if_written_as_fold_tree` | 919 | collfold:28 |
 | `seq::count_plain` | 140 | collfold:17 |
 | `seq::count_plain_mod2_sign_correct` | 211 | collfold:17 |
+| `seq::ends_with_zipped_scan` | 1 412 | seqops:23 |
+| `seq::ends_with_zipped_scan_before` | 21 509 | seqops:23 |
 | `seq::filter_sum_PLAIN_OPEN` | 10 276 | collfold:21 |
 | `seq::filter_sum_let_in_predicate` | 1 113 | collfold:22 |
 | `seq::filter_sum_plain_mod3` | 751 | collfold:21 |

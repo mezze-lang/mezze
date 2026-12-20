@@ -4,24 +4,44 @@
 
 # float
 
-`std::float` · 13 operations · 2 with a bench row · 0 with a number
+`std::float` · 13 operations · 12 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `abs` | **UNMEASURED** | | | | |
-| `clamp` | **UNMEASURED** | | | | |
-| `from_int` | — | | | | called in codec-vs-handwritten, dequeops, floatloop, http-work-route, listops, mandelannot, seqops, setops, sorted_setops, no number |
+| `abs` | 887 | 20000 | 0 | — | floatops:1 |
+| `clamp` | 7 927 | 20000 | 0 | — | floatops:2 |
+| `from_int` | 841 | 20000 | 0 | — | floatops:3 |
 | `from_nat` | **UNMEASURED** | | | | |
-| `from_str` | **UNMEASURED** | | | | |
-| `is_finite` | **UNMEASURED** | | | | |
-| `is_infinite` | **UNMEASURED** | | | | |
-| `is_nan` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `sign` | **UNMEASURED** | | | | |
-| `to_int` | **UNMEASURED** | | | | |
-| `to_str` | — | | | | called in floatloop, hetero, hofpoly, no number |
+| `from_str` | 41 802 | 20000 | 2 | — | floatops:4 |
+| `is_finite` | 767 | 20000 | 0 | — | floatops:5 |
+| `is_infinite` | 733 | 20000 | 0 | — | floatops:6 |
+| `is_nan` | 530 | 20000 | 0 | — | floatops:7 |
+| `max` | 870 | 20000 | 0 | — | floatops:8 |
+| `min` | 973 | 20000 | 0 | — | floatops:9 |
+| `sign` | 1 125 | 20000 | 0 | — | floatops:10 |
+| `to_int` | 10 268 | 20000 | 0 | — | floatops:11 |
+| `to_str` | 25 119 | 20000 | 1 | — | floatops:12 |
 
-## Unmeasured (11 of 13)
+## Unmeasured (1 of 13)
 
-`abs`, `clamp`, `from_nat`, `from_str`, `is_finite`, `is_infinite`, `is_nan`, `max`, `min`, `sign`, `to_int`
+`from_nat`
+
+## Rows that bind to no declared op (11)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `float::abs_200` | 902 | floatops:1 |
+| `float::from_int_200` | 878 | floatops:3 |
+| `float::from_str_200` | 34 116 | floatops:4 |
+| `float::is_finite_200` | 833 | floatops:5 |
+| `float::is_infinite_200` | 769 | floatops:6 |
+| `float::is_nan_200` | 579 | floatops:7 |
+| `float::max_200` | 912 | floatops:8 |
+| `float::min_200` | 1 009 | floatops:9 |
+| `float::sign_200` | 1 181 | floatops:10 |
+| `float::to_int_200` | 9 404 | floatops:11 |
+| `float::to_str_200` | 29 508 | floatops:12 |

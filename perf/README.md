@@ -44,14 +44,14 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [int](numbers/int.md) | 19 | 3 | 2 | 16% |
+| [int](numbers/int.md) | 19 | 18 | 17 | 95% |
 | [core](numbers/math-core.md) | 19 | 0 | 0 | 0% |
-| [frac](numbers/frac.md) | 18 | 3 | 2 | 17% |
+| [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
 | [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
-| [float](numbers/float.md) | 13 | 2 | 0 | 15% |
+| [float](numbers/float.md) | 13 | 12 | 12 | 92% |
 | [nat](numbers/nat.md) | 12 | 1 | 1 | 8% |
-| [bool](numbers/bool.md) | 7 | 0 | 0 | 0% |
-| **subtotal** | **102** | **9** | **5** | **9%** |
+| [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
+| **subtotal** | **102** | **55** | **54** | **54%** |
 
 ## Effects
 
@@ -147,11 +147,11 @@ drift from the code.
 |---|---|---|---|---|
 | Data structures | 631 | 582 | 480 | 92% |
 | Effects | 566 | 9 | 8 | 2% |
-| Numbers and math | 102 | 9 | 5 | 9% |
+| Numbers and math | 102 | 55 | 54 | 54% |
 | Core types | 98 | 21 | 13 | 21% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **625** | **510** | **42%** |
+| **TOTAL** | **1474** | **671** | **559** | **46%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

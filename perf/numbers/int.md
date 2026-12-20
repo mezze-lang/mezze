@@ -4,30 +4,57 @@
 
 # int
 
-`std::int` · 19 operations · 3 with a bench row · 2 with a number
+`std::int` · 19 operations · 18 with a bench row · 17 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `abs` | **UNMEASURED** | | | | |
-| `add` | **UNMEASURED** | | | | |
-| `clamp` | 5 187 |  |  | — | surface:30 |
-| `divide` | **UNMEASURED** | | | | |
+| `abs` | 725 | 20000 | 0 | — | intops:1 |
+| `add` | 743 | 20000 | 0 | — | intops:2 |
+| `clamp` | 639 | 20000 | 0 | — | intops:3 |
+| `divide` | 846 | 20000 | 0 | — | intops:4 |
 | `from_nat` | **UNMEASURED** | | | | |
-| `from_str` | — | | | | called in allocsurface, asyncsurface, boxing_probe, buffersurface, bytesops, bytesurface, chain, collfold, constrained_call, contloop, contsurface, coresurface, datetimesurface, defunc, dequeabi, dequeops, dispatch_probe, divcost, dotprobe, ds_matrix, dsmore, effectsurface, floatloop, foldshape, fuseall, fusecross, fusegaps, hofcapture, hofpoly, http-work-route, iter_perf_compare, iterops, iterremit, iterstage, jsonsurface, letcost, listops, listwalk, mandelannot, mapops, mapsurface, mutabi, mutvsimmut, nonemptylistops, parallelops, polyglot_js, polyglot_jvm, polyglot_numpy, polyglot_python, polyglot_tax, random_cost, recfields, recordcost, recsplit, seqops, seqsurface, setops, setprobe, sorted_mapops, sorted_setops, strops, surface, tailannot, tailonly, variantcost, wrapalloc, no number |
-| `gcd` | **UNMEASURED** | | | | |
-| `is_even` | **UNMEASURED** | | | | |
-| `is_odd` | **UNMEASURED** | | | | |
-| `lcm` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `modulo` | **UNMEASURED** | | | | |
-| `multiply` | **UNMEASURED** | | | | |
-| `pow` | **UNMEASURED** | | | | |
-| `sign` | **UNMEASURED** | | | | |
-| `subtract` | **UNMEASURED** | | | | |
-| `to_nat` | **UNMEASURED** | | | | |
-| `to_str` | 7 044 |  |  | — | surface:7 |
+| `from_str` | 24 338 | 20000 | 1 | — | intops:5 |
+| `gcd` | 10 549 | 20000 | 0 | — | intops:6 |
+| `is_even` | 752 | 20000 | 0 | — | intops:7 |
+| `is_odd` | 646 | 20000 | 0 | — | intops:8 |
+| `lcm` | 12 231 | 20000 | 0 | — | intops:9 |
+| `max` | 750 | 20000 | 0 | — | intops:10 |
+| `min` | 726 | 20000 | 0 | — | intops:11 |
+| `modulo` | 1 064 | 20000 | 0 | — | intops:12 |
+| `multiply` | 732 | 20000 | 0 | — | intops:13 |
+| `pow` | — | | | | called in intops, no number |
+| `sign` | 760 | 20000 | 0 | — | intops:15 |
+| `subtract` | 762 | 20000 | 0 | — | intops:16 |
+| `to_nat` | 9 942 | 20000 | 0 | — | intops:17 |
+| `to_str` | 7 671 | 20000 | 0 | — | intops:18 |
 
-## Unmeasured (16 of 19)
+## Unmeasured (1 of 19)
 
-`abs`, `add`, `divide`, `from_nat`, `gcd`, `is_even`, `is_odd`, `lcm`, `max`, `min`, `modulo`, `multiply`, `pow`, `sign`, `subtract`, `to_nat`
+`from_nat`
+
+## Rows that bind to no declared op (18)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `int::abs_200` | 759 | intops:1 |
+| `int::add_200` | 771 | intops:2 |
+| `int::clamp_200` | 683 | intops:3 |
+| `int::divide_200` | 975 | intops:4 |
+| `int::from_str_200` | 20 179 | intops:5 |
+| `int::gcd_200` | 5 241 | intops:6 |
+| `int::is_even_200` | 790 | intops:7 |
+| `int::is_odd_200` | 698 | intops:8 |
+| `int::lcm_200` | 6 665 | intops:9 |
+| `int::max_200` | 799 | intops:10 |
+| `int::min_200` | 783 | intops:11 |
+| `int::modulo_200` | 1 120 | intops:12 |
+| `int::multiply_200` | 796 | intops:13 |
+| `int::sign_200` | 787 | intops:15 |
+| `int::subtract_200` | 837 | intops:16 |
+| `int::to_nat_200` | 8 891 | intops:17 |
+| `int::to_str_200` | 6 760 | intops:18 |
+| `int::walk_floor_fold` | 59 | intops:0 |

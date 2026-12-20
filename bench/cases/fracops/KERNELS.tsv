@@ -1,0 +1,17 @@
+1	abs	{ n: Frac } -> Frac
+2	add	{ l: Frac, r: Frac } -> Frac
+3	denominator	{ n: Frac } -> Int
+4	divide	{ l: Frac, r: Frac } -> Frac
+5	equals	{ l: Frac, r: Frac } -> Bool
+6	from_float	{ f: Float } -> Option Frac
+7	from_int	{ n: Int } -> Frac
+8	greater_than	{ l: Frac, r: Frac } -> Bool
+9	less_than	{ l: Frac, r: Frac } -> Bool
+10	make	{ numerator: Int, denominator: Int } -> Frac
+11	multiply	{ l: Frac, r: Frac } -> Frac
+12	negate	{ n: Frac } -> Frac
+13	numerator	{ n: Frac } -> Int
+14	reduce	{ n: Frac } -> Frac
+15	subtract	{ l: Frac, r: Frac } -> Frac
+16	to_float	{ n: Frac } -> Float
+17	to_str	{ n: Frac } -> Str

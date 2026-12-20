@@ -1,0 +1,12 @@
+1	abs	{ n: Float } -> Float
+2	clamp	{ n: Float, min: Float, max: Float } -> Float
+3	from_int	{ n: Int } -> Float
+4	from_str	{ s: Str } -> Option Float
+5	is_finite	{ n: Float } -> Bool
+6	is_infinite	{ n: Float } -> Bool
+7	is_nan	{ n: Float } -> Bool
+8	max	{ l: Float, r: Float } -> Float
+9	min	{ l: Float, r: Float } -> Float
+10	sign	{ n: Float } -> Float
+11	to_int	{ n: Float } -> Option Int
+12	to_str	{ n: Float } -> Str

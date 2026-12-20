@@ -1,0 +1,18 @@
+1	abs	{ n: Int } -> Int
+2	add	{ l: Int, r: Int } -> Int
+3	clamp	{ n: Int, min: Int, max: Int } -> Int
+4	divide	{ l: Int, r: Int } -> Int
+5	from_str	{ s: Str } -> Option Int
+6	gcd	{ l: Int, r: Int } -> Int
+7	is_even	{ n: Int } -> Bool
+8	is_odd	{ n: Int } -> Bool
+9	lcm	{ l: Int, r: Int } -> Int
+10	max	{ l: Int, r: Int } -> Int
+11	min	{ l: Int, r: Int } -> Int
+12	modulo	{ l: Int, r: Int } -> Int
+13	multiply	{ l: Int, r: Int } -> Int
+14	pow	{ base: Int, exp: Int } -> Int
+15	sign	{ n: Int } -> Int
+16	subtract	{ l: Int, r: Int } -> Int
+17	to_nat	{ n: Int } -> Option Nat
+18	to_str	{ n: Int } -> Str

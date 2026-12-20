@@ -1,0 +1,12 @@
+[package]
+name = "boolops"
+version = "0.1.0"
+
+[[app]]
+name = "boolops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

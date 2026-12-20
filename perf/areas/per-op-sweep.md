@@ -152,3 +152,17 @@ structural. `iter::zip` looked quadratic (1 879 -> 11 499 from 200 to 20 000) an
 is n^2 by construction in the generated kernel. Note for later: regenerating an already-swept
 case RENUMBERS its kernels when new operations become coverable, which would detach its ledger
 rows — those cases are re-swept deliberately, with fresh rows, not regenerated in place.
+
+## int, float, frac, bool — 2026-12-20 (scalar mode)
+
+Scalar operations are timed one call per element of 0..n inside a fold (the generator's new
+SCALAR MODE), so every row includes ~600-700 ps of harness (`bool::not` 626). Against that:
+Int and Float arithmetic, comparisons and Bool operations are free; `int::to_str` 7.7 ns,
+`int::from_str` 24 ns, `float::to_str` 25 ns, `float::from_str` 42 ns are in a normal range.
+
+**`frac` is the outlier: 33-88 ns a call.** `frac::from_int` — one long in, one record out — is
+19 ns. Every `Frac` is a `{numerator, denominator}` record with BOXED fields (a record, an
+`Object[]` and two `Long`s per fraction), made behind `@TruffleBoundary` in `FracNatives`, so
+it can never be scalar-replaced. The lever, measured but not built: a long-storage shape for
+`Frac` and the small fraction natives without a boundary. Also open: `float::to_int` ~10 ns
+and `float::clamp` ~8 ns for what should be a cast and two compares.

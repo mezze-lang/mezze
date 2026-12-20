@@ -4,34 +4,34 @@
 
 # frac
 
-`std::frac` · 18 operations · 3 with a bench row · 2 with a number
+`std::frac` · 18 operations · 17 with a bench row · 17 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `abs` | **UNMEASURED** | | | | |
-| `add` | 23 107 |  |  | — | surface:40 |
-| `denominator` | **UNMEASURED** | | | | |
-| `divide` | **UNMEASURED** | | | | |
-| `equals` | **UNMEASURED** | | | | |
-| `from_float` | **UNMEASURED** | | | | |
-| `from_int` | — | | | | called in surface, no number |
+| `abs` | 47 061 | 20000 | 2 | — | fracops:1 |
+| `add` | 88 437 | 20000 | 4 | — | fracops:2 |
+| `denominator` | 33 674 | 20000 | 1 | — | fracops:3 |
+| `divide` | 82 030 | 20000 | 4 | — | fracops:4 |
+| `equals` | 74 013 | 20000 | 3 | — | fracops:5 |
+| `from_float` | 14 234 | 20000 | 0 | — | fracops:6 |
+| `from_int` | 18 891 | 20000 | 0 | — | fracops:7 |
 | `from_nat` | **UNMEASURED** | | | | |
-| `greater_than` | **UNMEASURED** | | | | |
-| `less_than` | **UNMEASURED** | | | | |
-| `make` | **UNMEASURED** | | | | |
-| `multiply` | **UNMEASURED** | | | | |
-| `negate` | **UNMEASURED** | | | | |
-| `numerator` | 5 691 |  |  | — | surface:39 |
-| `reduce` | **UNMEASURED** | | | | |
-| `subtract` | **UNMEASURED** | | | | |
-| `to_float` | **UNMEASURED** | | | | |
-| `to_str` | **UNMEASURED** | | | | |
+| `greater_than` | 70 162 | 20000 | 3 | — | fracops:8 |
+| `less_than` | 59 327 | 20000 | 2 | — | fracops:9 |
+| `make` | 50 722 | 20000 | 2 | — | fracops:10 |
+| `multiply` | 80 245 | 20000 | 4 | — | fracops:11 |
+| `negate` | 46 379 | 20000 | 2 | — | fracops:12 |
+| `numerator` | 33 343 | 20000 | 1 | — | fracops:13 |
+| `reduce` | 48 597 | 20000 | 2 | — | fracops:14 |
+| `subtract` | 82 662 | 20000 | 4 | — | fracops:15 |
+| `to_float` | 33 427 | 20000 | 1 | — | fracops:16 |
+| `to_str` | 40 088 | 20000 | 2 | — | fracops:17 |
 
-## Unmeasured (15 of 18)
+## Unmeasured (1 of 18)
 
-`abs`, `denominator`, `divide`, `equals`, `from_float`, `from_nat`, `greater_than`, `less_than`, `make`, `multiply`, `negate`, `reduce`, `subtract`, `to_float`, `to_str`
+`from_nat`
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (20)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -39,5 +39,23 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `frac::abs_200` | 47 442 | fracops:1 |
+| `frac::add_200` | 85 482 | fracops:2 |
 | `frac::add_record_abi` | 35 494 | surface:40 |
+| `frac::denominator_200` | 32 156 | fracops:3 |
+| `frac::divide_200` | 76 877 | fracops:4 |
+| `frac::equals_200` | 77 156 | fracops:5 |
+| `frac::from_float_200` | 13 136 | fracops:6 |
+| `frac::from_int_200` | 18 476 | fracops:7 |
+| `frac::greater_than_200` | 67 890 | fracops:8 |
+| `frac::less_than_200` | 54 430 | fracops:9 |
+| `frac::make_200` | 35 041 | fracops:10 |
+| `frac::multiply_200` | 76 856 | fracops:11 |
+| `frac::negate_200` | 54 790 | fracops:12 |
+| `frac::numerator_200` | 29 608 | fracops:13 |
 | `frac::numerator_record_abi` | 8 746 | surface:39 |
+| `frac::reduce_200` | 46 929 | fracops:14 |
+| `frac::subtract_200` | 84 741 | fracops:15 |
+| `frac::to_float_200` | 33 026 | fracops:16 |
+| `frac::to_str_200` | 38 410 | fracops:17 |
+| `frac::walk_floor_fold` | 57 | fracops:0 |
