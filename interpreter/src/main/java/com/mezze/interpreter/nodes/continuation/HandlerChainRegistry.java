@@ -80,6 +80,11 @@ public final class HandlerChainRegistry {
         // for chain dispatch on a spawned task."
         int bdslHandleDepth = 0;
 
+        /** BDSL suspension (MEZZE_BDSL_PARK=1): how many native calls with an effectful callback
+         *  are on this thread's stack. A park beneath one cannot yield through the native's Java
+         *  frames, so it blocks its carrier instead (pinned, as Loom pins a thread). */
+        int pins = 0;
+
         // Current active scope value — the scope returned by the innermost
         // scoped handler's initialize_scope. Read by EffectBindingNode(SCOPE)
         // during op dispatch. Per-thread, so no cross-thread contention.
@@ -216,6 +221,12 @@ public final class HandlerChainRegistry {
      * its own state.
      */
     /** Also for a caller that will touch it many times (a carrier). */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public static void pin(int delta) { state().pins += delta; }
+
+    /** True when a park here would have a native's Java frames between it and its boundary. */
+    public static boolean pinned() { return state().pins > 0; }
+
     static EffectState state() {
         Owned o = LAST;
         Thread t = Thread.currentThread();

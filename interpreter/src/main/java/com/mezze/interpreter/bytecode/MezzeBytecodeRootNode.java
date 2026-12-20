@@ -7078,6 +7078,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /** BDSL suspension: enter/leave a native call whose callback may park (see HandlerChainRegistry.pin). */
+    @Operation
+    @ConstantOperand(type = int.class)
+    public static final class PinNative {
+        @Specialization
+        public static void doPin(int delta) {
+            com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.pin(delta);
+        }
+    }
+
     /** BDSL suspension: is this call's result a suspension to yield onward? */
     @Operation
     public static final class IsSuspension {

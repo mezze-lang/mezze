@@ -713,7 +713,17 @@ public final class TaskMachine {
      *  blocks ({@link #park}). */
     @TruffleBoundary
     public Object parkOrSuspend(ParkRequest request) {
-        if (com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK && currentTask() != null) return request;
+        if (com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK && currentTask() != null
+                && !HandlerChainRegistry.pinned()) {
+            // A predicate that already holds: nothing to wait for and nothing to suspend, as the
+            // carrier path's own pre-check. `yield_now` must always give the others a turn.
+            if (!isYield(request) && request.on instanceof MezzeVariant on0 && on0.getTag() == tagOnPredicates()) {
+                int now = readyIndex(request);
+                if (now >= 0) return parkReady(now);
+            }
+            if (BDSL_DEBUG) debugYield();
+            return request;
+        }
         return park(request);
     }
 
@@ -1213,6 +1223,32 @@ public final class TaskMachine {
     // ---------------------------------------------------------------- BDSL suspension
 
     private static final Object SUSPENDED = new Object();
+    private static final boolean BDSL_DEBUG = System.getenv("MEZZE_BDSL_DEBUG") != null;
+    private static int debugCount;
+
+    /** MEZZE_BDSL_DEBUG: the guest frames a yielding park will suspend, the first few times. */
+    @TruffleBoundary
+    private static void debugYield() {
+        boolean[] odd = {false};
+        int[] i = {0};
+        com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(fi -> {
+            com.oracle.truffle.api.nodes.Node call = fi.getCallNode();
+            if (i[0]++ > 0 && !(call instanceof com.oracle.truffle.api.nodes.DirectCallNode)) odd[0] = true;
+            return null;
+        });
+        int n = debugCount++;
+        if (n < 4 || n > 12) return;
+        StringBuilder sb = new StringBuilder("[bdsl] park yields under a non-direct call, pins=" + HandlerChainRegistry.pinned() + ", frames (innermost first):");
+        com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(fi -> {
+            com.oracle.truffle.api.nodes.Node call = fi.getCallNode();
+            com.oracle.truffle.api.nodes.RootNode r = ((com.oracle.truffle.api.RootCallTarget) fi.getCallTarget()).getRootNode();
+            sb.append("\n  ").append(r.getName()).append(" ").append(r.getSourceSection() == null ? "" : r.getSourceSection().getSource().getName() + ":" + r.getSourceSection().getStartLine()).append(" [").append(r.getClass().getSimpleName()).append("]")
+              .append(" called from ").append(call == null ? "null" : call.getClass().getName())
+              .append(call != null && call.getRootNode() != null ? " in " + call.getRootNode().getName() : "");
+            return null;
+        });
+        System.err.println(sb);
+    }
 
     /** Walk a run's result: descend nested continuations to the leaf (a park), or hand completed
      *  values outward through the suspended roots until the task's own result comes back. */

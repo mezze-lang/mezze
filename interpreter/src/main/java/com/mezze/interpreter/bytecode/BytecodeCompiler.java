@@ -2003,7 +2003,16 @@ public final class BytecodeCompiler {
 
                 b.endBlock();
             } else if (!tryEmitAccumulatorLoop(ir, captureCount, b, argCount, localMap)) {
-                emitNode(ir.getBody(), b, argCount, localMap);
+                // A `perform` op in tail position returns its suspension as this root's value; the
+                // caller's wrapper yields it, so this root need not suspend too (one fewer
+                // continueWith per park through every stdlib wrapper such as await / yield_now).
+                NodeIR outerTail = this.tailPerform;
+                this.tailPerform = tailPerformOf(ir.getBody());
+                try {
+                    emitNode(ir.getBody(), b, argCount, localMap);
+                } finally {
+                    this.tailPerform = outerTail;
+                }
             }
 
             b.endReturn();
@@ -2572,7 +2581,22 @@ public final class BytecodeCompiler {
         // TAIL call needs none: the callee's continuation IS this frame's. The
         // perform op itself is wrapped the same way (a parking handler returns a
         // park request through it).
-        if (needsSuspendPropagation(node)) {
+        if (BDSL_PARK && node instanceof CallNativeIR cn && cn.getMaySuspend()) {
+            // A park inside this native's callback cannot yield through the native's Java frames:
+            // pin the thread for the call, so such a park blocks its carrier instead.
+            b.beginBlock();
+            BytecodeLocal slot = b.createLocal();
+            b.emitPinNative(1);
+            b.beginTryFinally(() -> b.emitPinNative(-1));
+            b.beginStoreLocal(slot);
+            emitNodeBody(node, b, argCount, localMap);
+            b.endStoreLocal();
+            b.endTryFinally();
+            b.emitLoadLocal(slot);
+            b.endBlock();
+            return;
+        }
+        if (needsSuspendPropagation(node) && node != tailPerform) {
             emitWithSuspendPropagation(() -> emitNodeBody(node, b, argCount, localMap), b);
             return;
         }
@@ -2583,6 +2607,22 @@ public final class BytecodeCompiler {
      *  chain of BDSL continuations, not a blocked carrier. Read at run time (the lowering runs in
      *  the process that executes). */
     public static final boolean BDSL_PARK = "1".equals(System.getenv("MEZZE_BDSL_PARK"));
+
+    private static boolean fallbackMaySuspend(NodeIR n) {
+        if (n instanceof CallNativeIR cn) return cn.getMaySuspend();
+        if (n instanceof CallDirectIR cd) return cd.getMaySuspend();
+        if (n instanceof CallIndirectIR ci) return ci.getMaySuspend();
+        return true;   // unknown shape: do not fuse a chain we cannot vouch for
+    }
+
+    /** The root's tail `perform` op being emitted, which needs no propagation wrapper. */
+    private NodeIR tailPerform;
+
+    private static NodeIR tailPerformOf(NodeIR body) {
+        if (body instanceof PerformOpIR) return body;
+        if (body instanceof com.mezze.language.truffleir.BlockIR blk && blk.getResult() instanceof PerformOpIR) return blk.getResult();
+        return null;
+    }
 
     private static boolean needsSuspendPropagation(NodeIR node) {
         if (!BDSL_PARK) return false;
@@ -2991,7 +3031,11 @@ public final class BytecodeCompiler {
         if (node instanceof FusedChainIR chain) {
             // #446 Phase 4b — canonicalized iter chain from ChainCanonicalizer.
             // See emitCanonicalIterChain for the full policy.
-            if (emitCanonicalIterChain(chain, b, argCount, localMap)) return;
+            // BDSL suspension: the fused loop calls its callbacks from a Java op, where a park cannot
+            // yield; a chain whose callbacks may suspend runs as its original native call instead,
+            // which pins the thread for the call (see emitNode).
+            boolean suspendingChain = BDSL_PARK && chain.getFallback() != null && fallbackMaySuspend(chain.getFallback());
+            if (!suspendingChain && emitCanonicalIterChain(chain, b, argCount, localMap)) return;
             // The emitter can't handle this chain (complex fold body,
             // un-classifiable predicate, etc.). Fall back to the original
             // node preserved by the canonicalizer. This is the safe path:
