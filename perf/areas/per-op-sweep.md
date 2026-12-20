@@ -392,3 +392,10 @@ loop emitter. Multi-hour emitter work for one op at ~16.7 ns/elem — deferred.
 `now` 30 ns, `current_*` 32-36 ns (Java `Instant.now` ~25-40 ns). The census put `instant_now` /
 `duration_monotonic` (zero-parameter, scalar since B-24) on the generic scalar call; with the `Z`
 shape the getters moved 3-8% — the clock read and the zoned field extraction are the cost.
+
+## log, sample, agent — 2026-12-21
+
+log under `QuietConsole` (the dispatch without terminal I/O): 9.5-16.7 ns a call — the Log effect
+through the churned tier (one perform per pass) plus a no-op. sample under `SeededSample`: 9-19 ns,
+`scripted` 52 (record-ABI `scripted_next`). agent under LoomAsync: deref 8.6, has_error 8.9,
+agent 22.9, send 166 (it schedules async work); all seven agent natives record-ABI.

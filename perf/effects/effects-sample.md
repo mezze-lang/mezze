@@ -4,24 +4,24 @@
 
 # sample
 
-`std::effects::sample` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::sample` · 10 operations · 5 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `choose` | **UNMEASURED** | | | | |
+| `choose` | 17 903 | 20000 | 0 | — | sampleops:1 |
 | `default_config` | **UNMEASURED** | | | | |
 | `default_size` | **UNMEASURED** | | | | |
 | `frequency` | **UNMEASURED** | | | | |
-| `int_between` | **UNMEASURED** | | | | |
+| `int_between` | 11 644 | 20000 | 0 | — | sampleops:2 |
 | `list_of` | **UNMEASURED** | | | | |
-| `one_of` | **UNMEASURED** | | | | |
+| `one_of` | 19 270 | 20000 | 0 | — | sampleops:3 |
 | `resize` | **UNMEASURED** | | | | |
-| `scripted` | **UNMEASURED** | | | | |
-| `size` | **UNMEASURED** | | | | |
+| `scripted` | 51 644 | 20000 | 2 | — | sampleops:4 |
+| `size` | 9 066 | 20000 | 0 | — | sampleops:5 |
 
-## Unmeasured (10 of 10)
+## Unmeasured (5 of 10)
 
-`choose`, `default_config`, `default_size`, `frequency`, `int_between`, `list_of`, `one_of`, `resize`, `scripted`, `size`
+`default_config`, `default_size`, `frequency`, `list_of`, `resize`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `sample::set`) are NOT counted here — the scan looks for

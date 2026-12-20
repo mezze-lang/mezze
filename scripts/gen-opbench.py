@@ -134,6 +134,7 @@ MUTCELLS = {
     'Latch':     ('mlatch', None,    "latch::latch { count = 1000000000 }"),
     # a SETTLED promise: await / try_await / inspect return at once
     'Promise':   ('mprom', None,     "async::promise_of { val = 7 }"),
+    'Agent':     ('magent', None,    "agent::agent { val = 0 }"),
 }
 
 # Ops that BLOCK (retry) on the state a per-element loop drives them into — an empty TMVar or
@@ -151,7 +152,9 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'},
             # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
             'async': {'sleep', 'cancel'},
-            'time': {'sleep'}}
+            'time': {'sleep'},
+            # timeout_ms = x waits up to x ms while sends are pending
+            'agent': {'await_agent_timeout'}}
 
 # Modules whose ops need a performer: every kernel's pass runs inside `perform <P> in`, with its
 # cells built there. module -> (performer, extra import)
@@ -169,6 +172,10 @@ PERFORMERS = {
     'random':    ('SeededRandom { seed = 42 }', 'use std::effects::random::{ SeededRandom }\n'),
     'async':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
     'time':      ('SystemTime', ''),   # the harness header already imports SystemTime
+    # QuietConsole: the Log dispatch without terminal I/O
+    'log':       ('QuietConsole', 'use std::effects::log::{ QuietConsole }\n'),
+    'sample':    ('SeededSample { seed = 42 }', 'use std::effects::sample::{ SeededSample }\n'),
+    'agent':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
 }
 CELLS_USED = set()
 

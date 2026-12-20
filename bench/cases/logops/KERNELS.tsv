@@ -1,0 +1,7 @@
+1	debug	{ msg: Str } -> {} <Log>
+2	error	{ msg: Str } -> {} <Log>
+3	info	{ msg: Str } -> {} <Log>
+4	print	{ msg: Str } -> {} <Log>
+5	println	{ msg: Str } -> {} <Log>
+6	trace	{ msg: Str } -> {} <Log>
+7	warn	{ msg: Str } -> {} <Log>

@@ -3572,3 +3572,24 @@ time	current_month	35233	200	20000	timeops:4	2026-12-20
 time	current_second	32768	200	20000	timeops:5	2026-12-20
 time	current_year	35712	200	20000	timeops:6	2026-12-20
 time	now	30269	200	20000	timeops:10	2026-12-20
+# LOG / SAMPLE / AGENT SWEEPS 2026-12-21 (generated; log under QuietConsole = the Log dispatch without terminal I/O, one perform per pass; sample under SeededSample { seed = 42 }; agent under LoomAsync — send schedules async work per element; send_off unconverged). All 7 agent natives + scripted_next are RECORD-ABI.
+log	walk_floor_fold	56	43200	20000	logops:0	2026-12-21
+log	debug	10135	1200	20000	logops:1	2026-12-21
+log	error	10048	1200	20000	logops:2	2026-12-21
+log	info	10835	1200	20000	logops:3	2026-12-21
+log	print	9635	1200	20000	logops:4	2026-12-21
+log	println	16703	200	20000	logops:5	2026-12-21
+log	trace	12589	200	20000	logops:6	2026-12-21
+log	warn	9519	1200	20000	logops:7	2026-12-21
+sample	choose	17903	200	20000	sampleops:1	2026-12-21
+sample	int_between	11644	1200	20000	sampleops:2	2026-12-21
+sample	one_of	19270	1200	20000	sampleops:3	2026-12-21
+sample	scripted	51644	200	20000	sampleops:4	2026-12-21
+sample	size	9066	1200	20000	sampleops:5	2026-12-21
+agent	agent	22922	200	20000	agentops:1	2026-12-21
+agent	agent_error	8322	1200	20000	agentops:2	2026-12-21
+agent	await_agent	26385	200	20000	agentops:3	2026-12-21
+agent	deref_agent	8613	1200	20000	agentops:4	2026-12-21
+agent	has_error	8889	1200	20000	agentops:5	2026-12-21
+agent	restart_agent	18395	200	20000	agentops:6	2026-12-21
+agent	send	165896	200	20000	agentops:7	2026-12-21
