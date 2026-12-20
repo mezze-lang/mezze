@@ -10,6 +10,19 @@
 > so a parked task does not enter Truffle's per-context thread registry). `WaitSet`
 > (`cont.park`'s `set`) is accepted but not yet read by the machine.
 
+> **GATE 0 PASSED 2026-12-20 — the boxing-elimination × yield conflict is root-caused, and it is
+> not a conflict between the two.** Reproduced with no Mezze code (`bench/repro/bdsl_yield_uncached/`):
+> a 30-line BDSL loop with long locals and a yield per iteration costs 12 ns/yield without BE and
+> 228 ns with it — the same shape as Mezze's 98 vs 386. The cause is the UNCACHED interpreter's
+> transition: `transitionToCached` re-tags the locals of the frame that is executing, but not those
+> of continuations suspended in the root. A resumed suspended frame quickens its first loads against
+> ILLEGAL tags into `LOAD_LOCAL$GENERIC` while its stores quicken to `STORE_LOCAL$LONG`, so every
+> compiled load of that slot transfers to the interpreter until Graal reports "Deopt taken too many
+> times" and leaves the root interpreted. With the uncached interpreter off, or with
+> `setUncachedThreshold(0)` on ONLY the roots that can yield, BE yields in ~9 ns — faster than without
+> BE. So the carrier machine's premise ("BE must go or yields stay slow") was wrong; still to confirm
+> inside Mezze when the yield path is restored. A Truffle bug worth reporting upstream.
+
 **Status 2026-11-16: the design is settled and the mechanisms are measured.
 Nothing here waits on a number.** What remains is implementation, listed under
 *Phases*. The measurement record that produced this design is kept verbatim
