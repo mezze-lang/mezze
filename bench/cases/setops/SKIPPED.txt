@@ -1,0 +1,7 @@
+collect_list	callback {val} -> Option 'b
+collect_seq	callback {val} -> Option 'b
+filter_map	callback {val} -> Option 'b
+flat_map	callback {val} -> Set 'b
+for_each	callback {val} -> {}
+from_iter	argument it: Iter 'a
+partition	result { pass: Set 'a, fail: Set 'a }

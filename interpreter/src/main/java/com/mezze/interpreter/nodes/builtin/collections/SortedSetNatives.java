@@ -531,19 +531,9 @@ public final class SortedSetNatives {
     public static MezzeSortedSet symmetricDifference(MezzeSortedSet src1, MezzeSortedSet src2,
                                                      MezzeFunction cmpFn) {
         var order = ElementComparator.of(cmpFn);
-        MezzeSortedSet s1 = src1.withComparator(order);
-        MezzeSortedSet s2 = src2.withComparator(order);
-        // Inherits the SOURCE's order. Rebuilding through a bare
-        // `empty()` dropped it — the failure `slice`'s doc already
-        // names for `take`/`drop`. See known-bugs.md BUG 45.
-        MezzeSortedSet result = MezzeSortedSet.empty(order);
-        for (Object elem : s1) {
-            if (!s2.containsObject(elem)) result = result.addObject(elem);
-        }
-        for (Object elem : s2) {
-            if (!s1.containsObject(elem)) result = result.addObject(elem);
-        }
-        return result;
+        // One merge, as `union` does (MezzeSortedSet.symmetricDifference). The result
+        // carries the order the comparator gives, as the per-element build did.
+        return src1.withComparator(order).symmetricDifference(src2.withComparator(order));
     }
 
     @TruffleBoundary

@@ -145,6 +145,14 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSet removeAll(MezzeSet set, Object[] elements) {
+        // Many elements: one difference against a set of them (a membership test per
+        // member and one bulk build) instead of a persistent remove each — ~92 ns an
+        // element at 20 000 (`bench/cases/setops` k remove_all, 2026-12-19); the same
+        // threshold as MapNatives.removeMany. An element not in the set removes nothing
+        // either way.
+        if (elements.length >= 8 && elements.length * 16L >= set.size()) {
+            return set.difference(MezzeSet.fromElements(elements, elements.length));
+        }
         MezzeSet result = set;
         for (Object element : elements) {
             result = result.remove(element);

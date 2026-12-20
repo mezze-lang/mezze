@@ -16,7 +16,7 @@
 | `if_none` | **UNMEASURED** | | | | |
 | `if_some` | **UNMEASURED** | | | | |
 | `is_none` | **UNMEASURED** | | | | |
-| `is_some` | — | | | | called in listops, mapops, seqops, sorted_mapops, no number |
+| `is_some` | — | | | | called in dequeops, listops, mapops, seqops, setops, sorted_mapops, sorted_setops, no number |
 | `map` | **UNMEASURED** | | | | |
 | `map2` | **UNMEASURED** | | | | |
 | `or_else` | **UNMEASURED** | | | | |

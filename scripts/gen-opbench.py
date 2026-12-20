@@ -117,6 +117,18 @@ def arg_for(name, ty, prep):
         prep.add('pairs'); return 'pairs'
     if ty == 'List Float':
         prep.add('fbase'); prep.add('lfbase'); return 'lfbase'
+    # Any other collection OF FLOATS: built from `fbase` the way its Int twin is built
+    # from `base` (the Int twin's PREP line with `base` swapped for `fbase`).
+    for coll, (var, _) in COLLS.items():
+        if ty == coll + ' Float' and var in PREP and 'xs = base' in PREP[var]:
+            fv = var + 'f'
+            PREP.setdefault(fv, PREP[var].replace('let ' + var + ' =', 'let ' + fv + ' =').replace('xs = base', 'xs = fbase'))
+            prep.add('fbase'); prep.add(fv); return fv
+        # ... and OF `{ k, v }` RECORDS, built from `pairs`.
+        if re.fullmatch(re.escape(coll) + r" \{ k: '\w+, v: '\w+ \}", ty) and var in PREP and 'xs = base' in PREP[var]:
+            pv = var + 'p'
+            PREP.setdefault(pv, PREP[var].replace('let ' + var + ' =', 'let ' + pv + ' =').replace('xs = base', 'xs = pairs'))
+            prep.add('pairs'); prep.add(pv); return pv
     if re.fullmatch(r"List \(List '\w+\)", ty):
         prep.add('nested'); prep.add('lnested'); return 'lnested'
     if re.fullmatch(r"List \{ k: '\w+, v: '\w+ \}", ty):

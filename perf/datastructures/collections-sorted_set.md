@@ -4,62 +4,62 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 10 with a bench row · 7 with a number · walk floor `sorted_set::sum` = 471 ps/elem
+`std::collections::sorted_set` · 46 operations · 41 with a bench row · 30 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 13 552 |  |  | — | dsmore:6 |
-| `all` | **UNMEASURED** | | | | |
-| `any` | 771 655 254 | 200000 | 3 858 | 8.2x walk | setprobe:9 |
+| `all` | — | | | | called in sorted_setops, no number |
+| `any` | 771 655 254 | 200000 | 3 858 | — | setprobe:9 |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
 | `contains` | 12 334 |  |  | — | dsmore:5 |
-| `count` | 775 177 377 | 200000 | 3 875 | 8.2x walk | setprobe:10 |
-| `difference` | **UNMEASURED** | | | | |
-| `drop` | **UNMEASURED** | | | | |
-| `empty` | — | | | | called in dsmore, no number |
-| `equals` | **UNMEASURED** | | | | |
-| `filter` | **UNMEASURED** | | | | |
+| `count` | 4 775 | 20000 | 0 | — | sorted_setops:5 |
+| `difference` | 891 | 20000 | 0 | — | sorted_setops:6 |
+| `drop` | 108 | 20000 | 0 | — | sorted_setops:7 |
+| `empty` | — | | | | called in dsmore, sorted_setops, no number |
+| `equals` | 8 538 | 20000 | 0 | — | sorted_setops:9 |
+| `filter` | 4 453 | 20000 | 0 | — | sorted_setops:10 |
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | 24 389 |  |  | — | setprobe:6 |
-| `fold` | 1 545 506 915 | 200000 | 7 727 | 16.4x walk | setprobe:12 |
-| `for_each` | **UNMEASURED** | | | | |
+| `fold` | 3 722 | 20000 | 0 | — | sorted_setops:12 |
+| `for_each` | 9 134 | 20000 | 0 | — | sorted_setops:13 |
 | `from_iter` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, listops, seq_reconstruct, seqops, setprobe, no number |
-| `from_set` | **UNMEASURED** | | | | |
-| `head_set` | **UNMEASURED** | | | | |
-| `intersect` | **UNMEASURED** | | | | |
-| `is_empty` | **UNMEASURED** | | | | |
-| `map` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `max_by` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `min_by` | **UNMEASURED** | | | | |
-| `none` | **UNMEASURED** | | | | |
+| `from_list` | 5 734 | 20000 | 0 | — | sorted_setops:14 |
+| `from_seq` | 5 378 | 20000 | 0 | — | sorted_setops:15 |
+| `from_set` | 90 443 | 20000 | 4 | — | sorted_setops:16 |
+| `head_set` | — | | | | called in sorted_setops, no number |
+| `intersect` | 1 318 | 20000 | 0 | — | sorted_setops:18 |
+| `is_empty` | — | | | | called in sorted_setops, no number |
+| `map` | 42 173 | 20000 | 2 | — | sorted_setops:20 |
+| `max` | — | | | | called in sorted_setops, no number |
+| `max_by` | 12 741 | 20000 | 0 | — | sorted_setops:22 |
+| `min` | — | | | | called in sorted_setops, no number |
+| `min_by` | 16 790 | 20000 | 0 | — | sorted_setops:24 |
+| `none` | — | | | | called in sorted_setops, no number |
 | `partition` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
-| `product_float` | **UNMEASURED** | | | | |
-| `range` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `remove` | — | | | | called in dsmore, no number |
-| `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in dsmore, listops, seq_reconstruct, seqops, no number |
-| `sum` | 94 200 000 | 200000 | 471 | 1.0x walk | collfold:6 |
-| `sum_float` | **UNMEASURED** | | | | |
-| `symmetric_difference` | **UNMEASURED** | | | | |
-| `tail_set` | **UNMEASURED** | | | | |
-| `take` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | **UNMEASURED** | | | | |
-| `to_set` | **UNMEASURED** | | | | |
-| `union` | **UNMEASURED** | | | | |
+| `product` | 637 | 20000 | 0 | — | sorted_setops:26 |
+| `product_float` | 653 | 20000 | 0 | — | sorted_setops:27 |
+| `range` | — | | | | called in sorted_setops, no number |
+| `reduce` | 7 746 | 20000 | 0 | — | sorted_setops:29 |
+| `remove` | — | | | | called in dsmore, sorted_setops, no number |
+| `singleton` | 33 | 20000 | 0 | — | sorted_setops:31 |
+| `size` | — | | | | called in dequeops, dsmore, listops, seq_reconstruct, seqops, setops, sorted_setops, no number |
+| `sum` | 477 | 20000 | 0 | — | sorted_setops:33 |
+| `sum_float` | 657 | 20000 | 0 | — | sorted_setops:34 |
+| `symmetric_difference` | 56 244 | 20000 | 2 | — | sorted_setops:35 |
+| `tail_set` | — | | | | called in sorted_setops, no number |
+| `take` | 101 | 20000 | 0 | — | sorted_setops:37 |
+| `to_list` | 7 518 | 20000 | 0 | — | sorted_setops:38 |
+| `to_seq` | 3 815 | 20000 | 0 | — | sorted_setops:39 |
+| `to_set` | 28 769 | 20000 | 1 | — | sorted_setops:40 |
+| `union` | 1 478 | 20000 | 0 | — | sorted_setops:41 |
 
-## Unmeasured (36 of 46)
+## Unmeasured (5 of 46)
 
-`all`, `collect_list`, `collect_seq`, `difference`, `drop`, `equals`, `filter`, `filter_map`, `for_each`, `from_iter`, `from_list`, `from_set`, `head_set`, `intersect`, `is_empty`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `range`, `reduce`, `singleton`, `sum`, `sum_float`, `symmetric_difference`, `tail_set`, `take`, `to_list`, `to_seq`, `to_set`, `union`
+`collect_list`, `collect_seq`, `filter_map`, `from_iter`, `partition`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (37)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -67,8 +67,40 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `sorted_set::all_200_elements` | 193 | sorted_setops:2 |
+| `sorted_set::any_200_elements` | 173 | sorted_setops:3 |
+| `sorted_set::count_200_elements` | 4 178 | sorted_setops:5 |
 | `sorted_set::count_scan` | 3 874 | setprobe:10 |
 | `sorted_set::count_scan_small` | 3 819 | setprobe:10 |
+| `sorted_set::difference_200_elements` | 858 | sorted_setops:6 |
+| `sorted_set::drop_200_elements` | 274 | sorted_setops:7 |
+| `sorted_set::equals_200_elements` | 8 803 | sorted_setops:9 |
+| `sorted_set::filter_200_elements` | 4 164 | sorted_setops:10 |
+| `sorted_set::fold_200_elements` | 3 523 | sorted_setops:12 |
 | `sorted_set::fold_elem` | 642 | collfold |
 | `sorted_set::fold_real` | 4 484 | collfold:33 |
 | `sorted_set::fold_real_small` | 4 273 | collfold:33 |
+| `sorted_set::for_each_200_elements` | 4 365 | sorted_setops:13 |
+| `sorted_set::from_list_200_elements` | 5 282 | sorted_setops:14 |
+| `sorted_set::from_seq_200_elements` | 4 182 | sorted_setops:15 |
+| `sorted_set::from_set_200_elements` | 25 024 | sorted_setops:16 |
+| `sorted_set::intersect_200_elements` | 1 375 | sorted_setops:18 |
+| `sorted_set::map_200_elements` | 45 591 | sorted_setops:20 |
+| `sorted_set::max_by_200_elements` | 12 305 | sorted_setops:22 |
+| `sorted_set::min_by_200_elements` | 9 287 | sorted_setops:24 |
+| `sorted_set::product_200_elements` | 687 | sorted_setops:26 |
+| `sorted_set::product_float_200_elements` | 684 | sorted_setops:27 |
+| `sorted_set::range_200_elements` | 253 | sorted_setops:28 |
+| `sorted_set::reduce_200_elements` | 8 619 | sorted_setops:29 |
+| `sorted_set::remove_200_elements` | 377 | sorted_setops:30 |
+| `sorted_set::singleton_200_elements` | 129 | sorted_setops:31 |
+| `sorted_set::sum_200_elements` | 503 | sorted_setops:33 |
+| `sorted_set::sum_float_200_elements` | 716 | sorted_setops:34 |
+| `sorted_set::symmetric_difference_200_elements` | 12 690 | sorted_setops:35 |
+| `sorted_set::symmetric_difference_merge` | 6 605 | sorted_setops:35 |
+| `sorted_set::tail_set_200_elements` | 297 | sorted_setops:36 |
+| `sorted_set::to_list_200_elements` | 5 884 | sorted_setops:38 |
+| `sorted_set::to_seq_200_elements` | 3 429 | sorted_setops:39 |
+| `sorted_set::to_set_200_elements` | 15 357 | sorted_setops:40 |
+| `sorted_set::union_200_elements` | 1 470 | sorted_setops:41 |
+| `sorted_set::walk_floor_fold` | 60 | sorted_setops:0 |

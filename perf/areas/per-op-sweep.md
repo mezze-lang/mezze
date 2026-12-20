@@ -114,3 +114,22 @@ Now a native walk over the cells: ~25 000 (10x). An older native of the same nam
 Int-comparator contract was registered twice and called by nothing — removed, since one name
 with two contracts would silently misread the other's result. Next in the module: group_by,
 to_map, to_sorted_map, sort_by_key, to_sorted_set (40-58 ns an element).
+
+## The set, deque and sorted_set sweeps — 2026-12-19
+
+`bench/cases/{setops,dequeops,sorted_setops}` (45, 68, 41 operations; the generator now
+builds any `<Coll> Float` and `<Coll> { k, v }` argument from its Int twin). 230 converged
+rows. Two structural defects, fixed:
+
+- `sorted_set::symmetric_difference` was QUADRATIC (4.4x per element from 200 to 20 000):
+  two membership passes appending the second set's survivors behind the first's, out of
+  order, each insert copying the tail. Now one merge, as `union` does: 56 244 -> 6 605 ps an
+  element at 20 000. `FromUnsortedTest` checks it against the old algorithm under a
+  comparator that makes distinct values collide.
+- `set::remove_all` did a persistent remove per element: one bulk difference when there are
+  many (the threshold maps use): 91 681 -> 39 411 at 20 000. `SetRemoveAllTest`.
+
+The rest that stands out is the known callback class (`set::to_sorted_set`,
+`sorted_set::from_set`: hash-ordered input sorted through the guest comparator; the custom-
+hash `set` variants) or builders checked next (`deque::to_set` / `to_map`, `set::group_by`,
+`sorted_set::map`).

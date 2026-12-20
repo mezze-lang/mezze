@@ -722,6 +722,36 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
     }
 
     /**
+     * The elements in exactly one of the two sets, by one merge of the two sorted arrays —
+     * one comparison per step, every result written in order.
+     *
+     * <p>It was two membership passes adding each survivor with {@link #addObject}: the
+     * second pass appended the other set's elements behind the first's, out of order, so
+     * each one copied the tail — `sorted_set::symmetric_difference` grew 4.4x from 200 to
+     * 20 000 elements (`bench/cases/sorted_setops`, 2026-12-19).
+     */
+    public MezzeSortedSet<A> symmetricDifference(MezzeSortedSet<A> other) {
+        if (isEmpty()) return other;
+        if (other.isEmpty()) return this;
+        Object[] result = new Object[length + other.length];
+        int i = 0, j = 0, k = 0;
+        while (i < length && j < other.length) {
+            int cmp = compareElements(elements[i], other.elements[j]);
+            if (cmp < 0) {
+                result[k++] = elements[i++];
+            } else if (cmp > 0) {
+                result[k++] = other.elements[j++];
+            } else {
+                i++;
+                j++;   // in both: in neither result
+            }
+        }
+        while (i < length) result[k++] = elements[i++];
+        while (j < other.length) result[k++] = other.elements[j++];
+        return new MezzeSortedSet<>(Arrays.copyOf(result, k), customComparator);
+    }
+
+    /**
      * Intersection with another sorted set.
      * Optimized: uses specialized comparison for common types.
      */

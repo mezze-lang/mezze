@@ -1,0 +1,12 @@
+[package]
+name = "dequeops"
+version = "0.1.0"
+
+[[app]]
+name = "dequeops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

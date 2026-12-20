@@ -1,0 +1,68 @@
+1	all	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+2	any	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+3	concat	{ d1: Deque 'a, d2: Deque 'a } -> Deque 'a
+4	contains	{ d: Deque 'a, x: 'a } with Eq 'a -> Bool
+5	count	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Int <...>
+6	dedup	{ d: Deque 'a } with Eq 'a -> Deque 'a
+7	dedup_by	{ d: Deque 'a, f: { val: 'a } -> 'b <...> } with Eq 'b -> Deque 'a <...>
+8	dequeue	{ d: Deque 'a } -> Option { head: 'a, tail: Deque 'a }
+9	drop	{ d: Deque 'a, n: Int } -> Deque 'a
+10	drop_while	{ d: Deque 'a, p: { val: 'a } -> Bool <...> } -> Deque 'a <...>
+11	empty	{} -> Deque 'a
+12	enqueue	{ d: Deque 'a, x: 'a } -> Deque 'a
+13	equals	{ d1: Deque 'a, d2: Deque 'a } with Eq 'a -> Bool
+14	filter	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Deque 'a <...>
+15	find	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Option 'a <...>
+16	find_index	{ d: Deque 'a, p: { val: 'a } -> Bool <...> } -> Option Int <...>
+17	first	{ d: Deque 'a } -> Option 'a
+18	fold	{ d: Deque 'a, init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> 'b <...>
+19	for_each	{ d: Deque 'a, f: { x: 'a } -> 'b <...> } -> {} <...>
+20	from_list	{ xs: List 'a } -> Deque 'a
+21	from_map	{ m: Map 'k 'v } -> Deque { k: 'k, v: 'v }
+22	from_seq	{ xs: ['a] } -> Deque 'a
+23	from_set	{ s: Set 'a } -> Deque 'a
+24	from_sorted_map	{ m: SortedMap 'k 'v } -> Deque { k: 'k, v: 'v }
+25	from_sorted_set	{ s: SortedSet 'a } -> Deque 'a
+26	get	{ d: Deque 'a, i: Int } -> Option 'a
+27	index_of	{ d: Deque 'a, x: 'a } with Eq 'a -> Option Int
+28	intersperse	{ d: Deque 'a, sep: 'a } -> Deque 'a
+29	is_empty	{ d: Deque 'a } -> Bool
+30	last	{ d: Deque 'a } -> Option 'a
+31	map	{ d: Deque 'a, f: { x: 'a } -> 'b <...> } -> Deque 'b <...>
+32	max	{ d: Deque 'a } with Ord 'a -> Option 'a
+33	max_by	{ d: Deque 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+34	min	{ d: Deque 'a } with Ord 'a -> Option 'a
+35	min_by	{ d: Deque 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+36	none	{ d: Deque 'a, p: { x: 'a } -> Bool <...> } -> Bool <...>
+37	peek_back	{ d: Deque 'a } -> Option 'a
+38	peek_front	{ d: Deque 'a } -> Option 'a
+39	pop	{ d: Deque 'a } -> Option { head: 'a, tail: Deque 'a }
+40	pop_back	{ d: Deque 'a } -> Option { init: Deque 'a, last: 'a }
+41	pop_front	{ d: Deque 'a } -> Option { head: 'a, tail: Deque 'a }
+42	product	{ d: Deque Int } -> Int
+43	product_float	{ d: Deque Float } -> Float
+44	push	{ d: Deque 'a, x: 'a } -> Deque 'a
+45	push_back	{ d: Deque 'a, x: 'a } -> Deque 'a
+46	push_front	{ d: Deque 'a, x: 'a } -> Deque 'a
+47	reduce	{ d: Deque 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+48	reverse	{ d: Deque 'a } -> Deque 'a
+49	rotate_left	{ d: Deque 'a, n: Int } -> Deque 'a
+50	rotate_right	{ d: Deque 'a, n: Int } -> Deque 'a
+51	scan	{ d: Deque 'a, init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> Deque 'b <...>
+52	singleton	{ x: 'a } -> Deque 'a
+53	size	{ d: Deque 'a } -> Int
+54	slice	{ d: Deque 'a, start: Int, end: Int } -> Deque 'a
+55	sort	{ d: Deque 'a } with Ord 'a -> Deque 'a
+56	sum	{ d: Deque Int } -> Int
+57	sum_float	{ d: Deque Float } -> Float
+58	take	{ d: Deque 'a, n: Int } -> Deque 'a
+59	take_while	{ d: Deque 'a, p: { val: 'a } -> Bool <...> } -> Deque 'a <...>
+60	to_list	{ d: Deque 'a } -> List 'a
+61	to_map	{ d: Deque { k: 'k, v: 'v } } with Eq 'k, Hash 'k -> Map 'k 'v
+62	to_seq	{ d: Deque 'a } -> ['a]
+63	to_set	{ d: Deque 'a } with Eq 'a, Hash 'a -> Set 'a
+64	to_sorted_map	{ d: Deque { k: 'k, v: 'v } } with Ord 'k -> SortedMap 'k 'v
+65	to_sorted_set	{ d: Deque 'a } with Ord 'a -> SortedSet 'a
+66	unique	{ d: Deque 'a } with Eq 'a, Hash 'a -> Deque 'a
+67	zip	{ d1: Deque 'a, d2: Deque 'b } -> Deque { fst: 'a, snd: 'b }
+68	zip_with_index	{ d: Deque 'a } -> Deque { val: 'a, idx: Int }

@@ -4,68 +4,68 @@
 
 # set
 
-`std::collections::set` · 52 operations · 18 with a bench row · 16 with a number · walk floor `set::to_seq` = 1 662 ps/elem
+`std::collections::set` · 52 operations · 45 with a bench row · 37 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | 31 476 |  |  | — | setprobe:3 |
-| `any` | 1 650 879 726 | 200000 | 8 254 | 5.0x walk | setprobe:7 |
+| `any` | 1 650 879 726 | 200000 | 8 254 | — | setprobe:7 |
 | `collect_list` | **UNMEASURED** | | | | |
 | `collect_seq` | **UNMEASURED** | | | | |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
-| `contains_with_evidence` | **UNMEASURED** | | | | |
-| `count` | 1 790 683 458 | 200000 | 8 953 | 5.4x walk | setprobe:8 |
-| `difference` | 11 694 266 | 1000 | 11 694 | 7.0x walk | mapsurface:30 |
-| `empty` | — | | | | called in mapsurface, no number |
-| `equals` | **UNMEASURED** | | | | |
-| `filter` | 15 915 961 | 1000 | 15 915 | 9.6x walk | mapsurface:26 |
+| `contains_with_evidence` | 60 202 | 20000 | 3 | — | setops:4 |
+| `count` | 3 027 | 20000 | 0 | — | setops:5 |
+| `difference` | 7 071 | 20000 | 0 | — | setops:6 |
+| `empty` | — | | | | called in mapsurface, setops, no number |
+| `equals` | — | | | | called in setops, no number |
+| `filter` | 2 678 | 20000 | 0 | — | setops:9 |
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | 37 053 |  |  | — | setprobe:4 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | 2 451 826 000 | 200000 | 12 259 | 7.4x walk | setprobe:11 |
+| `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | **UNMEASURED** | | | | |
 | `from_iter` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | 14 597 875 | 1000 | 14 597 | 8.8x walk | mapsurface:33 |
-| `from_seq_with_evidence` | **UNMEASURED** | | | | |
-| `from_sorted_set` | **UNMEASURED** | | | | |
-| `group_by` | **UNMEASURED** | | | | |
+| `from_list` | — | | | | called in setops, no number |
+| `from_seq` | 27 554 | 20000 | 1 | — | setops:13 |
+| `from_seq_with_evidence` | 39 954 | 20000 | 1 | — | setops:14 |
+| `from_sorted_set` | 29 005 | 20000 | 1 | — | setops:15 |
+| `group_by` | 76 232 | 20000 | 3 | — | setops:16 |
 | `insert` | 12 681 |  |  | — | mapsurface:9 |
-| `insert_all` | **UNMEASURED** | | | | |
-| `insert_with_evidence` | **UNMEASURED** | | | | |
-| `intersection` | 11 654 503 | 1000 | 11 654 | 7.0x walk | mapsurface:29 |
-| `is_disjoint` | **UNMEASURED** | | | | |
-| `is_empty` | **UNMEASURED** | | | | |
-| `is_subset` | **UNMEASURED** | | | | |
-| `is_superset` | **UNMEASURED** | | | | |
-| `map` | 25 756 590 | 1000 | 25 756 | 15.5x walk | mapsurface:27 |
-| `max` | **UNMEASURED** | | | | |
-| `max_by` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `min_by` | **UNMEASURED** | | | | |
-| `none` | **UNMEASURED** | | | | |
+| `insert_all` | 39 655 | 20000 | 1 | — | setops:18 |
+| `insert_with_evidence` | 66 677 | 20000 | 3 | — | setops:19 |
+| `intersection` | 9 835 | 20000 | 0 | — | setops:20 |
+| `is_disjoint` | 4 023 | 20000 | 0 | — | setops:21 |
+| `is_empty` | — | | | | called in setops, no number |
+| `is_subset` | 10 023 | 20000 | 0 | — | setops:23 |
+| `is_superset` | 10 278 | 20000 | 0 | — | setops:24 |
+| `map` | 38 314 | 20000 | 1 | — | setops:25 |
+| `max` | 13 564 | 20000 | 0 | — | setops:26 |
+| `max_by` | 18 649 | 20000 | 0 | — | setops:27 |
+| `min` | 14 204 | 20000 | 0 | — | setops:28 |
+| `min_by` | 19 257 | 20000 | 0 | — | setops:29 |
+| `none` | — | | | | called in setops, no number |
 | `partition` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
-| `product_float` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `remove` | **UNMEASURED** | | | | |
-| `remove_all` | **UNMEASURED** | | | | |
-| `remove_with_evidence` | **UNMEASURED** | | | | |
-| `singleton` | **UNMEASURED** | | | | |
-| `size` | — | | | | called in listops, mapsurface, seq_reconstruct, seqops, no number |
-| `sum` | 440 400 000 | 200000 | 2 202 | 1.3x walk | collfold:5 |
-| `sum_float` | **UNMEASURED** | | | | |
-| `symmetric_difference` | 10 712 623 | 1000 | 10 712 | 6.4x walk | mapsurface:31 |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | 1 662 041 | 1000 | 1 662 | 1.0x walk | mapsurface:32 |
-| `to_sorted_set` | **UNMEASURED** | | | | |
-| `union` | 8 660 089 | 1000 | 8 660 | 5.2x walk | mapsurface:28 |
+| `product` | 914 | 20000 | 0 | — | setops:31 |
+| `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
+| `reduce` | 16 303 | 20000 | 0 | — | setops:33 |
+| `remove` | — | | | | called in setops, no number |
+| `remove_all` | 91 681 | 20000 | 4 | — | setops:35 |
+| `remove_with_evidence` | 58 690 | 20000 | 2 | — | setops:36 |
+| `singleton` | — | | | | called in setops, no number |
+| `size` | — | | | | called in dequeops, listops, mapsurface, seq_reconstruct, seqops, setops, sorted_setops, no number |
+| `sum` | 729 | 20000 | 0 | — | setops:39 |
+| `sum_float` | 1 721 | 20000 | 0 | — | setops:40 |
+| `symmetric_difference` | 10 712 623 | 1000 | 10 712 | — | mapsurface:31 |
+| `to_list` | 5 399 | 20000 | 0 | — | setops:42 |
+| `to_seq` | 1 629 | 20000 | 0 | — | setops:43 |
+| `to_sorted_set` | 92 469 | 20000 | 4 | — | setops:44 |
+| `union` | 8 660 089 | 1000 | 8 660 | — | mapsurface:28 |
 
-## Unmeasured (34 of 52)
+## Unmeasured (7 of 52)
 
-`collect_list`, `collect_seq`, `contains_with_evidence`, `equals`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_seq_with_evidence`, `from_sorted_set`, `group_by`, `insert_all`, `insert_with_evidence`, `is_disjoint`, `is_empty`, `is_subset`, `is_superset`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `product`, `product_float`, `reduce`, `remove`, `remove_all`, `remove_with_evidence`, `singleton`, `sum_float`, `to_list`, `to_sorted_set`
+`collect_list`, `collect_seq`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `partition`
 
-## Rows that bind to no declared op (8)
+## Rows that bind to no declared op (47)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -73,11 +73,50 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `set::all_200_elements` | 298 | setops:1 |
 | `set::any_full_scan_NOT_promoted` | 8 428 | setprobe:7 |
+| `set::contains_with_evidence_200_elements` | 38 127 | setops:4 |
+| `set::count_200_elements` | 2 153 | setops:5 |
 | `set::count_scan` | 3 325 | setprobe:8 |
 | `set::count_scan_small` | 2 014 | setprobe:8 |
+| `set::difference_200_elements` | 4 309 | setops:6 |
+| `set::equals_200_elements` | 96 | setops:8 |
+| `set::filter_200_elements` | 2 176 | setops:9 |
+| `set::fold_200_elements` | 1 641 | setops:11 |
 | `set::fold_elem` | 2 253 | collfold |
 | `set::fold_max` | 4 404 | collfold:35 |
 | `set::fold_real` | 3 579 | collfold:11 |
 | `set::fold_real_add_init1` | 12 764 | collfold:11 |
 | `set::fold_real_small` | 3 319 | collfold:11 |
+| `set::from_list_200_elements` | 114 313 | setops:12 |
+| `set::from_seq_200_elements` | 13 715 | setops:13 |
+| `set::from_seq_with_evidence_200_elements` | 31 289 | setops:14 |
+| `set::from_sorted_set_200_elements` | 15 374 | setops:15 |
+| `set::group_by_200_elements` | 44 661 | setops:16 |
+| `set::insert_200_elements` | 97 | setops:17 |
+| `set::insert_all_200_elements` | 18 782 | setops:18 |
+| `set::insert_with_evidence_200_elements` | 46 216 | setops:19 |
+| `set::intersection_200_elements` | 6 351 | setops:20 |
+| `set::is_disjoint_200_elements` | 2 593 | setops:21 |
+| `set::is_subset_200_elements` | 6 450 | setops:23 |
+| `set::is_superset_200_elements` | 6 374 | setops:24 |
+| `set::map_200_elements` | 23 224 | setops:25 |
+| `set::max_200_elements` | 8 552 | setops:26 |
+| `set::max_by_200_elements` | 15 223 | setops:27 |
+| `set::min_200_elements` | 7 515 | setops:28 |
+| `set::min_by_200_elements` | 15 274 | setops:29 |
+| `set::none_200_elements` | 202 | setops:30 |
+| `set::product_200_elements` | 1 063 | setops:31 |
+| `set::product_float_200_elements` | 1 241 | setops:32 |
+| `set::reduce_200_elements` | 8 129 | setops:33 |
+| `set::remove_200_elements` | 212 | setops:34 |
+| `set::remove_all_200_elements` | 33 318 | setops:35 |
+| `set::remove_all_bulk_difference` | 39 411 | setops:35 |
+| `set::remove_with_evidence_200_elements` | 35 733 | setops:36 |
+| `set::singleton_200_elements` | 91 | setops:37 |
+| `set::sum_200_elements` | 765 | setops:39 |
+| `set::sum_float_200_elements` | 1 248 | setops:40 |
+| `set::symmetric_difference_200_elements` | 116 | setops:41 |
+| `set::to_list_200_elements` | 3 875 | setops:42 |
+| `set::to_seq_200_elements` | 2 176 | setops:43 |
+| `set::to_sorted_set_200_elements` | 25 432 | setops:44 |

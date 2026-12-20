@@ -4,89 +4,89 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 11 with a bench row · 8 with a number · point floor `deque::size` = 430 ps · walk floor `deque::sum` = 598 ps/elem
+`std::collections::deque` · 73 operations · 68 with a bench row · 55 with a number · point floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
-| `any` | **UNMEASURED** | | | | |
-| `concat` | **UNMEASURED** | | | | |
-| `contains` | **UNMEASURED** | | | | |
-| `count` | **UNMEASURED** | | | | |
-| `dedup` | **UNMEASURED** | | | | |
-| `dedup_by` | **UNMEASURED** | | | | |
-| `dequeue` | **UNMEASURED** | | | | |
-| `drop` | **UNMEASURED** | | | | |
-| `drop_while` | **UNMEASURED** | | | | |
-| `empty` | — | | | | called in dsmore, no number |
-| `enqueue` | **UNMEASURED** | | | | |
-| `equals` | **UNMEASURED** | | | | |
-| `filter` | **UNMEASURED** | | | | |
-| `find` | **UNMEASURED** | | | | |
-| `find_index` | **UNMEASURED** | | | | |
+| `all` | — | | | | called in dequeops, no number |
+| `any` | — | | | | called in dequeops, no number |
+| `concat` | 704 | 20000 | 0 | — | dequeops:3 |
+| `contains` | 4 821 | 20000 | 0 | — | dequeops:4 |
+| `count` | 2 411 | 20000 | 0 | — | dequeops:5 |
+| `dedup` | 19 668 | 20000 | 0 | — | dequeops:6 |
+| `dedup_by` | 24 467 | 20000 | 1 | — | dequeops:7 |
+| `dequeue` | — | | | | called in dequeops, no number |
+| `drop` | 2 468 | 20000 | 0 | — | dequeops:9 |
+| `drop_while` | 2 588 | 20000 | 0 | — | dequeops:10 |
+| `empty` | — | | | | called in dequeops, dsmore, no number |
+| `enqueue` | 318 | 20000 | 0 | — | dequeops:12 |
+| `equals` | 8 980 | 20000 | 0 | — | dequeops:13 |
+| `filter` | 2 601 | 20000 | 0 | — | dequeops:14 |
+| `find` | — | | | | called in dequeops, no number |
+| `find_index` | — | | | | called in dequeops, no number |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
-| `for_each` | **UNMEASURED** | | | | |
+| `fold` | 1 489 | 20000 | 0 | — | dequeops:18 |
+| `for_each` | 5 113 | 20000 | 0 | — | dequeops:19 |
 | `from_iter` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_map` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in collfold, dequeabi, fuseall, listops, mutabi, seqops, no number |
-| `from_set` | **UNMEASURED** | | | | |
-| `from_sorted_map` | **UNMEASURED** | | | | |
-| `from_sorted_set` | **UNMEASURED** | | | | |
+| `from_list` | 8 924 | 20000 | 0 | — | dequeops:20 |
+| `from_map` | 21 941 | 20000 | 1 | — | dequeops:21 |
+| `from_seq` | 8 487 | 20000 | 0 | — | dequeops:22 |
+| `from_set` | 10 693 | 20000 | 0 | — | dequeops:23 |
+| `from_sorted_map` | 12 616 | 20000 | 0 | — | dequeops:24 |
+| `from_sorted_set` | 6 806 | 20000 | 0 | — | dequeops:25 |
 | `get` | 3 308 |  |  | 7.7x | dsmore:10 |
-| `index_of` | **UNMEASURED** | | | | |
-| `intersperse` | **UNMEASURED** | | | | |
+| `index_of` | 2 575 | 20000 | 0 | — | dequeops:27 |
+| `intersperse` | 13 674 | 20000 | 0 | — | dequeops:28 |
 | `is_empty` | 788 |  |  | 1.8x | dequeabi:2 |
-| `last` | **UNMEASURED** | | | | |
-| `map` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `max_by` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `min_by` | **UNMEASURED** | | | | |
-| `none` | **UNMEASURED** | | | | |
+| `last` | — | | | | called in dequeops, no number |
+| `map` | 1 491 | 20000 | 0 | — | dequeops:31 |
+| `max` | 10 272 | 20000 | 0 | — | dequeops:32 |
+| `max_by` | 17 612 | 20000 | 0 | — | dequeops:33 |
+| `min` | 7 026 | 20000 | 0 | — | dequeops:34 |
+| `min_by` | 16 339 | 20000 | 0 | — | dequeops:35 |
+| `none` | — | | | | called in dequeops, no number |
 | `partition` | **UNMEASURED** | | | | |
-| `peek_back` | **UNMEASURED** | | | | |
+| `peek_back` | — | | | | called in dequeops, no number |
 | `peek_front` | 6 744 |  |  | 15.7x | dequeabi:3 |
-| `pop` | **UNMEASURED** | | | | |
-| `pop_back` | **UNMEASURED** | | | | |
-| `pop_front` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
-| `product_float` | **UNMEASURED** | | | | |
-| `push` | **UNMEASURED** | | | | |
-| `push_back` | 25 100 |  |  | 58.4x | dsmore:8 |
-| `push_front` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `reverse` | **UNMEASURED** | | | | |
-| `rotate_left` | 51 884 | 8 | 6 485 | 10.8x walk | dequeabi:5 |
-| `rotate_right` | **UNMEASURED** | | | | |
-| `scan` | **UNMEASURED** | | | | |
-| `singleton` | **UNMEASURED** | | | | |
+| `pop` | — | | | | called in dequeops, no number |
+| `pop_back` | — | | | | called in dequeops, no number |
+| `pop_front` | — | | | | called in dequeops, no number |
+| `product` | 922 | 20000 | 0 | — | dequeops:42 |
+| `product_float` | 780 | 20000 | 0 | — | dequeops:43 |
+| `push` | 340 | 20000 | 0 | — | dequeops:44 |
+| `push_back` | 334 | 20000 | 0 | — | dequeops:45 |
+| `push_front` | 342 | 20000 | 0 | — | dequeops:46 |
+| `reduce` | 11 029 | 20000 | 0 | — | dequeops:47 |
+| `reverse` | 946 | 20000 | 0 | — | dequeops:48 |
+| `rotate_left` | 7 565 | 20000 | 0 | — | dequeops:49 |
+| `rotate_right` | 6 997 | 20000 | 0 | — | dequeops:50 |
+| `scan` | 18 277 | 20000 | 0 | — | dequeops:51 |
+| `singleton` | — | | | | called in dequeops, no number |
 | `size` | 430 |  |  | 1.0x | dsmore:7 |
-| `slice` | **UNMEASURED** | | | | |
-| `sort` | **UNMEASURED** | | | | |
+| `slice` | 3 782 | 20000 | 0 | — | dequeops:54 |
+| `sort` | 10 474 | 20000 | 0 | — | dequeops:55 |
 | `span` | **UNMEASURED** | | | | |
 | `split_at` | **UNMEASURED** | | | | |
-| `sum` | 119 600 000 | 200000 | 598 | 1.0x walk | collfold:4 |
-| `sum_float` | **UNMEASURED** | | | | |
-| `take` | **UNMEASURED** | | | | |
-| `take_while` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_map` | **UNMEASURED** | | | | |
-| `to_seq` | **UNMEASURED** | | | | |
-| `to_set` | **UNMEASURED** | | | | |
-| `to_sorted_map` | **UNMEASURED** | | | | |
-| `to_sorted_set` | **UNMEASURED** | | | | |
-| `unique` | **UNMEASURED** | | | | |
-| `zip` | **UNMEASURED** | | | | |
-| `zip_with_index` | **UNMEASURED** | | | | |
+| `sum` | 731 | 20000 | 0 | — | dequeops:56 |
+| `sum_float` | 797 | 20000 | 0 | — | dequeops:57 |
+| `take` | 1 397 | 20000 | 0 | — | dequeops:58 |
+| `take_while` | 1 413 | 20000 | 0 | — | dequeops:59 |
+| `to_list` | 4 735 | 20000 | 0 | — | dequeops:60 |
+| `to_map` | 54 341 | 20000 | 2 | — | dequeops:61 |
+| `to_seq` | 1 446 | 20000 | 0 | — | dequeops:62 |
+| `to_set` | 73 760 | 20000 | 3 | — | dequeops:63 |
+| `to_sorted_map` | 59 240 | 20000 | 2 | — | dequeops:64 |
+| `to_sorted_set` | 19 595 | 20000 | 0 | — | dequeops:65 |
+| `unique` | 20 283 | 20000 | 1 | — | dequeops:66 |
+| `zip` | 11 460 | 20000 | 0 | — | dequeops:67 |
+| `zip_with_index` | 16 383 | 20000 | 0 | — | dequeops:68 |
 
-## Unmeasured (62 of 73)
+## Unmeasured (5 of 73)
 
-`all`, `any`, `concat`, `contains`, `count`, `dedup`, `dedup_by`, `dequeue`, `drop`, `drop_while`, `enqueue`, `equals`, `filter`, `find`, `find_index`, `flat_map`, `for_each`, `from_iter`, `from_list`, `from_map`, `from_set`, `from_sorted_map`, `from_sorted_set`, `index_of`, `intersperse`, `last`, `map`, `max`, `max_by`, `min`, `min_by`, `none`, `partition`, `peek_back`, `pop`, `pop_back`, `pop_front`, `product`, `product_float`, `push`, `push_front`, `reduce`, `reverse`, `rotate_right`, `scan`, `singleton`, `slice`, `sort`, `span`, `split_at`, `sum_float`, `take`, `take_while`, `to_list`, `to_map`, `to_seq`, `to_set`, `to_sorted_map`, `to_sorted_set`, `unique`, `zip`, `zip_with_index`
+`flat_map`, `from_iter`, `partition`, `span`, `split_at`
 
-## Rows that bind to no declared op (3)
+## Rows that bind to no declared op (58)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -94,6 +94,61 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `deque::any_200_elements` | 156 | dequeops:2 |
+| `deque::concat_200_elements` | 468 | dequeops:3 |
+| `deque::contains_200_elements` | 2 882 | dequeops:4 |
+| `deque::count_200_elements` | 2 000 | dequeops:5 |
+| `deque::dedup_200_elements` | 11 333 | dequeops:6 |
+| `deque::dedup_by_200_elements` | 17 848 | dequeops:7 |
+| `deque::drop_200_elements` | 2 080 | dequeops:9 |
+| `deque::drop_while_200_elements` | 2 217 | dequeops:10 |
+| `deque::enqueue_200_elements` | 333 | dequeops:12 |
+| `deque::equals_200_elements` | 9 590 | dequeops:13 |
+| `deque::filter_200_elements` | 2 037 | dequeops:14 |
+| `deque::find_index_200_elements` | 170 | dequeops:16 |
+| `deque::fold_200_elements` | 1 389 | dequeops:18 |
 | `deque::fold_elem` | 618 | collfold |
 | `deque::fold_real` | 3 201 | collfold:34 |
 | `deque::fold_real_small` | 1 825 | collfold:34 |
+| `deque::for_each_200_elements` | 4 579 | dequeops:19 |
+| `deque::from_list_200_elements` | 6 762 | dequeops:20 |
+| `deque::from_map_200_elements` | 15 150 | dequeops:21 |
+| `deque::from_seq_200_elements` | 7 242 | dequeops:22 |
+| `deque::from_set_200_elements` | 9 843 | dequeops:23 |
+| `deque::from_sorted_map_200_elements` | 9 121 | dequeops:24 |
+| `deque::from_sorted_set_200_elements` | 7 917 | dequeops:25 |
+| `deque::index_of_200_elements` | 2 806 | dequeops:27 |
+| `deque::intersperse_200_elements` | 12 411 | dequeops:28 |
+| `deque::map_200_elements` | 1 395 | dequeops:31 |
+| `deque::max_200_elements` | 8 098 | dequeops:32 |
+| `deque::max_by_200_elements` | 13 275 | dequeops:33 |
+| `deque::min_200_elements` | 8 212 | dequeops:34 |
+| `deque::min_by_200_elements` | 9 799 | dequeops:35 |
+| `deque::none_200_elements` | 156 | dequeops:36 |
+| `deque::pop_200_elements` | 174 | dequeops:39 |
+| `deque::product_200_elements` | 816 | dequeops:42 |
+| `deque::product_float_200_elements` | 703 | dequeops:43 |
+| `deque::push_200_elements` | 311 | dequeops:44 |
+| `deque::push_back_200_elements` | 335 | dequeops:45 |
+| `deque::push_front_200_elements` | 321 | dequeops:46 |
+| `deque::reduce_200_elements` | 9 772 | dequeops:47 |
+| `deque::reverse_200_elements` | 910 | dequeops:48 |
+| `deque::rotate_left_200_elements` | 7 208 | dequeops:49 |
+| `deque::rotate_right_200_elements` | 7 596 | dequeops:50 |
+| `deque::scan_200_elements` | 14 236 | dequeops:51 |
+| `deque::slice_200_elements` | 3 755 | dequeops:54 |
+| `deque::sort_200_elements` | 8 971 | dequeops:55 |
+| `deque::sum_200_elements` | 611 | dequeops:56 |
+| `deque::sum_float_200_elements` | 701 | dequeops:57 |
+| `deque::take_200_elements` | 1 326 | dequeops:58 |
+| `deque::take_while_200_elements` | 1 284 | dequeops:59 |
+| `deque::to_list_200_elements` | 2 912 | dequeops:60 |
+| `deque::to_map_200_elements` | 29 490 | dequeops:61 |
+| `deque::to_seq_200_elements` | 1 269 | dequeops:62 |
+| `deque::to_set_200_elements` | 30 696 | dequeops:63 |
+| `deque::to_sorted_map_200_elements` | 50 675 | dequeops:64 |
+| `deque::to_sorted_set_200_elements` | 12 847 | dequeops:65 |
+| `deque::unique_200_elements` | 19 213 | dequeops:66 |
+| `deque::walk_floor_fold` | 57 | dequeops:0 |
+| `deque::zip_200_elements` | 11 018 | dequeops:67 |
+| `deque::zip_with_index_200_elements` | 10 767 | dequeops:68 |

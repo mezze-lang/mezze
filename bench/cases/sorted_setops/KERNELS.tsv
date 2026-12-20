@@ -1,0 +1,41 @@
+1	add	{ s: SortedSet 'a, x: 'a } with Ord 'a -> SortedSet 'a
+2	all	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+3	any	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+4	contains	{ s: SortedSet 'a, x: 'a } with Ord 'a -> Bool
+5	count	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> Int <...>
+6	difference	{ s1: SortedSet 'a, s2: SortedSet 'a } with Ord 'a -> SortedSet 'a
+7	drop	{ s: SortedSet 'a, n: Int } -> SortedSet 'a
+8	empty	{} -> SortedSet 'a
+9	equals	{ s1: SortedSet 'a, s2: SortedSet 'a } with Eq 'a -> Bool
+10	filter	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> SortedSet 'a <...>
+11	find	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> Option 'a <...>
+12	fold	{ s: SortedSet 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> 'acc <...>
+13	for_each	{ s: SortedSet 'a, f: { val: 'a } -> 'b <...> } -> {} <...>
+14	from_list	{ xs: List 'a } with Ord 'a -> SortedSet 'a
+15	from_seq	{ xs: ['a] } with Ord 'a -> SortedSet 'a
+16	from_set	{ s: Set 'a } with Ord 'a -> SortedSet 'a
+17	head_set	{ s: SortedSet 'a, to: 'a } with Ord 'a -> SortedSet 'a
+18	intersect	{ s1: SortedSet 'a, s2: SortedSet 'a } with Ord 'a -> SortedSet 'a
+19	is_empty	{ s: SortedSet 'a } -> Bool
+20	map	{ s: SortedSet 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> SortedSet 'b <...>
+21	max	{ s: SortedSet 'a } -> Option 'a
+22	max_by	{ s: SortedSet 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+23	min	{ s: SortedSet 'a } -> Option 'a
+24	min_by	{ s: SortedSet 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+25	none	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+26	product	{ s: SortedSet Int } -> Int
+27	product_float	{ s: SortedSet Float } -> Float
+28	range	{ s: SortedSet 'a, lo: 'a, hi: 'a } with Ord 'a -> SortedSet 'a
+29	reduce	{ s: SortedSet 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+30	remove	{ s: SortedSet 'a, x: 'a } with Ord 'a -> SortedSet 'a
+31	singleton	{ x: 'a } with Ord 'a -> SortedSet 'a
+32	size	{ s: SortedSet 'a } -> Int
+33	sum	{ s: SortedSet Int } -> Int
+34	sum_float	{ s: SortedSet Float } -> Float
+35	symmetric_difference	{ s1: SortedSet 'a, s2: SortedSet 'a } with Ord 'a -> SortedSet 'a
+36	tail_set	{ s: SortedSet 'a, from: 'a } with Ord 'a -> SortedSet 'a
+37	take	{ s: SortedSet 'a, n: Int } -> SortedSet 'a
+38	to_list	{ s: SortedSet 'a } -> List 'a
+39	to_seq	{ s: SortedSet 'a } -> ['a]
+40	to_set	{ s: SortedSet 'a } with Eq 'a, Hash 'a -> Set 'a
+41	union	{ s1: SortedSet 'a, s2: SortedSet 'a } with Ord 'a -> SortedSet 'a
