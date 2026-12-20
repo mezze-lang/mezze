@@ -151,6 +151,7 @@ import java.util.Map;
  */
 public final class BytecodeCompiler {
 
+
     /**
      * Field names of the record we yield when Path D lowering is on.
      * See docs/perf/bdsl-effects-path-d-2026-07.md. The driver reads
@@ -4553,6 +4554,13 @@ public final class BytecodeCompiler {
                 // `CallNativeScalar` behind a boundary. Found 2026-12-18 in a bytecode
                 // dump: `random_nat` (two args) showed CallNativeLLL, `random_int`
                 // (three) CallNativeScalar, and a profile put 42% of a draw in it.
+                var typedDDDD = TypedNativeHandlers.lookupDDDD(name);
+                if (typedDDDD != null) {
+                    b.beginCallNativeDDDD(typedDDDD);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeDDDD();
+                    return;
+                }
                 var typedLLLL = TypedNativeHandlers.lookupLLLL(name);
                 if (typedLLLL != null) {
                     b.beginCallNativeLLLL(typedLLLL);
@@ -4672,6 +4680,13 @@ public final class BytecodeCompiler {
                     b.endCallNativeOO();
                     return;
                 }
+                var typedDO = TypedNativeHandlers.lookupDO(name);
+                if (typedDO != null) {
+                    b.beginCallNativeDO(typedDO);
+                    emitNode(cn.getArgs().get(0), b, argCount, localMap);
+                    b.endCallNativeDO();
+                    return;
+                }
                 var typedLO = TypedNativeHandlers.lookupLO(name);
                 if (typedLO != null) {
                     b.beginCallNativeLO(typedLO);
@@ -4730,6 +4745,8 @@ public final class BytecodeCompiler {
                     + "' — supports() should have rejected this");
             }
             boolean needsNode = NativeHandlers.INSTANCE.needsNode(name);
+            // MEZZE_LOG_SCALAR_NATIVE=1: count the calls that reach the generic call (NativeCallCensus).
+            if (NativeCallCensus.ON) NativeCallCensus.name(handler, name);
             if (needsNode) {
                 b.beginCallNativeScalarWithNode(handler);
                 for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);

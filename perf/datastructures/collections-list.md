@@ -117,7 +117,7 @@
 
 `equal_range`, `flat_map`, `partition`, `span`, `split_at`, `unzip`
 
-## Rows that bind to no declared op (93)
+## Rows that bind to no declared op (95)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -126,6 +126,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `list::append_200_elements` | 13 889 | listops:3 |
+| `list::append_typed` | 22 259 | listops:3 |
 | `list::average_200_elements` | 3 855 | listops:4 |
 | `list::binary_search_200_elements` | 2 470 | listops:5 |
 | `list::binary_search_by_200_elements` | 2 186 | listops:6 |
@@ -190,6 +191,7 @@ real; the name needs a home.
 | `list::range_200_elements` | 2 147 | listops:66 |
 | `list::reduce_200_elements` | 1 171 | listops:67 |
 | `list::repeat_200_elements` | 3 462 | listops:68 |
+| `list::repeat_typed` | 10 687 | listops:68 |
 | `list::reverse_200_elements` | 6 836 | listops:69 |
 | `list::rotate_left_200_elements` | 7 956 | listops:70 |
 | `list::rotate_right_200_elements` | 7 748 | listops:71 |

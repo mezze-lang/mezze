@@ -268,4 +268,22 @@ object FloatOps {
         TypedNativeHandlers.registerLD("__native_float_from_int") { n -> n.toDouble() }
         TypedNativeHandlers.registerLD("__native_float_from_nat") { n -> n.toDouble() }
     }
+
+    // ==================== Typed handlers for the per-element generic calls ====================
+    // Found by the MEZZE_LOG_SCALAR_NATIVE census (2026-12-20): the only Float natives a swept
+    // kernel still called per element through CallNativeScalar. clamp is plain Math and compiles
+    // inline; to_int builds an Option, behind a boundary. MEZZE_NO_TYPED_HOT=1 = the A side.
+    private fun clampT(n: Double, mn: Double, mx: Double): Double = Math.max(mn, Math.min(mx, n))
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun toIntT(n: Double): Any =
+        if (java.lang.Double.isNaN(n) || java.lang.Double.isInfinite(n)) MezzeVariant.none() else MezzeVariant.some(n.toLong())
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerDDDD("__native_float_clamp", ::clampT)
+        TypedNativeHandlers.registerDO("__native_float_to_int", ::toIntT)
+        TypedNativeHandlers.registerDO("__native_float_to_frac", com.mezze.interpreter.nodes.builtin.primitives.FracNatives::fromFloat)
+      }
+    }
 }

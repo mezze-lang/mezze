@@ -31,7 +31,7 @@
 
 `from_nat`
 
-## Rows that bind to no declared op (26)
+## Rows that bind to no declared op (27)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -48,6 +48,7 @@ real; the name needs a home.
 | `frac::equals_200` | 77 156 | fracops:5 |
 | `frac::equals_typed` | 36 619 | fracops:5 |
 | `frac::from_float_200` | 13 136 | fracops:6 |
+| `frac::from_float_typed` | 10 496 | fracops:6 |
 | `frac::from_int_200` | 18 476 | fracops:7 |
 | `frac::from_int_typed` | 10 877 | fracops:7 |
 | `frac::greater_than_200` | 67 890 | fracops:8 |

@@ -279,4 +279,15 @@ class ObjectReceiverTypedShapeTest {
             assertNotNull(TypedNativeHandlers.lookupOOB(n), n)
         assertNotNull(TypedNativeHandlers.lookupOD("__native_frac_to_float"))
     }
+
+    /** The six natives the MEZZE_LOG_SCALAR_NATIVE census found called per element generically. */
+    @Test
+    fun `the census natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupDDDD("__native_float_clamp"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_int"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_frac"))
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_int_to_nat"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_int_from_string"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_list_cons"))
+    }
 }

@@ -2947,3 +2947,11 @@ frac	numerator_typed	15013	40	20000	fracops:13	2026-12-20
 frac	to_float_typed	15478	40	20000	fracops:16	2026-12-20
 frac	equals_typed	36619	40	20000	fracops:5	2026-12-20
 # frac typed rows: same-build A/B (MEZZE_NO_TYPED_FRAC=1) add 61 810, from_int 41 945, make 42 926, numerator 24 738, to_float 32 377, equals 39 574. Java bench/java Baseline k34 frac add 21 211, k35 from_int 50.
+float	clamp_typed	1002	40	20000	floatops:2	2026-12-20
+frac	from_float_typed	10496	40	20000	fracops:6	2026-12-20
+list	repeat_typed	10687	40	20000	listops:68	2026-12-20
+float	to_int_typed	9990	60	20000	floatops:11	2026-12-20
+int	to_nat_typed	9807	60	20000	intops:17	2026-12-20
+int	from_str_typed	25802	60	20000	intops:5	2026-12-20
+list	append_typed	22259	60	20000	listops:3	2026-12-20
+# census-six same-build A/B (MEZZE_NO_TYPED_HOT=1, min): clamp 18 587, from_float 43 180, repeat 20 311, to_int 14 237, to_nat 12 581, from_str 28 518, append 20 928 (neutral: the list rebuild dominates).

@@ -208,4 +208,21 @@ object IntOps {
         TypedNativeHandlers.registerLLB("__native_int_gt", PrimitiveNatives::intGt)
         TypedNativeHandlers.registerLLB("__native_int_ge", PrimitiveNatives::intGte)
     }
+
+    // ==================== Typed handlers for the per-element generic calls ====================
+    // MEZZE_LOG_SCALAR_NATIVE census (2026-12-20); both build an Option, behind a boundary.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun toNatT(n: Long): Any = if (n >= 0) MezzeVariant.some(n) else MezzeVariant.none()
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStrT(s: Any): Any =
+        try { MezzeVariant.some(java.lang.Long.parseLong((s as String).trim())) }
+        catch (_: NumberFormatException) { MezzeVariant.none() }
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerLO("__native_int_to_nat", ::toNatT)
+        TypedNativeHandlers.registerOO("__native_int_from_string", ::fromStrT)
+      }
+    }
 }

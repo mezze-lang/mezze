@@ -3803,6 +3803,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         @TruffleBoundary
         public static Object doInvoke(NativeHandler handler, @Variadic Object[] args) {
+            if (NativeCallCensus.ON) NativeCallCensus.hit(handler);
             return handler.invoke(new PositionalArgs(args, null, null));
         }
     }
@@ -3882,6 +3883,17 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * ~20 544 ps and `random_int` measures 16 081 against Java's 2 311 for the
      * same draw. `char_at`'s identical port measured 1.41x on the JVM.
      */
+    /** Typed fast path, three doubles in, one out: `float::clamp`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.DDDD.class)
+    public static final class CallNativeDDDD {
+        @Specialization
+        @ForceQuickening
+        public static double doInvoke(TypedNativeHandlers.DDDD handler, double a, double b, double c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LLLL.class)
     public static final class CallNativeLLLL {
@@ -3964,6 +3976,16 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class CallNativeLO {
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.LO handler, long a) {
+            return handler.invoke(a);
+        }
+    }
+
+    /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.DO.class)
+    public static final class CallNativeDO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.DO handler, double a) {
             return handler.invoke(a);
         }
     }

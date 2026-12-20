@@ -177,3 +177,18 @@ record allocated inside it.
 **The general lever:** 182 of 362 scalar-ABI natives have no typed shape (by declaration;
 inline bypasses and wrappers that never reach the native make the live number smaller). Also open: `float::to_int` ~10 ns
 and `float::clamp` ~8 ns for what should be a cast and two compares.
+
+## Which natives still take the generic call — census, 2026-12-20
+
+`MEZZE_LOG_SCALAR_NATIVE=1` (`NativeCallCensus`) counts every call that reaches
+`CallNativeScalar` — the boundary over a boxed `Object[]` — per native, printed at exit.
+(Logging at EMISSION was tried first and is useless: a stdlib module is lowered whole on import,
+so every native of every imported module "appears" in every program.)
+
+By declaration 182 of 362 scalar-ABI natives have no typed shape. Run over every kernel of the
+15 swept cases, **only six were called per element**: `list_cons`, `float_clamp`,
+`float_to_int`, `float_to_frac`, `int_from_string`, `int_to_nat`. All six now have typed shapes
+(new `DO`, `DDDD`): clamp 18.6 -> 1.0 ns (pure Math, inline), frac from_float 43 -> 10.5,
+list repeat 20 -> 11, float to_int 14.2 -> 10.0, int to_nat 12.6 -> 9.8, int from_str
+28.5 -> 25.8; list append neutral (the rebuild is the cost). Re-run the census on every new
+sweep case.
