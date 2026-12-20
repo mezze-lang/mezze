@@ -6647,6 +6647,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization(assumptions = "churnedTier",
                         guards = {"cachedHandler != null", "cachedTarget != null",
                                   "resolveHandler(effectHash) == cachedHandler"},
+                        limit = "1",
                         excludeForUncached = true)
         public static Object doCachedShared(Hash effectHash, String opName, Object arg,
                 @Cached("resolveHandler(effectHash)") MezzeRecord cachedHandler,
@@ -6656,6 +6657,38 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached("getChurnedTierAssumption(effectHash)") com.oracle.truffle.api.Assumption churnedTier,
                 @Cached("createInlined(cachedTarget)") DirectCallNode callNode) {
             return invokeHandlerOp(effectHash, opName, arg, cachedCV, callNode);
+        }
+
+        // THE HANDLER'S IMPLEMENTATION, NOT ITS IDENTITY. `doCachedShared` caches one handler
+        // RECORD and compares by reference, but a performer with a config record —
+        // `perform SeededRandom { seed = 42 } in …` once per batch, a handler per request — builds
+        // a NEW record every time it is installed, so that guard failed on every batch, the DSL
+        // ran out of instances (now `limit = "1"`) and every op fell to `doGeneric` and its
+        // boundaried YieldDispatch: 40 ns a random draw against 5.2 with one outer perform
+        // (2026-12-20). Every instance of one performer has the same SHAPE and the same op
+        // CallTarget; only the closure values differ, and those are read from the handler this
+        // call resolved. So one cached instance serves them all, and the op still inlines.
+        @Specialization(assumptions = "churnedTier",
+                        guards = {"handler != null", "handler.getShape() == cachedShape",
+                                  "cachedTarget != null",
+                                  "targetOf(handler, cachedShape, cachedFieldIndex) == cachedTarget"},
+                        limit = "2",
+                        excludeForUncached = true)
+        public static Object doCachedByImpl(Hash effectHash, String opName, Object arg,
+                @Bind("resolveHandler(effectHash)") MezzeRecord handler,
+                @Cached("handler.getShape()") Shape cachedShape,
+                @Cached("resolveFieldIndex(handler, opName)") int cachedFieldIndex,
+                @Cached("resolveCallTarget(handler, cachedFieldIndex)") CallTarget cachedTarget,
+                @Cached("getChurnedTierAssumption(effectHash)") com.oracle.truffle.api.Assumption churnedTier,
+                @Cached("createInlined(cachedTarget)") DirectCallNode callNode) {
+            MezzeFunction fn = (MezzeFunction) handler.getFieldKnownShape(cachedShape, cachedFieldIndex);
+            return invokeHandlerOp(effectHash, opName, arg, fn.getClosureValues(), callNode);
+        }
+
+        static CallTarget targetOf(MezzeRecord handler, Shape shape, int fieldIndex) {
+            if (fieldIndex < 0) return null;
+            Object val = handler.getFieldKnownShape(shape, fieldIndex);
+            return val instanceof MezzeFunction fn ? fn.getCallTarget() : null;
         }
 
         private static Object invokeHandlerOp(Hash effectHash, String opName, Object arg,

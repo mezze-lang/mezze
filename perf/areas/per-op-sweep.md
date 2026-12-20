@@ -330,3 +330,12 @@ straight back — invalidate, deopt, recompile, forever. `StabilityAssumption.MA
 stops forgiving an effect that keeps doing that: 98 -> 40 ns. The remaining 40 is the churned
 dispatch tier itself, 8x the stable one — the next lever (a handler installed per request in a
 server is this shape).
+
+**Then the churned tier itself (2026-12-20).** After the cap the per-batch draw sat at 40 ns: the
+churned tier (`doCachedShared`) caches ONE handler RECORD and compares by identity, and
+`perform SeededRandom { seed }` builds a new record per install — so every batch missed, the DSL
+ran out of instances and fell to `doGeneric`. `doCachedByImpl` caches the performer's SHAPE and
+the op's CallTarget and reads the closure values (the seed) from the handler this call resolves:
+40 -> 16 ns. `PerformerConfigPerBatchTest` alternates two seeds over 40 per-batch installs and
+fails if any batch answers from another batch's config (verified with a planted stale read).
+Left: 16 vs 5.2 — the boundaried `resolveHandler` per call.

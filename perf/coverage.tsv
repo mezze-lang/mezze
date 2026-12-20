@@ -3504,3 +3504,5 @@ random	uniform	118958	1200	20000	randomops:17	2026-12-20
 random	uniform_transform	549	7200	20000	randomops:18	2026-12-20
 random	random_int_capped_recovery	39494	1200	20000	randomops:13	2026-12-20
 # effect-recovery cap (StabilityAssumption.MAX_RECOVERIES = 3): random_int 82 131 -> 39 494; a draw loop under a per-pass perform 96 603 -> 40 442; under one outer perform 5 180 -> 5 235 (unchanged). The ~40 ns left is the CHURNED dispatch tier itself (8x the stable tier) — next.
+random	random_int_by_impl	14551	1200	20000	randomops:13	2026-12-20
+# PerformD doCachedByImpl (churned effect cached by performer SHAPE + op CallTarget, closure values from the current handler): a draw loop under a per-batch perform 41 168 -> 16 084 (it was 98 252 before the recovery cap), random_int 39 192 -> 14 551; one outer perform unchanged ~5 100. What is left (16 vs 5.2): the boundaried resolveHandler per call.

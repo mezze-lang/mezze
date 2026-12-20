@@ -31,7 +31,7 @@
 
 none
 
-## Rows that bind to no declared op (3)
+## Rows that bind to no declared op (4)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -40,6 +40,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `random::random_int_1to1_no_draw` | 2 354 | random_cost:2 |
+| `random::random_int_by_impl` | 14 551 | randomops:13 |
 | `random::random_int_capped_recovery` | 39 494 | randomops:13 |
 | `random::random_int_wide` | 4 463 | random_cost:3 |
 
