@@ -25,6 +25,7 @@ class SortedMapBulkTest {
         use std::collections::seq
         use std::collections::list
         use std::collections::sorted_map
+        use std::collections::map
         use std::option
         let digest = { m } -> do
           let ks = sorted_map::keys { m = m }
@@ -92,5 +93,11 @@ class SortedMapBulkTest {
         assertEquals(1L, run("if sorted_map::equals { m1 = m, m2 = sorted_map::map_values { m = m, f = { val } -> val } } then 1 else 0"))
         assertEquals(0L, run("if sorted_map::equals { m1 = m, m2 = sorted_map::map_values { m = m, f = { val } -> val + 1 } } then 1 else 0"))
         assertEquals(0L, run("if sorted_map::equals { m1 = m, m2 = sorted_map::insert { m = sorted_map::filter_keys { m = m, p = { val } -> val != 5 }, k = 500, v = 0 } } then 1 else 0"))
+    }
+
+    @Test
+    fun `to_map keeps every entry`() {
+        assertEquals(built.values.sumOf { it.toLong() } + built.size * 1_000_000_000L,
+            run("map::sum_values { m = sorted_map::to_map { m = m } } + map::size { m = sorted_map::to_map { m = m } } * 1000000000"))
     }
 }
