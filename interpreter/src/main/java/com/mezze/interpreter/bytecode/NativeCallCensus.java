@@ -26,6 +26,13 @@ public final class NativeCallCensus {
     private NativeCallCensus() {}
 
     static final boolean ON = System.getenv("MEZZE_LOG_SCALAR_NATIVE") != null;
+
+    /**
+     * TESTS ONLY: when set, every RECORD-ABI handler invoked is added to it, so a test can assert
+     * a native did NOT take the record path (ZeroParamNativeScalarAbiTest, B-24). Read inside the
+     * record call's existing boundary — one volatile read on a path that builds a record anyway.
+     */
+    public static volatile java.util.Set<Object> TEST_RECORD_HITS;
     private static final Map<Object, String> NAMES = new ConcurrentHashMap<>();
     private static final Map<String, LongAdder> COUNTS = new ConcurrentHashMap<>();
 

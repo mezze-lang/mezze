@@ -3845,6 +3845,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached(value = "createIndirect()", allowUncached = true)
                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
             if (NativeCallCensus.ON) NativeCallCensus.hit(handler);
+            java.util.Set<Object> testHits = NativeCallCensus.TEST_RECORD_HITS;
+            if (testHits != null) testHits.add(handler);
             if (!(arg instanceof com.mezze.interpreter.values.MezzeRecord record)) {
                 com.oracle.truffle.api.CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw new RuntimeException("native handler expects record argument, got: "
@@ -4070,6 +4072,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.OLOO handler, Object a, long b, Object c) {
             return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, () -> Object: `datetime::utc`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.Z.class)
+    public static final class CallNativeZ {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.Z handler) {
+            return handler.invoke();
+        }
+    }
+
+    /** Typed fast path, (Object, Object) -> long: `datetime::day { i, z }` and its siblings. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOL.class)
+    public static final class CallNativeOOL {
+        @Specialization
+        public static long doInvoke(TypedNativeHandlers.OOL handler, Object a, Object b) {
+            return handler.invoke(a, b);
         }
     }
 

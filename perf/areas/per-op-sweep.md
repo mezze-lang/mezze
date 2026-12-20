@@ -273,3 +273,10 @@ stm_read / stm_write / tvar_new / tvar_deref, the atom ops, 20 mutation conversi
 Batch 1 (`ConcurrencyOps.kt`: TVar / STM / Atom to scalar ABI + typed): atom deref 7.7 -> 2.8 ns,
 stm deref 10.2 -> 3.3, tvar 17.5 -> 9.0, write_tqueue 66.6 -> 42.4, try_read_tqueue 86 -> 56.
 Remaining: datetime getters, mutation conversions, parsers, atom reset/swap (need a call node).
+
+**Batch 2 (datetime) + B-24, 2026-12-20.** New typed shapes `Z` (no operands) and `OOL`; the
+getters, format/parse and zone natives declared scalar-ABI and typed. Record path -> typed:
+day 26.5 -> 12.1 ns, hour 23.1 -> 8.6, year 24.1 -> 11.4, zone_id 9.7 -> 3.7, zone_offset_at
+19.9 -> 9.4, format 128 -> 117. B-24: every ZERO-parameter native had run on the record ABI
+because `isScalarABI` was derived from the arg kinds (see known-bugs.md).
+

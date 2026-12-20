@@ -359,4 +359,17 @@ class ObjectReceiverTypedShapeTest {
             assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_stm_write"))
     }
+
+    /** Batch 2 of the record-ABI census: the datetime getters, format/parse, zones (2026-12-20). */
+    @Test
+    fun `the datetime record-ABI natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_zone_utc"))
+        for (g in listOf("year", "month", "day", "hour", "minute", "second", "nanos"))
+            assertNotNull(TypedNativeHandlers.lookupOOL("__native_${g}_of"), g)
+        assertNotNull(TypedNativeHandlers.lookupOOOO("__native_datetime_format"))
+        assertNotNull(TypedNativeHandlers.lookupOOOO("__native_datetime_parse"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_zone_encode"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_zone_id"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_zone_offset_at"))
+    }
 }

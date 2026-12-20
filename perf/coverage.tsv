@@ -3393,3 +3393,10 @@ stm	try_read_tqueue_typed	55986	1200	20000	stmops:19	2026-12-20
 stm	tvar_typed	8984	1200	20000	stmops:22	2026-12-20
 stm	write_tqueue_typed	42394	1200	20000	stmops:24	2026-12-20
 # atom/stm typed (ConcurrencyOps, scalar ABI + OO/OOO), min of 3: A = MEZZE_NO_TYPED_CONC (generic scalar call) atom 9 711, deref 4 247, stm deref 4 718, is_empty_tmvar 15 685, try_read_tqueue 65 570, tvar 10 576, write_tqueue 52 738; the record-path rows above are the starting point.
+datetime	day_typed2	12093	40	20000	datetimeops:11	2026-12-20
+datetime	format_typed2	116519	40	20000	datetimeops:30	2026-12-20
+datetime	hour_typed2	8625	40	20000	datetimeops:35	2026-12-20
+datetime	year_typed2	11432	40	20000	datetimeops:54	2026-12-20
+datetime	zone_id_typed2	3735	40	20000	datetimeops:57	2026-12-20
+datetime	zone_offset_at_typed2	9398	40	20000	datetimeops:59	2026-12-20
+# datetime record-ABI batch 2 + B-24 (zone_utc scalar): record-path baseline (RESULTS) day 26 537, format 127 777, hour 23 061, year 24 097, zone_id 9 659, zone_offset_at 19 920.

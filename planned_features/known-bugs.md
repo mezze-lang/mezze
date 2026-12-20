@@ -11,6 +11,19 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-24 — every zero-parameter native ran on the record ABI (FIXED 2026-12-20)
+
+`CallNativeIR.isScalarABI` was DERIVED — `argKinds.isNotEmpty()` — and a native with no
+parameters has no arg kinds, so `datetime::utc {}` (`__native_zone_utc`), declared scalar-ABI,
+ran through `CallNativeRecord` (a MezzeRecord per call behind a boundary) like every other
+zero-parameter native. Found by the record-ABI census: `__native_zone_utc` per element in 16
+datetime kernels. Fixed by an explicit `CallNativeIR.scalarNoArgs`, set where the call is
+lowered (TypedASTCompiler also accepts `{}`, which is not a MakeRecordIR). HISTORY: the first fix
+changed only the lowering and was a NO-OP — its own test (`ZeroParamNativeScalarAbiTest`, which
+watches the record path through `NativeCallCensus.TEST_RECORD_HITS`) failed with the fix in, and
+a built-app census still showed 18 000 record calls; the derived flag was the cause. The test
+fails without the flag and passes with it.
+
 ### B-23 — a boxed operand into a force-quickened typed native was a deopt cycle (FIXED 2026-12-20)
 
 `int::abs { n = option::get_or { opt = Some { val = x }, def = 0 } }` cost 249 ns a call in a

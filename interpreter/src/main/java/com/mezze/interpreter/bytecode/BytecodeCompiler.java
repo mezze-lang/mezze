@@ -4546,6 +4546,14 @@ public final class BytecodeCompiler {
             // + NativeHandler indirection when the signature matches
             // one we registered typed via TypedNativeHandlers. Ordered
             // by argument count so we short-circuit early.
+            if (arity == 0) {
+                var typedZ = TypedNativeHandlers.lookupZ(name);
+                if (typedZ != null) {
+                    recordFusedEmit("typed-z:" + name);
+                    b.emitCallNativeZ(typedZ);   // no child operands: BDSL emits it in one call
+                    return;
+                }
+            }
             if (arity == 3) {
                 // THREE longs in, one out (`LLLL` counts the result). This lookup used to
                 // sit inside the `arity == 2` block below, where a three-argument native
@@ -4634,6 +4642,13 @@ public final class BytecodeCompiler {
                     b.beginCallNativeOOB(typedOOB);
                     for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
                     b.endCallNativeOOB();
+                    return;
+                }
+                var typedOOL = TypedNativeHandlers.lookupOOL(name);
+                if (typedOOL != null) {
+                    b.beginCallNativeOOL(typedOOL);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOL();
                     return;
                 }
                 var typedOOO = TypedNativeHandlers.lookupOOO(name);

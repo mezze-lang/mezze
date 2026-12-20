@@ -79,7 +79,7 @@
 
 `compose`, `test_clock_advance`, `test_clock_at`, `test_clock_monotonic`, `test_clock_now`, `test_clock_set`
 
-## Rows that bind to no declared op (71)
+## Rows that bind to no declared op (77)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -103,6 +103,7 @@ real; the name needs a home.
 | `datetime::before_200` | 15 455 | datetimeops:10 |
 | `datetime::day_200` | 31 132 | datetimeops:11 |
 | `datetime::day_typed` | 28 185 | datetimeops:11 |
+| `datetime::day_typed2` | 12 093 | datetimeops:11 |
 | `datetime::days_in_month_200` | 672 | datetimeops:12 |
 | `datetime::diff_200` | 33 499 | datetimeops:13 |
 | `datetime::diff_millis_200` | 31 990 | datetimeops:14 |
@@ -123,7 +124,9 @@ real; the name needs a home.
 | `datetime::format_datetime_200` | 125 830 | datetimeops:32 |
 | `datetime::format_iso8601_200` | 128 855 | datetimeops:33 |
 | `datetime::format_time_200` | 89 695 | datetimeops:34 |
+| `datetime::format_typed2` | 116 519 | datetimeops:30 |
 | `datetime::hour_200` | 28 487 | datetimeops:35 |
+| `datetime::hour_typed2` | 8 625 | datetimeops:35 |
 | `datetime::instant_add_RECORD_abi_n1e7` | 22 866 | datetimesurface:3 |
 | `datetime::instant_add_declared_n1e7` | 9 660 | datetimesurface:3 |
 | `datetime::instant_decode_200` | 3 208 103 | datetimeops:36 |
@@ -153,8 +156,11 @@ real; the name needs a home.
 | `datetime::sub_duration_200` | 22 522 | datetimeops:51 |
 | `datetime::sub_duration_from_instant_200` | 30 989 | datetimeops:52 |
 | `datetime::year_200` | 27 158 | datetimeops:54 |
+| `datetime::year_typed2` | 11 432 | datetimeops:54 |
 | `datetime::zone_decode_200` | 3 010 080 | datetimeops:55 |
 | `datetime::zone_encode_200` | 9 728 | datetimeops:56 |
 | `datetime::zone_id_200` | 10 296 | datetimeops:57 |
+| `datetime::zone_id_typed2` | 3 735 | datetimeops:57 |
 | `datetime::zone_of_200` | 3 063 012 | datetimeops:58 |
 | `datetime::zone_offset_at_200` | 25 243 | datetimeops:59 |
+| `datetime::zone_offset_at_typed2` | 9 398 | datetimeops:59 |

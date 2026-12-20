@@ -2224,9 +2224,9 @@ class TypedASTCompiler(
                     // call. See docs/perf/scalar-native-abi-2026-06.md.
                     val sig = com.mezze.language.truffleir.NativeSignatures
                         .signatureOf(binding.name)
-                    if (sig != null && argIR is MakeRecordIR &&
-                        argIR.fields.none { it.name == com.mezze.language.ast.MagicParams.SPREAD_FIELD }
-                    ) {
+                    val argFields = (argIR as? MakeRecordIR)?.fields  // null for `{}`: zero-param natives too (B-24)
+                    if (sig != null && (argFields != null || sig.params.isEmpty()) &&
+                        (argFields ?: emptyList()).none { it.name == com.mezze.language.ast.MagicParams.SPREAD_FIELD }) {
                         // Build positional args[] by looking up each declared
                         // param in the user's MakeRecordIR. Bail to the
                         // legacy record path if any param is missing —
@@ -2235,7 +2235,7 @@ class TypedASTCompiler(
                         val positional = ArrayList<NodeIR>(sig.params.size)
                         var ok = true
                         for (p in sig.params) {
-                            val f = argIR.fields.firstOrNull { it.name == p.name }
+                            val f = argFields?.firstOrNull { it.name == p.name }
                             if (f == null) { ok = false; break }
                             positional.add(f.value)
                         }
@@ -2246,7 +2246,7 @@ class TypedASTCompiler(
                                 src = src,
                                 maySuspend = nativeMaySuspend(expr.arg),   // C4
                                 args = positional,
-                                argKinds = sig.argKinds,
+                                argKinds = sig.argKinds, scalarNoArgs = sig.params.isEmpty(),
                                 isPure = sig.pure,
                                 inlineOp = sig.inlineOp,
                                 producesKind = collectionKindOf(expr.type),
