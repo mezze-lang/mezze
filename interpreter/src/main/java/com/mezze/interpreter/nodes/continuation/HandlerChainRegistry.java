@@ -675,6 +675,14 @@ public final class HandlerChainRegistry {
         return out;
     }
 
+    /** The innermost installed handler of [effectHash] on this thread's own stack, or null. */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    public static MezzeRecord innermostHandlerOf(com.mezze.language.typedast.Hash effectHash) {
+        EffectState s = state();
+        for (int i = s.depth - 1; i >= 0; i--) if (effectHash.equals(s.effectHashes[i])) return s.handlers[i];
+        return null;
+    }
+
     public static MezzeRecord topHandler() {
         EffectState s = state();
         return s.depth == 0 ? null : s.handlers[s.depth - 1];

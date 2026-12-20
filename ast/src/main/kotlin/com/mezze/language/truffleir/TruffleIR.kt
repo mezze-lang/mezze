@@ -861,7 +861,7 @@ sealed interface SinkIR {
      *  present): the boundary drives the thunk root's suspensions. */
     val bodyIsThunk: Boolean = false,
 ) : NodeIR
-@Serializable data class HandlerBindIR(val handlerHash: Hash, val effectHash: Hash, val performerName: String, val params: NodeIR?, val isScoped: Boolean = false, val contCapable: Boolean = false)
+@Serializable data class HandlerBindIR(val handlerHash: Hash, val effectHash: Hash, val performerName: String, val params: NodeIR?, val isScoped: Boolean = false, val contCapable: Boolean = false, val hasRunHook: Boolean = false)
 /** Effect operation call — runtime dispatch via handler stack.
  *  Can't be CallDirect because the performer isn't known at compile time
  *  (different perform blocks can use different performers).

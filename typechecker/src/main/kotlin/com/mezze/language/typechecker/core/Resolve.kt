@@ -347,7 +347,7 @@ class Resolve(
         }
         is DPerform -> {
             val handlers = d.parsed.handlers.mapIndexed { i, h -> b.buildHandlerRef(h, d.loc) { expr(d.params[i]!!, null) } }
-            val thunk = if (handlers.any { it.contCapable }) b.buildPerformBodyThunk(d.loc) { expr(d.body, ctx) } else null
+            val thunk = if (handlers.any { it.contCapable || it.hasRunHook }) b.buildPerformBodyThunk(d.loc) { expr(d.body, ctx) } else null
             val body = thunk?.body ?: expr(d.body, ctx)
             TypedPerform(handlers, thunk ?: body, z(d.ty), d.loc, true, d.captures, bodyIsThunk = thunk != null)
         }

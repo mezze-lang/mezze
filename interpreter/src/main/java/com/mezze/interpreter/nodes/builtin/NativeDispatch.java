@@ -3284,6 +3284,7 @@ public final class NativeDispatch extends MezzeNode {
         // Operations that need TruffleContext for cross-thread execution
         reg("__native_async_spawn", (r, c) -> AsyncNatives.spawn(r, c, null));
         reg("__native_async_spawn_tracked", (r, c) -> AsyncNatives.spawnTracked(r, c, null));
+        reg("__native_run_on_virtual_thread", (r, c) -> AsyncNatives.runOnVirtualThread(r, null));
         reg("__native_async_scoped", (r, c) -> AsyncNatives.scoped(r, c, null));
         reg("__native_async_scope_spawn", (r, c) -> AsyncNatives.scopeSpawn(r, c, null));
 

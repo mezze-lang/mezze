@@ -1463,7 +1463,7 @@ class TypedAstBuilder(
             is ParsedMacroCall -> buildExpr(expr.compiled(), file, contextType)
             is ParsedPerform -> {
                 val handlers = expr.handlers.map { h -> buildHandlerRef(h, loc) { buildExpr(it, file) } }
-                val thunk = if (handlers.any { it.contCapable }) buildPerformBodyThunk(loc) { buildExpr(expr.body, file, contextType) } else null   // ContCapable.kt
+                val thunk = if (handlers.any { it.contCapable || it.hasRunHook }) buildPerformBodyThunk(loc) { buildExpr(expr.body, file, contextType) } else null   // ContCapable.kt
                 val body = thunk?.body ?: buildExpr(expr.body, file, contextType)
                 val performType = callReturnTypes[expr.loc]?.let { substitution.apply(it) }
                     ?: body.type
@@ -1914,6 +1914,7 @@ class TypedAstBuilder(
             isScoped = isScoped,
             contCapable = contOps.isNotEmpty(),
             contOps = contOps,
+            hasRunHook = resolvedDecl?.operations?.any { it.name == com.mezze.language.ast.ScopedEffectConstants.RUN } == true,
             effectName = effectName ?: "",
         )
     }

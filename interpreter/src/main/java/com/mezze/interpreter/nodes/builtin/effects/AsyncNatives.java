@@ -1014,6 +1014,65 @@ public final class AsyncNatives {
         return promise;
     }
 
+    /**
+     * `LoomAsync`'s `run_body` hook: the perform body runs on a VIRTUAL thread, so every spawn, await
+     * and park inside it is virtual-to-virtual (the JVM switches them in user space) instead of
+     * parking the OS thread that reached the perform. The caller waits once, for the whole body.
+     * Already on a virtual thread (a Loom task, a Coop carrier): call it in place.
+     *
+     * The body keeps the caller's handlers and scope, and anything it throws (a failure, an
+     * `abort` unwinding to a handler outside this perform) is rethrown on the caller's thread.
+     */
+    @TruffleBoundary
+    public static Object runOnVirtualThread(MezzeRecord args, MezzeNode node) {
+        MezzeFunction f = getFunction(args, "f");
+        Object[] cv = f.getClosureValues();
+        Object[] full = new Object[cv.length + 1];
+        System.arraycopy(cv, 0, full, 0, cv.length);
+        full[cv.length] = MezzeRecord.empty();
+        var target = f.getCallTarget();
+        if (Thread.currentThread().isVirtual()) return IndirectCallNode.getUncached().call(target, full);
+
+        HandlerChainEntry[] chain = HandlerChainRegistry.snapshotHandlerChainEntries();
+        Object scope = HandlerChainRegistry.lookupScopeVar();
+        Object[] out = new Object[1];
+        Throwable[] thrown = new Throwable[1];
+        Thread body = MezzeContext.get(node).getEnv().newTruffleThreadBuilder(() -> {
+            boolean installed = false;
+            try {
+                if (scope != null) HandlerChainRegistry.restoreScopeVar(scope);
+                if (chain.length > 0) { HandlerChainRegistry.installHandlerChainEntries(chain); installed = true; }
+                out[0] = IndirectCallNode.getUncached().call(target, full);
+            } catch (Throwable t) {
+                thrown[0] = t;
+            } finally {
+                if (installed) HandlerChainRegistry.clearHandlerChain();
+            }
+        }).virtual(true).build();
+        body.start();
+        boolean interrupted = false;
+        while (true) {
+            try { body.join(); break; }
+            catch (InterruptedException e) { interrupted = true; body.interrupt(); }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+        // An operation whose handler aborts cannot unwind frames on another thread: the body hands
+        // it back, and it is performed again HERE, where the perform blocks it ends really are —
+        // as `await` does for a Loom task (dispatchUnhandledOp).
+        if (thrown[0] instanceof EffectHandlerDriver.TaskUnhandledOpException tue) {
+            Object dispatched = com.mezze.interpreter.nodes.effect.OpCallNode.dispatchOpOnChain(
+                HandlerChainRegistry.snapshotHandlerChainEntries(), tue.opCall.opName(), tue.opCall.args(),
+                tue.opCall.effectHash(), IndirectCallNode.getUncached());
+            if (dispatched == com.mezze.interpreter.nodes.effect.OpCallNode.DISPATCH_NO_MATCH) throw tue;
+            return dispatched;
+        }
+        if (thrown[0] != null) throw AsyncNatives.<RuntimeException>rethrow(thrown[0]);
+        return out[0];
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T rethrow(Throwable t) throws T { throw (T) t; }
+
     // ==================== OS Thread Scope Lifecycle ====================
 
     @TruffleBoundary

@@ -85,7 +85,7 @@ class EffectValidator(
 
         val requiredOps = effectDecl.operations.map { it.name }.toSet()
 
-        val scopedEffectNames = setOf(ScopedEffectConstants.INITIALIZE_SCOPE, ScopedEffectConstants.FINALIZE_SCOPE, ScopedEffectConstants.DRIVE,
+        val scopedEffectNames = setOf(ScopedEffectConstants.INITIALIZE_SCOPE, ScopedEffectConstants.FINALIZE_SCOPE, ScopedEffectConstants.DRIVE, ScopedEffectConstants.RUN,
             ScopedEffectConstants.ON_STALL, ScopedEffectConstants.STALL_AFTER_HOOK)
         val spelling = ImplOpSpelling(effectDecl.operations.map { it.name }, implDecl.operations.map { it.name }, scopedEffectNames)
         for ((written, meant) in spelling.misspelt) {

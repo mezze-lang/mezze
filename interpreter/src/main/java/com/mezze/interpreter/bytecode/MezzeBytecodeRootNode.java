@@ -7121,6 +7121,31 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /**
+     * The perform body of a performer that declares `run_body = { body } -> …`: the operand is the
+     * body's THUNK, handed to that hook (found by the effect's hash among the handlers this
+     * perform just pushed), whose result is the perform's. Once per perform, never per op.
+     */
+    @Operation
+    @ConstantOperand(type = Hash.class)
+    public static final class RunHook {
+        @Specialization
+        @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        public static Object doRun(Hash effectHash, Object thunk) {
+            MezzeRecord handler = com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.innermostHandlerOf(effectHash);
+            Object hook = handler == null ? null : handler.getField(com.mezze.language.ast.ScopedEffectConstants.RUN);
+            if (!(hook instanceof com.mezze.interpreter.values.MezzeFunction fn)) {
+                throw new IllegalStateException("RunHook: the performer's `run_body` hook is missing at run time");
+            }
+            Object[] cv = fn.getClosureValues();
+            Object[] args = new Object[cv.length + 1];
+            System.arraycopy(cv, 0, args, 0, cv.length);
+            args[cv.length] = MezzeRecord.fromFields(
+                new String[]{com.mezze.language.ast.ScopedEffectConstants.RUN_BODY}, new Object[]{thunk});
+            return com.oracle.truffle.api.nodes.IndirectCallNode.getUncached().call(fn.getCallTarget(), args);
+        }
+    }
+
     @Operation
     public static final class CheckSuspendedPassThrough {
         @Specialization

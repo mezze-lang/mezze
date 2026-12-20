@@ -472,6 +472,19 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
             )
             schedulerHook(d, op, lam, RecordType(mapOf(ScopedEffectConstants.DRIVE_RUNNABLE to runQueue)), task, scope, null)
         }
+        // How the perform body runs: `run_body = { body } -> …` is handed the body as `{} -> 'a` and gives back what it
+        // returns. The body's effects pass through the hook's row; anything else the hook performs, the perform site handles.
+        ScopedEffectConstants.RUN -> {
+            val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(
+                "`run_body` in impl '${d.performerName}' must be a function `{ body } -> …` that runs the perform's body " +
+                    "(`body {}`, or a native that calls it) and returns what it returns.",
+                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
+            )
+            // RIGID: the hook knows nothing of the body's value, so the only way to give one back is to run the body.
+            val result = VarType(TypeVar("'body_result", 0, 0))
+            val body = FunctionType(RecordType(emptyMap()), result, EffectRow(emptySet(), rowVar = s.freshRow(Store.EFFECT)))
+            schedulerHook(d, op, lam, RecordType(mapOf(ScopedEffectConstants.RUN_BODY to body)), result, scope, added)
+        }
         // The stall report: after how long, and what to do with the tasks still waiting. What the report performs the perform site handles.
         ScopedEffectConstants.STALL_AFTER_HOOK -> {
             val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(

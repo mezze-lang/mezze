@@ -1253,7 +1253,7 @@ class TypedASTCompiler(
                 HandleIR(
                     compilePerformBody(expr, src),
                     expr.handlers.map { h ->
-                        HandlerBindIR(h.performerHash, h.effectHash, h.performerName, h.params?.let { compileExpr(it) }, h.isScoped, contCapable = h.contCapable)
+                        HandlerBindIR(h.performerHash, h.effectHash, h.performerName, h.params?.let { compileExpr(it) }, h.isScoped, contCapable = h.contCapable, hasRunHook = h.hasRunHook)
                     },
                     src,
                     staticallyFullyDischarges = expr.fullyDischarges,

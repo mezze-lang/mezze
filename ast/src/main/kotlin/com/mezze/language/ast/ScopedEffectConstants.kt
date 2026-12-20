@@ -64,6 +64,15 @@ object ScopedEffectConstants {
      * `runnable` is an opaque O(1) view of the ready set (`RunQueue`).
      */
     const val DRIVE = "drive"
+
+    /**
+     * Impl-only field: how the perform BODY runs. `run_body = { body } -> …` receives the body as a
+     * function `{} -> 'a` and must return what calling it returns. A performer with `run` gets its
+     * body compiled as a thunk, called through the hook inside every handler push of the perform:
+     * `LoomAsync` runs it on a virtual thread, a userland scheduler steps it as a fiber.
+     */
+    const val RUN = "run_body"
+    const val RUN_BODY = "body"
     const val DRIVE_RUNNABLE = "runnable"
 
     /** `CoopAsyncWith { on_stall: Option { after: Duration, f: { waiting } -> {} <...> } }`: the
@@ -92,7 +101,7 @@ object ScopedEffectConstants {
      * them from a handler's op list, showing only the real operations.
      */
     fun isScopeHook(name: String): Boolean =
-        name == INITIALIZE_SCOPE || name == FINALIZE_SCOPE || name == DRIVE || name == ON_STALL || name == STALL_AFTER_HOOK
+        name == INITIALIZE_SCOPE || name == FINALIZE_SCOPE || name == DRIVE || name == RUN || name == ON_STALL || name == STALL_AFTER_HOOK
 }
 
 /**

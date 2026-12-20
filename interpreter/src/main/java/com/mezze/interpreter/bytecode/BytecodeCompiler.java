@@ -10169,9 +10169,28 @@ public final class BytecodeCompiler {
                     throw new IllegalStateException("a thunk-bodied HandleIR must carry CallIndirectIR(thunk, {}), got "
                         + body.getClass().getSimpleName());
                 }
-                b.beginDriveParked();
-                emitNode(thunkCall.getFunction(), b, argCount, localMap);
-                b.endDriveParked();
+                HandlerBindIR runner = null;
+                boolean cont = false;
+                for (HandlerBindIR h : handlers) {
+                    if (h.getHasRunHook()) {
+                        if (runner != null) throw new IllegalStateException("a perform may install at most one performer with a `run_body` hook");
+                        runner = h;
+                    }
+                    cont |= h.getContCapable();
+                }
+                if (runner != null && cont) {
+                    throw new IllegalStateException("a performer with a `run_body` hook and one whose ops use `cont` cannot share a perform: "
+                        + "nest them as two `perform … in` blocks");
+                }
+                if (runner != null) {
+                    b.beginRunHook(runner.getEffectHash());
+                    emitNode(thunkCall.getFunction(), b, argCount, localMap);
+                    b.endRunHook();
+                } else {
+                    b.beginDriveParked();
+                    emitNode(thunkCall.getFunction(), b, argCount, localMap);
+                    b.endDriveParked();
+                }
             } else {
                 emitNode(body, b, argCount, localMap);
             }

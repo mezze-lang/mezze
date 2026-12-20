@@ -462,7 +462,12 @@ let report_lost: { lost: [AsyncError], to: Option ({ err: AsyncError } -> {} <..
 ## A virtual thread per task: millions of cheap tasks. The usual choice.
 ## At the end of the block, tasks still running are cancelled and waited for; one in a
 ## long computation with no wait in it is waited for until it ends.
+## `LoomAsync`'s body runs on a virtual thread too, not on the OS thread that reached the
+## perform: an `await` inside it is then a JVM switch between virtual threads, not an OS park.
+let run_on_virtual_thread: { f: {} -> 'a <...> } -> 'a <...> = { f } -> __native_run_on_virtual_thread { f = f }
+
 impl Async for LoomAsync where {
+  run_body = { body } -> run_on_virtual_thread { f = body },
   initialize_scope = {} -> async_init_scope {},
   finalize_scope = {} -> async_finalize_scope { tracker = scope },
   spawn = { f } -> __native_async_spawn_tracked { f = f, max_concurrent = 0, tracker = scope },
@@ -479,6 +484,7 @@ impl Async for LoomAsync where {
 ##   perform Console, LoomAsyncWith { max_concurrent = 0,
 ##     on_lost_failure = Some { val = { err } -> println { msg = "a task failed unseen: $(err.to_dbg {})" } } } in …
 impl Async for LoomAsyncWith { max_concurrent: Int, on_lost_failure: Option ({ err: AsyncError } -> {} <...>) } where {
+  run_body = { body } -> run_on_virtual_thread { f = body },
   initialize_scope = {} -> async_init_scope {},
   finalize_scope = {} -> report_lost { lost = async_finalize_scope_lost { tracker = scope, cancel = True }, to = on_lost_failure },
   spawn = { f } ->

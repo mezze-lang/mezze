@@ -333,6 +333,9 @@ data class TypedHandlerRef(
     /** The ops whose bodies mention `cont` — the only places a park can originate
      *  (`cont` is V0702 anywhere else). `spawn` on a scheduler is typically not one. */
     val contOps: Set<String> = emptySet(),
+    /** The performer declares `run_body = { body } -> …`: the perform body is compiled as a thunk and
+     *  called through that hook (see ScopedEffectConstants.RUN). */
+    val hasRunHook: Boolean = false,
     /** For diagnostics: the effect's local name beside its hash. */
     val effectName: String = "",
 )
