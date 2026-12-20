@@ -862,4 +862,89 @@ object MutOps {
     ) { a ->
         mutBytes(a, "__native_mut_bytes_swap").swap(a.long(1).toInt(), a.long(2).toInt())
     }
+
+    // ── The 31 the 2026-12-20 census found still on CallNativeScalar per element ──────────
+    // `bench/cases/mutationops` (generated): MutMap / MutSet ops 31-52 ns a call, cell reads
+    // 0.5 ns. Same receiver casts and `mismatch` errors as the NativeArgs bodies above; the
+    // receiver classes carry their own boundaries, as for the 29 above. New shapes OLLB, OLOB,
+    // OOOO, OLLO, OLOO. MEZZE_NO_TYPED_MUT2=1 at run time = the A side.
+    private fun tBytesClear(x: Any): Any { byOf(x, "__native_mut_bytes_clear").clear(); return UNIT }
+    private fun tBytesSet(x: Any, i: Long, v: Long): Boolean = byOf(x, "__native_mut_bytes_set").setSafe(i.toInt(), v.toInt())
+    private fun tBytesSwap(x: Any, i: Long, j: Long): Boolean = byOf(x, "__native_mut_bytes_swap").swap(i.toInt(), j.toInt())
+    private fun tIntCas(x: Any, e: Long, n: Long): Boolean =
+        (x as? MutableInt ?: mismatch("__native_mut_int_cas", "MutableInt")).compareAndSwap(e, n)
+    private fun tDqClear(x: Any): Any { dqOf(x, "__native_mut_deque_clear").clear(); return UNIT }
+    private fun tDqPushBack(x: Any, v: Any): Any { dqOf(x, "__native_mut_deque_push_back").pushBack(v); return UNIT }
+    private fun tDqPushFront(x: Any, v: Any): Any { dqOf(x, "__native_mut_deque_push_front").pushFront(v); return UNIT }
+    private fun tDqWithCap(n: Long): Any = MutableDeque.withCapacity(n.toInt())
+    private fun tSeqFill(x: Any, v: Any): Any { sqOf(x, "__native_mut_seq_fill").fill(v); return UNIT }
+    private fun tSeqInsert(x: Any, i: Long, v: Any): Boolean = sqOf(x, "__native_mut_seq_insert").insert(i.toInt(), v)
+    private fun tMapClear(x: Any): Any { mpOf(x, "__native_mut_map_clear").clear(); return UNIT }
+    private fun tMapGet(x: Any, k: Any): Any = option(mpOf(x, "__native_mut_map_get").get(k))
+    private fun tMapPut(x: Any, k: Any, v: Any): Any { mpOf(x, "__native_mut_map_put").put(k, v); return UNIT }
+    private fun tMapRemove(x: Any, k: Any): Any { mpOf(x, "__native_mut_map_remove").remove(k); return UNIT }
+    private fun tMapWithCap(n: Long): Any = MutableMap.withCapacity(n.toInt())
+    private fun tSeqPush(x: Any, v: Any): Any { sqOf(x, "__native_mut_seq_push").push(v); return UNIT }
+    private fun tSeqWithCap(n: Long): Any = MutableSeq.withCapacity(n.toInt())
+    private fun tSeqSet(x: Any, i: Long, v: Any): Boolean = sqOf(x, "__native_mut_seq_set").setSafe(i.toInt(), v)
+    private fun tSetAdd(x: Any, v: Any): Any { seOf(x, "__native_mut_set_add").add(v); return UNIT }
+    private fun tSetClear(x: Any): Any { seOf(x, "__native_mut_set_clear").clear(); return UNIT }
+    private fun tSetRemove(x: Any, v: Any): Any { seOf(x, "__native_mut_set_remove").remove(v); return UNIT }
+    private fun tSetWithCap(n: Long): Any = MutableSet.withCapacity(n.toInt())
+    private fun tStrAppend(x: Any, v: Any): Any { stOf(x, "__native_mut_string_append").append(v as String); return UNIT }
+    private fun tStrDelete(x: Any, i: Long, j: Long): Any { stOf(x, "__native_mut_string_delete").delete(i.toInt(), j.toInt()); return UNIT }
+    private fun tStrInsert(x: Any, i: Long, v: Any): Any { stOf(x, "__native_mut_string_insert").insert(i.toInt(), v as String); return UNIT }
+    private fun tStrIsEmpty(x: Any): Boolean = stOf(x, "__native_mut_string_is_empty").isEmpty
+    private fun tStrPrepend(x: Any, v: Any): Any { stOf(x, "__native_mut_string_prepend").prepend(v as String); return UNIT }
+    private fun tStrWrite(x: Any, v: Any): Any { stOf(x, "__native_mut_string_write").set(v as String); return UNIT }
+    private fun tStrSetCharAt(x: Any, i: Long, c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_mut_string_set_char_at", "a non-empty Char")
+        stOf(x, "__native_mut_string_set_char_at").setCharAt(i.toInt(), v[0]); return UNIT
+    }
+    private fun tCharWrite(x: Any, c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_mut_char_write", "a non-empty Char")
+        chOf(x, "__native_mut_char_write").set(v[0]); return UNIT
+    }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tSeqSwap(x: Any, i: Long, j: Long): Boolean = try {
+        sqOf(x, "__native_mut_seq_swap").swap(i.toInt(), j.toInt()); true
+    } catch (_: IndexOutOfBoundsException) { false }
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_MUT2") == null) {
+        TypedNativeHandlers.registerOO("__native_mut_bytes_clear", ::tBytesClear)
+        TypedNativeHandlers.registerOLLB("__native_mut_bytes_set", ::tBytesSet)
+        TypedNativeHandlers.registerOLLB("__native_mut_bytes_swap", ::tBytesSwap)
+        TypedNativeHandlers.registerOLLB("__native_mut_int_cas", ::tIntCas)
+        TypedNativeHandlers.registerOO("__native_mut_deque_clear", ::tDqClear)
+        TypedNativeHandlers.registerOOO("__native_mut_deque_push_back", ::tDqPushBack)
+        TypedNativeHandlers.registerOOO("__native_mut_deque_push_front", ::tDqPushFront)
+        TypedNativeHandlers.registerLO("__native_mut_deque_with_capacity", ::tDqWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_seq_fill", ::tSeqFill)
+        TypedNativeHandlers.registerOLOB("__native_mut_seq_insert", ::tSeqInsert)
+        TypedNativeHandlers.registerOO("__native_mut_map_clear", ::tMapClear)
+        TypedNativeHandlers.registerOOO("__native_mut_map_get", ::tMapGet)
+        TypedNativeHandlers.registerOOOO("__native_mut_map_put", ::tMapPut)
+        TypedNativeHandlers.registerOOO("__native_mut_map_remove", ::tMapRemove)
+        TypedNativeHandlers.registerLO("__native_mut_map_with_capacity", ::tMapWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_seq_push", ::tSeqPush)
+        TypedNativeHandlers.registerLO("__native_mut_seq_with_capacity", ::tSeqWithCap)
+        TypedNativeHandlers.registerOLOB("__native_mut_seq_set", ::tSeqSet)
+        TypedNativeHandlers.registerOOO("__native_mut_set_add", ::tSetAdd)
+        TypedNativeHandlers.registerOO("__native_mut_set_clear", ::tSetClear)
+        TypedNativeHandlers.registerOOO("__native_mut_set_remove", ::tSetRemove)
+        TypedNativeHandlers.registerLO("__native_mut_set_with_capacity", ::tSetWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_string_append", ::tStrAppend)
+        TypedNativeHandlers.registerOLLO("__native_mut_string_delete", ::tStrDelete)
+        TypedNativeHandlers.registerOLOO("__native_mut_string_insert", ::tStrInsert)
+        TypedNativeHandlers.registerOB("__native_mut_string_is_empty", ::tStrIsEmpty)
+        TypedNativeHandlers.registerOOO("__native_mut_string_prepend", ::tStrPrepend)
+        TypedNativeHandlers.registerOLOO("__native_mut_string_set_char_at", ::tStrSetCharAt)
+        TypedNativeHandlers.registerOOO("__native_mut_char_write", ::tCharWrite)
+        TypedNativeHandlers.registerOOO("__native_mut_string_write", ::tStrWrite)
+        TypedNativeHandlers.registerOLLB("__native_mut_seq_swap", ::tSeqSwap)
+      }
+    }
 }

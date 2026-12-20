@@ -52,7 +52,7 @@
 | `remove_all` | 36 966 | 20000 | 1 | — | setops:35 |
 | `remove_with_evidence` | 58 690 | 20000 | 2 | — | setops:36 |
 | `singleton` | — | | | | called in setops, no number |
-| `size` | — | | | | called in dequeops, listops, mapsurface, seq_reconstruct, seqops, setops, sorted_setops, no number |
+| `size` | — | | | | called in dequeops, listops, mapsurface, mutationops, seq_reconstruct, seqops, setops, sorted_setops, no number |
 | `sum` | 729 | 20000 | 0 | — | setops:39 |
 | `sum_float` | 1 721 | 20000 | 0 | — | setops:40 |
 | `symmetric_difference` | 10 712 623 | 1000 | 10 712 | — | mapsurface:31 |

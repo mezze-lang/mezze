@@ -4022,6 +4022,56 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /** Typed fast path, OLLB: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLLB.class)
+    public static final class CallNativeOLLB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLLB handler, Object a, long b, long c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, OLOB: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLOB.class)
+    public static final class CallNativeOLOB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLOB handler, Object a, long b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, OOOO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOOO.class)
+    public static final class CallNativeOOOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OOOO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, OLLO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLLO.class)
+    public static final class CallNativeOLLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OLLO handler, Object a, long b, long c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, OLOO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLOO.class)
+    public static final class CallNativeOLOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OLOO handler, Object a, long b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
     /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.DO.class)

@@ -4,139 +4,139 @@
 
 # mutation
 
-`std::effects::mutation` · 123 operations · 0 with a bench row · 6 with a number
+`std::effects::mutation` · 123 operations · 117 with a bench row · 93 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add_float` | **UNMEASURED** | | | | |
-| `bool_to_immut` | **UNMEASURED** | | | | |
-| `bool_to_mut` | **UNMEASURED** | | | | |
-| `bytes_clear` | **UNMEASURED** | | | | |
-| `bytes_copy` | **UNMEASURED** | | | | |
-| `bytes_fill` | **UNMEASURED** | | | | |
-| `bytes_fill_range` | **UNMEASURED** | | | | |
-| `bytes_get` | 5 604 |  |  | — | mutabi:10 |
-| `bytes_len` | **UNMEASURED** | | | | |
-| `bytes_resize` | **UNMEASURED** | | | | |
-| `bytes_reverse` | **UNMEASURED** | | | | |
-| `bytes_set` | **UNMEASURED** | | | | |
-| `bytes_slice` | **UNMEASURED** | | | | |
-| `bytes_swap` | **UNMEASURED** | | | | |
-| `bytes_to_immut` | **UNMEASURED** | | | | |
-| `bytes_to_mut` | **UNMEASURED** | | | | |
-| `char_is_digit` | **UNMEASURED** | | | | |
-| `char_is_letter` | **UNMEASURED** | | | | |
-| `char_is_whitespace` | **UNMEASURED** | | | | |
-| `char_to_immut` | **UNMEASURED** | | | | |
-| `char_to_lower` | **UNMEASURED** | | | | |
-| `char_to_mut` | **UNMEASURED** | | | | |
-| `char_to_upper` | **UNMEASURED** | | | | |
-| `clear` | **UNMEASURED** | | | | |
-| `compare_and_swap` | **UNMEASURED** | | | | |
-| `decr` | **UNMEASURED** | | | | |
-| `decr1` | **UNMEASURED** | | | | |
-| `deque_clear` | **UNMEASURED** | | | | |
-| `deque_is_empty` | **UNMEASURED** | | | | |
-| `deque_peek_back` | **UNMEASURED** | | | | |
-| `deque_peek_front` | 5 752 |  |  | — | mutabi:9 |
-| `deque_pop_back` | **UNMEASURED** | | | | |
-| `deque_pop_front` | **UNMEASURED** | | | | |
-| `deque_push_back` | **UNMEASURED** | | | | |
-| `deque_push_front` | **UNMEASURED** | | | | |
-| `deque_reverse` | **UNMEASURED** | | | | |
-| `deque_size` | **UNMEASURED** | | | | |
-| `deque_to_immut` | **UNMEASURED** | | | | |
-| `deque_to_mut` | **UNMEASURED** | | | | |
-| `deque_to_seq` | **UNMEASURED** | | | | |
-| `deque_with_capacity` | **UNMEASURED** | | | | |
-| `div_float` | **UNMEASURED** | | | | |
-| `div_int` | **UNMEASURED** | | | | |
-| `fill` | **UNMEASURED** | | | | |
-| `fill_range` | **UNMEASURED** | | | | |
-| `float_to_immut` | **UNMEASURED** | | | | |
-| `float_to_mut` | **UNMEASURED** | | | | |
+| `add_float` | 2 489 | 20000 | 0 | — | mutationops:1 |
+| `bool_to_immut` | 8 408 | 20000 | 0 | — | mutationops:2 |
+| `bool_to_mut` | 8 602 | 20000 | 0 | — | mutationops:3 |
+| `bytes_clear` | 2 197 569 | 20000 | 109 | — | mutationops:4 |
+| `bytes_copy` | — | | | | called in mutationops, no number |
+| `bytes_fill` | 2 198 074 | 20000 | 109 | — | mutationops:6 |
+| `bytes_fill_range` | — | | | | called in mutationops, no number |
+| `bytes_get` | 6 732 | 20000 | 0 | — | mutationops:8 |
+| `bytes_len` | 713 | 20000 | 0 | — | mutationops:9 |
+| `bytes_resize` | 559 355 | 20000 | 27 | — | mutationops:10 |
+| `bytes_reverse` | — | | | | called in mutationops, no number |
+| `bytes_set` | 6 707 | 20000 | 0 | — | mutationops:12 |
+| `bytes_slice` | — | | | | called in mutationops, no number |
+| `bytes_swap` | 6 891 | 20000 | 0 | — | mutationops:14 |
+| `bytes_to_immut` | 1 127 651 | 20000 | 56 | — | mutationops:15 |
+| `bytes_to_mut` | 1 128 292 | 20000 | 56 | — | mutationops:16 |
+| `char_is_digit` | 2 574 | 20000 | 0 | — | mutationops:17 |
+| `char_is_letter` | 2 817 | 20000 | 0 | — | mutationops:18 |
+| `char_is_whitespace` | 2 827 | 20000 | 0 | — | mutationops:19 |
+| `char_to_immut` | 11 204 | 20000 | 0 | — | mutationops:20 |
+| `char_to_lower` | 2 703 | 20000 | 0 | — | mutationops:21 |
+| `char_to_mut` | 13 440 | 20000 | 0 | — | mutationops:22 |
+| `char_to_upper` | 2 649 | 20000 | 0 | — | mutationops:23 |
+| `clear` | 3 214 | 20000 | 0 | — | mutationops:24 |
+| `compare_and_swap` | 6 547 | 20000 | 0 | — | mutationops:25 |
+| `decr` | 563 | 20000 | 0 | — | mutationops:26 |
+| `decr1` | 537 | 20000 | 0 | — | mutationops:27 |
+| `deque_clear` | 8 386 | 20000 | 0 | — | mutationops:28 |
+| `deque_is_empty` | 5 536 | 20000 | 0 | — | mutationops:29 |
+| `deque_peek_back` | 9 611 | 20000 | 0 | — | mutationops:30 |
+| `deque_peek_front` | 9 320 | 20000 | 0 | — | mutationops:31 |
+| `deque_pop_back` | 10 499 | 20000 | 0 | — | mutationops:32 |
+| `deque_pop_front` | 9 653 | 20000 | 0 | — | mutationops:33 |
+| `deque_push_back` | 11 055 | 20000 | 0 | — | mutationops:34 |
+| `deque_push_front` | 11 544 | 20000 | 0 | — | mutationops:35 |
+| `deque_reverse` | — | | | | called in mutationops, no number |
+| `deque_size` | 6 163 | 20000 | 0 | — | mutationops:37 |
+| `deque_to_immut` | — | | | | called in mutationops, no number |
+| `deque_to_mut` | — | | | | called in mutationops, no number |
+| `deque_to_seq` | — | | | | called in mutationops, no number |
+| `deque_with_capacity` | 1 507 425 | 20000 | 75 | — | mutationops:41 |
+| `div_float` | 4 770 | 20000 | 0 | — | mutationops:42 |
+| `div_int` | — | | | | called in mutationops, no number |
+| `fill` | 2 213 202 | 20000 | 110 | — | mutationops:44 |
+| `fill_range` | — | | | | called in mutationops, no number |
+| `float_to_immut` | 8 411 | 20000 | 0 | — | mutationops:46 |
+| `float_to_mut` | 8 867 | 20000 | 0 | — | mutationops:47 |
 | `for_range` | **UNMEASURED** | | | | |
 | `for_range1` | **UNMEASURED** | | | | |
-| `get` | 7 701 |  |  | — | mutabi:6 SVM |
-| `incr` | **UNMEASURED** | | | | |
-| `incr1` | **UNMEASURED** | | | | |
-| `insert` | **UNMEASURED** | | | | |
-| `int_to_immut` | **UNMEASURED** | | | | |
-| `int_to_mut` | **UNMEASURED** | | | | |
-| `map_clear` | **UNMEASURED** | | | | |
-| `map_contains` | **UNMEASURED** | | | | |
-| `map_entries` | **UNMEASURED** | | | | |
-| `map_get` | **UNMEASURED** | | | | |
-| `map_keys` | **UNMEASURED** | | | | |
-| `map_put` | **UNMEASURED** | | | | |
-| `map_remove` | **UNMEASURED** | | | | |
-| `map_size` | **UNMEASURED** | | | | |
-| `map_to_immut` | **UNMEASURED** | | | | |
-| `map_to_mut` | **UNMEASURED** | | | | |
-| `map_values` | **UNMEASURED** | | | | |
-| `map_with_capacity` | **UNMEASURED** | | | | |
-| `mod_int` | **UNMEASURED** | | | | |
-| `mul_float` | **UNMEASURED** | | | | |
-| `mul_int` | **UNMEASURED** | | | | |
-| `pop` | **UNMEASURED** | | | | |
-| `push` | **UNMEASURED** | | | | |
-| `read_bool` | **UNMEASURED** | | | | |
-| `read_char` | **UNMEASURED** | | | | |
-| `read_float` | **UNMEASURED** | | | | |
-| `read_int` | 646 |  |  | — | mutabi:3 SVM |
-| `read_str` | **UNMEASURED** | | | | |
-| `remove` | **UNMEASURED** | | | | |
-| `reverse` | **UNMEASURED** | | | | |
-| `seq_to_immut` | **UNMEASURED** | | | | |
-| `seq_to_mut` | **UNMEASURED** | | | | |
-| `seq_with_capacity` | **UNMEASURED** | | | | |
-| `set` | **UNMEASURED** | | | | |
-| `set_add` | **UNMEASURED** | | | | |
-| `set_clear` | **UNMEASURED** | | | | |
-| `set_contains` | **UNMEASURED** | | | | |
-| `set_elements` | **UNMEASURED** | | | | |
-| `set_false` | **UNMEASURED** | | | | |
-| `set_remove` | **UNMEASURED** | | | | |
-| `set_size` | **UNMEASURED** | | | | |
-| `set_to_immut` | **UNMEASURED** | | | | |
-| `set_to_mut` | **UNMEASURED** | | | | |
-| `set_toggle` | **UNMEASURED** | | | | |
-| `set_true` | **UNMEASURED** | | | | |
-| `set_with_capacity` | **UNMEASURED** | | | | |
-| `size` | **UNMEASURED** | | | | |
-| `sort` | **UNMEASURED** | | | | |
-| `sort_by` | **UNMEASURED** | | | | |
-| `string_append` | **UNMEASURED** | | | | |
-| `string_char_at` | 4 074 |  |  | — | mutabi:7 SVM |
-| `string_clear` | **UNMEASURED** | | | | |
-| `string_delete` | **UNMEASURED** | | | | |
-| `string_insert` | **UNMEASURED** | | | | |
-| `string_is_empty` | **UNMEASURED** | | | | |
-| `string_len` | 2 392 |  |  | — | mutabi:8 SVM |
-| `string_prepend` | **UNMEASURED** | | | | |
-| `string_reverse` | **UNMEASURED** | | | | |
-| `string_set_char_at` | **UNMEASURED** | | | | |
-| `string_to_immut` | **UNMEASURED** | | | | |
-| `string_to_mut` | **UNMEASURED** | | | | |
-| `string_with_capacity` | **UNMEASURED** | | | | |
-| `sub_float` | **UNMEASURED** | | | | |
-| `swap` | **UNMEASURED** | | | | |
+| `get` | 8 898 | 20000 | 0 | — | mutationops:48 |
+| `incr` | 542 | 20000 | 0 | — | mutationops:49 |
+| `incr1` | 551 | 20000 | 0 | — | mutationops:50 |
+| `insert` | 1 393 878 | 20000 | 69 | — | mutationops:51 |
+| `int_to_immut` | 7 663 | 20000 | 0 | — | mutationops:52 |
+| `int_to_mut` | 8 786 | 20000 | 0 | — | mutationops:53 |
+| `map_clear` | 30 003 | 20000 | 1 | — | mutationops:54 |
+| `map_contains` | 38 085 | 20000 | 1 | — | mutationops:55 |
+| `map_entries` | — | | | | called in mutationops, no number |
+| `map_get` | 52 281 | 20000 | 2 | — | mutationops:57 |
+| `map_keys` | — | | | | called in mutationops, no number |
+| `map_put` | 44 726 | 20000 | 2 | — | mutationops:59 |
+| `map_remove` | 45 649 | 20000 | 2 | — | mutationops:60 |
+| `map_size` | 24 387 | 20000 | 1 | — | mutationops:61 |
+| `map_to_immut` | — | | | | called in mutationops, no number |
+| `map_to_mut` | — | | | | called in mutationops, no number |
+| `map_values` | — | | | | called in mutationops, no number |
+| `map_with_capacity` | 8 624 | 20000 | 0 | — | mutationops:65 |
+| `mod_int` | — | | | | called in mutationops, no number |
+| `mul_float` | 2 499 | 20000 | 0 | — | mutationops:67 |
+| `mul_int` | 2 167 | 20000 | 0 | — | mutationops:68 |
+| `pop` | 8 108 | 20000 | 0 | — | mutationops:69 |
+| `push` | 8 087 | 20000 | 0 | — | mutationops:70 |
+| `read_bool` | 521 | 20000 | 0 | — | mutationops:71 |
+| `read_char` | 5 738 | 20000 | 0 | — | mutationops:72 |
+| `read_float` | 517 | 20000 | 0 | — | mutationops:73 |
+| `read_int` | 639 | 20000 | 0 | — | mutationops:74 |
+| `read_str` | 7 521 | 20000 | 0 | — | mutationops:75 |
+| `remove` | 349 713 | 20000 | 17 | — | mutationops:76 |
+| `reverse` | — | | | | called in mutationops, no number |
+| `seq_to_immut` | — | | | | called in mutationops, no number |
+| `seq_to_mut` | — | | | | called in mutationops, no number |
+| `seq_with_capacity` | 1 517 979 | 20000 | 75 | — | mutationops:80 |
+| `set` | 7 342 | 20000 | 0 | — | mutationops:81 |
+| `set_add` | 37 363 | 20000 | 1 | — | mutationops:82 |
+| `set_clear` | 27 444 | 20000 | 1 | — | mutationops:83 |
+| `set_contains` | 31 831 | 20000 | 1 | — | mutationops:84 |
+| `set_elements` | — | | | | called in mutationops, no number |
+| `set_false` | 582 | 20000 | 0 | — | mutationops:86 |
+| `set_remove` | 37 037 | 20000 | 1 | — | mutationops:87 |
+| `set_size` | 22 032 | 20000 | 1 | — | mutationops:88 |
+| `set_to_immut` | — | | | | called in mutationops, no number |
+| `set_to_mut` | — | | | | called in mutationops, no number |
+| `set_toggle` | 36 572 | 20000 | 1 | — | mutationops:91 |
+| `set_true` | 526 | 20000 | 0 | — | mutationops:92 |
+| `set_with_capacity` | 9 038 | 20000 | 0 | — | mutationops:93 |
+| `size` | 3 214 | 20000 | 0 | — | mutationops:94 |
+| `sort` | — | | | | called in mutationops, no number |
+| `sort_by` | — | | | | called in mutationops, no number |
+| `string_append` | 15 829 | 20000 | 0 | — | mutationops:97 |
+| `string_char_at` | 3 894 | 20000 | 0 | — | mutationops:98 |
+| `string_clear` | 2 397 | 20000 | 0 | — | mutationops:99 |
+| `string_delete` | 6 860 | 20000 | 0 | — | mutationops:100 |
+| `string_insert` | 285 537 | 20000 | 14 | — | mutationops:101 |
+| `string_is_empty` | 3 902 | 20000 | 0 | — | mutationops:102 |
+| `string_len` | 2 531 | 20000 | 0 | — | mutationops:103 |
+| `string_prepend` | 368 731 | 20000 | 18 | — | mutationops:104 |
+| `string_reverse` | 3 332 | 20000 | 0 | — | mutationops:105 |
+| `string_set_char_at` | 14 828 | 20000 | 0 | — | mutationops:106 |
+| `string_to_immut` | 16 043 | 20000 | 0 | — | mutationops:107 |
+| `string_to_mut` | 25 088 | 20000 | 1 | — | mutationops:108 |
+| `string_with_capacity` | 390 435 | 20000 | 19 | — | mutationops:109 |
+| `sub_float` | 2 680 | 20000 | 0 | — | mutationops:110 |
+| `swap` | 7 395 | 20000 | 0 | — | mutationops:111 |
 | `to_immut` | **UNMEASURED** | | | | |
 | `to_mut` | **UNMEASURED** | | | | |
-| `toggle` | **UNMEASURED** | | | | |
+| `toggle` | 1 574 | 20000 | 0 | — | mutationops:112 |
 | `toggle_bool` | **UNMEASURED** | | | | |
 | `while` | **UNMEASURED** | | | | |
-| `write_bool` | **UNMEASURED** | | | | |
-| `write_char` | **UNMEASURED** | | | | |
-| `write_float` | **UNMEASURED** | | | | |
-| `write_int` | **UNMEASURED** | | | | |
-| `write_str` | **UNMEASURED** | | | | |
+| `write_bool` | 659 | 20000 | 0 | — | mutationops:113 |
+| `write_char` | 9 575 | 20000 | 0 | — | mutationops:114 |
+| `write_float` | 646 | 20000 | 0 | — | mutationops:115 |
+| `write_int` | 594 | 20000 | 0 | — | mutationops:116 |
+| `write_str` | 19 496 | 20000 | 0 | — | mutationops:117 |
 
-## Unmeasured (123 of 123)
+## Unmeasured (6 of 123)
 
-`add_float`, `bool_to_immut`, `bool_to_mut`, `bytes_clear`, `bytes_copy`, `bytes_fill`, `bytes_fill_range`, `bytes_get`, `bytes_len`, `bytes_resize`, `bytes_reverse`, `bytes_set`, `bytes_slice`, `bytes_swap`, `bytes_to_immut`, `bytes_to_mut`, `char_is_digit`, `char_is_letter`, `char_is_whitespace`, `char_to_immut`, `char_to_lower`, `char_to_mut`, `char_to_upper`, `clear`, `compare_and_swap`, `decr`, `decr1`, `deque_clear`, `deque_is_empty`, `deque_peek_back`, `deque_peek_front`, `deque_pop_back`, `deque_pop_front`, `deque_push_back`, `deque_push_front`, `deque_reverse`, `deque_size`, `deque_to_immut`, `deque_to_mut`, `deque_to_seq`, `deque_with_capacity`, `div_float`, `div_int`, `fill`, `fill_range`, `float_to_immut`, `float_to_mut`, `for_range`, `for_range1`, `get`, `incr`, `incr1`, `insert`, `int_to_immut`, `int_to_mut`, `map_clear`, `map_contains`, `map_entries`, `map_get`, `map_keys`, `map_put`, `map_remove`, `map_size`, `map_to_immut`, `map_to_mut`, `map_values`, `map_with_capacity`, `mod_int`, `mul_float`, `mul_int`, `pop`, `push`, `read_bool`, `read_char`, `read_float`, `read_int`, `read_str`, `remove`, `reverse`, `seq_to_immut`, `seq_to_mut`, `seq_with_capacity`, `set`, `set_add`, `set_clear`, `set_contains`, `set_elements`, `set_false`, `set_remove`, `set_size`, `set_to_immut`, `set_to_mut`, `set_toggle`, `set_true`, `set_with_capacity`, `size`, `sort`, `sort_by`, `string_append`, `string_char_at`, `string_clear`, `string_delete`, `string_insert`, `string_is_empty`, `string_len`, `string_prepend`, `string_reverse`, `string_set_char_at`, `string_to_immut`, `string_to_mut`, `string_with_capacity`, `sub_float`, `swap`, `to_immut`, `to_mut`, `toggle`, `toggle_bool`, `while`, `write_bool`, `write_char`, `write_float`, `write_int`, `write_str`
+`for_range`, `for_range1`, `to_immut`, `to_mut`, `toggle_bool`, `while`
 
-## Rows that bind to no declared op (12)
+## Rows that bind to no declared op (20)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -148,14 +148,22 @@ real; the name needs a home.
 | `mutation::counter_IMMUT_bounded` | 217 | mutvsimmut:1 |
 | `mutation::counter_MUT` | 691 | mutvsimmut:2 |
 | `mutation::counter_MUT_bounded_min` | 650 | mutvsimmut:2 |
+| `mutation::deque_push_back_typed` | 8 820 | mutationops:34 |
+| `mutation::map_get_typed` | 41 767 | mutationops:57 |
 | `mutation::map_insert_IMMUT_1key` | 5 479 | mutvsimmut:5 |
 | `mutation::map_insert_IMMUT_4096keys` | 75 213 | mutvsimmut:7 |
 | `mutation::map_insert_IMMUT_persistent` | 7 182 | mutvsimmut:5 |
 | `mutation::map_put_MUT` | 11 144 | mutvsimmut:6 |
 | `mutation::map_put_MUT_1key` | 11 321 | mutvsimmut:6 |
 | `mutation::map_put_MUT_4096keys` | 16 115 | mutvsimmut:8 |
+| `mutation::map_put_typed` | 38 072 | mutationops:59 |
+| `mutation::push_typed` | 5 664 | mutationops:70 |
 | `mutation::seq_set_IMMUT_copies` | 18 056 | mutvsimmut:3 |
 | `mutation::seq_set_MUT_in_place` | 5 777 | mutvsimmut:4 |
+| `mutation::set_add_typed` | 35 258 | mutationops:82 |
+| `mutation::set_typed` | 4 957 | mutationops:81 |
+| `mutation::string_append_typed` | 13 177 | mutationops:97 |
+| `mutation::swap_typed` | 3 681 | mutationops:111 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `mutation::set`) are NOT counted here — the scan looks for

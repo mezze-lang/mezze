@@ -1,0 +1,117 @@
+1	add_float	{ n: MutFloat, delta: Float } -> {} <Mut>
+2	bool_to_immut	{ b: MutBool } -> Bool <Mut>
+3	bool_to_mut	{ b: Bool } -> MutBool <Mut>
+4	bytes_clear	{ bytes: MutBytes } -> {} <Mut>
+5	bytes_copy	{ dest: MutBytes, src: MutBytes, src_offset: Int, dest_offset: Int, length: Int } -> {} <Mut>
+6	bytes_fill	{ bytes: MutBytes, v: Int } -> {} <Mut>
+7	bytes_fill_range	{ bytes: MutBytes, start: Int, end: Int, v: Int } -> {} <Mut>
+8	bytes_get	{ bytes: MutBytes, i: Int } -> Option Int <Mut>
+9	bytes_len	{ bytes: MutBytes } -> Int <Mut>
+10	bytes_resize	{ bytes: MutBytes, size: Int } -> {} <Mut>
+11	bytes_reverse	{ bytes: MutBytes } -> {} <Mut>
+12	bytes_set	{ bytes: MutBytes, i: Int, v: Int } -> Bool <Mut>
+13	bytes_slice	{ bytes: MutBytes, start: Int, end: Int } -> Bytes <Mut>
+14	bytes_swap	{ bytes: MutBytes, i: Int, j: Int } -> Bool <Mut>
+15	bytes_to_immut	{ bytes: MutBytes } -> Bytes <Mut>
+16	bytes_to_mut	{ bytes: Bytes } -> MutBytes <Mut>
+17	char_is_digit	{ c: MutChar } -> Bool <Mut>
+18	char_is_letter	{ c: MutChar } -> Bool <Mut>
+19	char_is_whitespace	{ c: MutChar } -> Bool <Mut>
+20	char_to_immut	{ c: MutChar } -> Char <Mut>
+21	char_to_lower	{ c: MutChar } -> {} <Mut>
+22	char_to_mut	{ c: Char } -> MutChar <Mut>
+23	char_to_upper	{ c: MutChar } -> {} <Mut>
+24	clear	{ seq: MutSeq 'a } -> {} <Mut>
+25	compare_and_swap	{ n: MutInt, expected: Int, new_val: Int } -> Bool <Mut>
+26	decr	{ n: MutInt, delta: Int } -> {} <Mut>
+27	decr1	{ n: MutInt } -> {} <Mut>
+28	deque_clear	{ deque: MutDeque 'a } -> {} <Mut>
+29	deque_is_empty	{ deque: MutDeque 'a } -> Bool <Mut>
+30	deque_peek_back	{ deque: MutDeque 'a } -> Option 'a <Mut>
+31	deque_peek_front	{ deque: MutDeque 'a } -> Option 'a <Mut>
+32	deque_pop_back	{ deque: MutDeque 'a } -> Option 'a <Mut>
+33	deque_pop_front	{ deque: MutDeque 'a } -> Option 'a <Mut>
+34	deque_push_back	{ deque: MutDeque 'a, elem: 'a } -> {} <Mut>
+35	deque_push_front	{ deque: MutDeque 'a, elem: 'a } -> {} <Mut>
+36	deque_reverse	{ deque: MutDeque 'a } -> {} <Mut>
+37	deque_size	{ deque: MutDeque 'a } -> Int <Mut>
+38	deque_to_immut	{ deque: MutDeque 'a } -> Deque 'a <Mut>
+39	deque_to_mut	{ deque: Deque 'a } -> MutDeque 'a <Mut>
+40	deque_to_seq	{ deque: MutDeque 'a } -> ['a] <Mut>
+41	deque_with_capacity	{ capacity: Int } -> MutDeque 'a <Mut>
+42	div_float	{ n: MutFloat, divisor: Float } -> {} <Mut>
+43	div_int	{ n: MutInt, divisor: Int } -> {} <Mut>
+44	fill	{ seq: MutSeq 'a, v: 'a } -> {} <Mut>
+45	fill_range	{ seq: MutSeq 'a, start: Int, end: Int, v: 'a } -> {} <Mut>
+46	float_to_immut	{ n: MutFloat } -> Float <Mut>
+47	float_to_mut	{ n: Float } -> MutFloat <Mut>
+48	get	{ seq: MutSeq 'a, i: Int } -> Option 'a <Mut>
+49	incr	{ n: MutInt, delta: Int } -> {} <Mut>
+50	incr1	{ n: MutInt } -> {} <Mut>
+51	insert	{ seq: MutSeq 'a, i: Int, v: 'a } -> Bool <Mut>
+52	int_to_immut	{ n: MutInt } -> Int <Mut>
+53	int_to_mut	{ n: Int } -> MutInt <Mut>
+54	map_clear	{ map: MutMap 'k 'v } -> {} <Mut>
+55	map_contains	{ map: MutMap 'k 'v, key: 'k } -> Bool <Mut>
+56	map_entries	{ map: MutMap 'k 'v } -> [{ k: 'k, v: 'v }] <Mut>
+57	map_get	{ map: MutMap 'k 'v, key: 'k } -> Option 'v <Mut>
+58	map_keys	{ map: MutMap 'k 'v } -> ['k] <Mut>
+59	map_put	{ map: MutMap 'k 'v, key: 'k, value: 'v } -> {} <Mut>
+60	map_remove	{ map: MutMap 'k 'v, key: 'k } -> {} <Mut>
+61	map_size	{ map: MutMap 'k 'v } -> Int <Mut>
+62	map_to_immut	{ map: MutMap 'k 'v } -> Map 'k 'v <Mut>
+63	map_to_mut	{ map: Map 'k 'v } -> MutMap 'k 'v <Mut>
+64	map_values	{ map: MutMap 'k 'v } -> ['v] <Mut>
+65	map_with_capacity	{ capacity: Int } -> MutMap 'k 'v <Mut>
+66	mod_int	{ n: MutInt, divisor: Int } -> {} <Mut>
+67	mul_float	{ n: MutFloat, factor: Float } -> {} <Mut>
+68	mul_int	{ n: MutInt, factor: Int } -> {} <Mut>
+69	pop	{ seq: MutSeq 'a } -> Option 'a <Mut>
+70	push	{ seq: MutSeq 'a, v: 'a } -> {} <Mut>
+71	read_bool	{ b: MutBool } -> Bool <Mut>
+72	read_char	{ c: MutChar } -> Char <Mut>
+73	read_float	{ n: MutFloat } -> Float <Mut>
+74	read_int	{ n: MutInt } -> Int <Mut>
+75	read_str	{ s: MutString } -> Str <Mut>
+76	remove	{ seq: MutSeq 'a, i: Int } -> Option 'a <Mut>
+77	reverse	{ seq: MutSeq 'a } -> {} <Mut>
+78	seq_to_immut	{ seq: MutSeq 'a } -> ['a] <Mut>
+79	seq_to_mut	{ seq: ['a] } -> MutSeq 'a <Mut>
+80	seq_with_capacity	{ capacity: Int } -> MutSeq 'a <Mut>
+81	set	{ seq: MutSeq 'a, i: Int, v: 'a } -> Bool <Mut>
+82	set_add	{ set: MutSet 'a, elem: 'a } -> {} <Mut>
+83	set_clear	{ set: MutSet 'a } -> {} <Mut>
+84	set_contains	{ set: MutSet 'a, elem: 'a } -> Bool <Mut>
+85	set_elements	{ set: MutSet 'a } -> ['a] <Mut>
+86	set_false	{ b: MutBool } -> {} <Mut>
+87	set_remove	{ set: MutSet 'a, elem: 'a } -> {} <Mut>
+88	set_size	{ set: MutSet 'a } -> Int <Mut>
+89	set_to_immut	{ set: MutSet 'a } -> Set 'a <Mut>
+90	set_to_mut	{ set: Set 'a } -> MutSet 'a <Mut>
+91	set_toggle	{ set: MutSet 'a, elem: 'a } -> Bool <Mut>
+92	set_true	{ b: MutBool } -> {} <Mut>
+93	set_with_capacity	{ capacity: Int } -> MutSet 'a <Mut>
+94	size	{ seq: MutSeq 'a } -> Int <Mut>
+95	sort	{ seq: MutSeq Int } -> {} <Mut>
+96	sort_by	{ seq: MutSeq 'a, cmp: { a: 'a, b: 'a } -> Bool } -> {} <Mut>
+97	string_append	{ s: MutString, suffix: Str } -> {} <Mut>
+98	string_char_at	{ s: MutString, i: Int } -> Option Char <Mut>
+99	string_clear	{ s: MutString } -> {} <Mut>
+100	string_delete	{ s: MutString, start: Int, end: Int } -> {} <Mut>
+101	string_insert	{ s: MutString, i: Int, text: Str } -> {} <Mut>
+102	string_is_empty	{ s: MutString } -> Bool <Mut>
+103	string_len	{ s: MutString } -> Int <Mut>
+104	string_prepend	{ s: MutString, prefix: Str } -> {} <Mut>
+105	string_reverse	{ s: MutString } -> {} <Mut>
+106	string_set_char_at	{ s: MutString, i: Int, c: Char } -> {} <Mut>
+107	string_to_immut	{ s: MutString } -> Str <Mut>
+108	string_to_mut	{ s: Str } -> MutString <Mut>
+109	string_with_capacity	{ capacity: Int } -> MutString <Mut>
+110	sub_float	{ n: MutFloat, delta: Float } -> {} <Mut>
+111	swap	{ seq: MutSeq 'a, i: Int, j: Int } -> Bool <Mut>
+112	toggle	{ b: MutBool } -> {} <Mut>
+113	write_bool	{ b: MutBool, v: Bool } -> {} <Mut>
+114	write_char	{ c: MutChar, v: Char } -> {} <Mut>
+115	write_float	{ n: MutFloat, v: Float } -> {} <Mut>
+116	write_int	{ n: MutInt, v: Int } -> {} <Mut>
+117	write_str	{ s: MutString, v: Str } -> {} <Mut>

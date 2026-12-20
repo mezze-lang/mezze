@@ -4554,6 +4554,41 @@ public final class BytecodeCompiler {
                 // `CallNativeScalar` behind a boundary. Found 2026-12-18 in a bytecode
                 // dump: `random_nat` (two args) showed CallNativeLLL, `random_int`
                 // (three) CallNativeScalar, and a profile put 42% of a draw in it.
+                var typedOLLB = TypedNativeHandlers.lookupOLLB(name);
+                if (typedOLLB != null) {
+                    b.beginCallNativeOLLB(typedOLLB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLLB();
+                    return;
+                }
+                var typedOLOB = TypedNativeHandlers.lookupOLOB(name);
+                if (typedOLOB != null) {
+                    b.beginCallNativeOLOB(typedOLOB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLOB();
+                    return;
+                }
+                var typedOOOO = TypedNativeHandlers.lookupOOOO(name);
+                if (typedOOOO != null) {
+                    b.beginCallNativeOOOO(typedOOOO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOOO();
+                    return;
+                }
+                var typedOLLO = TypedNativeHandlers.lookupOLLO(name);
+                if (typedOLLO != null) {
+                    b.beginCallNativeOLLO(typedOLLO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLLO();
+                    return;
+                }
+                var typedOLOO = TypedNativeHandlers.lookupOLOO(name);
+                if (typedOLOO != null) {
+                    b.beginCallNativeOLOO(typedOLOO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLOO();
+                    return;
+                }
                 var typedDDDD = TypedNativeHandlers.lookupDDDD(name);
                 if (typedDDDD != null) {
                     b.beginCallNativeDDDD(typedDDDD);

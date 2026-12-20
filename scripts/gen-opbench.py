@@ -109,6 +109,29 @@ def callback(fields, ret):
 INT_BY_NAME = {'i': 'n / 2', 'j': 'n / 4', 'k': '2', 'n': 'n / 2', 'size': '4',
                'start': '1', 'end': 'n / 2', 'step': '2', 'count': 'n / 2', 'index': 'n / 2'}
 
+# Mutable cells (std::effects::mutation): a name, built once per PASS inside `perform LocalMut`
+# from an ordinary prep (the hermetic rule keeps a cell inside its perform). (cell var, prep, ctor)
+MUTCELLS = {
+    'MutSeq':    ('mseq', None,      "mutation::seq_to_mut { seq = base }"),
+    'MutMap':    ('mmap', 'mbase',   "mutation::map_to_mut { map = mbase }"),
+    'MutSet':    ('mset', 'sbase',   "mutation::set_to_mut { set = sbase }"),
+    'MutBytes':  ('mbytes', 'bbase', "mutation::bytes_to_mut { bytes = bbase }"),
+    'MutDeque':  ('mdeque', 'dbase', "mutation::deque_to_mut { deque = dbase }"),
+    'MutInt':    ('mint', None,      "mutation::int_to_mut { n = 0 }"),
+    'MutFloat':  ('mfloat', None,    "mutation::float_to_mut { n = 0.0 }"),
+    'MutBool':   ('mbool', None,     "mutation::bool_to_mut { b = False }"),
+    'MutString': ('mstr', None,      'mutation::string_to_mut { s = "ab" }'),
+    'MutChar':   ('mchar', None,     "mutation::char_to_mut { c = mkchar { code = 97 } }"),
+}
+CELLS_USED = set()
+
+def mutcell(t):
+    head = t.split()[0] if t.split() else t
+    if head in MUTCELLS:
+        CELLS_USED.add(head)
+        return MUTCELLS[head][0]
+    return None
+
 def scalar_of(t, first):
     """An expression building a value of type `t` from the element `x` (first = the first
     argument of that type, so it varies with x; later ones are fixed), or None."""
@@ -127,6 +150,7 @@ def scalar_of(t, first):
     if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
     if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
     if t == 'Zone': return 'datetime::utc {}'
+    if mutcell(t) is not None: return mutcell(t)
     m = re.fullmatch(r"Option (.+)", t)
     if m:
         inner = scalar_of(m.group(1), first)
@@ -206,6 +230,7 @@ def consume(ret):
     if ret == 'Instant': return 'datetime::instant_to_millis { i = r }'
     if ret == 'Duration': return 'datetime::duration_to_nanos { d = r }'
     if ret == 'Zone': return '0'
+    if ret.split() and ret.split()[0] in MUTCELLS: return '1'
     if ret == 'Float': return 'if r > 0.0 then 1 else 0'
     if is_tvar(ret): return 'r'
     if re.fullmatch(r"\{ ?\}", ret) or ret == 'Unit': return '0'
@@ -315,14 +340,18 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
 '''
 
 def main():
-    module = sys.argv[1]
+    path = sys.argv[1]               # `seq`, `datetime`, or a path such as `effects/mutation`
+    module = path.split('/')[-1]
     only = set(sys.argv[2:])        # optional: restrict to these ops
-    in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', module + '.mz'))
-    src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', module + '.mz')).read()
+    in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', path + '.mz'))
+    src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', path + '.mz')).read()
     sigs = parse_signatures(src)
+    mut = module == 'mutation'
     out = HEADER % {'module': module}
-    if not in_collections and ('use std::' + module + '\n') not in out:
-        out = out.replace('use std::int\n', 'use std::int\nuse std::' + module + '\n', 1)
+    use = 'use std::' + path.replace('/', '::') + '\n'
+    if mut: use += 'use std::effects::mutation::{ LocalMut }\n'
+    if not in_collections and use not in out:
+        out = out.replace('use std::int\n', 'use std::int\n' + use, 1)
     kernels, skipped, k = [], [], 0
     for name in sorted(sigs):
         if only and name not in only: continue
@@ -332,6 +361,7 @@ def main():
             if fn is None: raise Skip('not a function: ' + sig[:60])
             fields, ret = fn
             prep = set()
+            CELLS_USED.clear()
             # SCALAR MODE: when every argument is a scalar, one call per ELEMENT — the kernel
             # folds over 0..n, the first Int argument is the element (the first Float / Str
             # is made from it), so the call cannot be hoisted and the row is ps per CALL.
@@ -357,7 +387,20 @@ def main():
         out += f'  else if k == {k} then do\n'
         for p in PREP:  # in definition order: a later one may use an earlier one
             if p in prep: out += PREP[p]
-        if scalar:
+        if mut:
+            # One pass = one `perform LocalMut`: the cells are built inside it (they cannot
+            # leave it), then the op is called once per element. Building a cell from an
+            # n-element prep is O(n) a pass, i.e. ~1 copy per element on top of the call.
+            for cell in sorted(CELLS_USED):
+                pv = MUTCELLS[cell][1]
+                if pv: out += PREP[pv] if pv not in prep else ''
+            body = f'        {call}\n        0\n' if use == '0' else f'        let r = {call}\n        {use}\n'
+            out += '    let f = {} -> perform LocalMut in do\n'
+            for cell in sorted(CELLS_USED):
+                out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
+            out += f'      let one = {{ x }} -> do\n{body}'
+            out += '      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }\n'
+        elif scalar:
             body = f'      {call}\n      0\n' if use == '0' else f'      let r = {call}\n      {use}\n'
             out += f'    let one = {{ x }} -> do\n{body}'
             out += '    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }\n'

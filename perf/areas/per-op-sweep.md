@@ -244,3 +244,14 @@ BIMODAL JIT outcomes — `deque::index_of` reads 2.5k or 4.8k per run, and a bui
 (where the row was recorded) does the same (7/10 runs slow vs 9/10 now). The committed 2 575
 was a fast-mode run. OPEN: why native-HOF callback kernels (deque for_each / index_of,
 str to_camel_case) settle in one of two modes 1.5-1.9x apart.
+
+## mutation — 2026-12-20
+
+The generator takes a module PATH (`effects/mutation`) and, for this module, makes every kernel
+one `perform LocalMut` per pass with its cells built inside it (the hermetic rule keeps a cell in
+its perform). 117 kernels, 93 converged. Int / Float / Bool cells: 0.52-0.66 ns a call (read,
+write, incr) — at the floor. The census found 31 natives on the generic call per element; with
+five new three-operand shapes (OLLB OLOB OOOO OLLO OLOO) all are typed: swap 7.3 -> 3.7 ns,
+set 7.3 -> 5.0, push 7.3 -> 5.7, map_get 52 -> 42, map_put 46 -> 38. OPEN: MutMap / MutSet
+still 35-42 ns (the map itself — key hashing?), `fill` 110 ns an element, `seq_with_capacity`
+1.5 ms a call.

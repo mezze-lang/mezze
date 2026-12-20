@@ -327,4 +327,28 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupLO("__native_nat_from_int"))
         assertNotNull(TypedNativeHandlers.lookupLO("__native_char_from_int"))
     }
+
+    /** The 31 mutation natives the 2026-12-20 census found on the generic call per element. */
+    @Test
+    fun `the mutation census natives are on typed shapes`() {
+        val want = mapOf(
+            "bytes_set" to "OLLB", "bytes_swap" to "OLLB", "int_cas" to "OLLB", "seq_swap" to "OLLB",
+            "seq_insert" to "OLOB", "seq_set" to "OLOB", "map_put" to "OOOO", "string_delete" to "OLLO",
+            "string_insert" to "OLOO", "string_set_char_at" to "OLOO", "string_is_empty" to "OB",
+            "deque_with_capacity" to "LO", "map_with_capacity" to "LO", "seq_with_capacity" to "LO", "set_with_capacity" to "LO",
+            "bytes_clear" to "OO", "deque_clear" to "OO", "map_clear" to "OO", "set_clear" to "OO",
+        ) + listOf("deque_push_back", "deque_push_front", "seq_fill", "map_get", "map_remove", "seq_push",
+            "set_add", "set_remove", "string_append", "string_prepend", "char_write", "string_write").associateWith { "OOO" }
+        for ((op, shape) in want) {
+            val n = "__native_mut_$op"
+            val found = when (shape) {
+                "OLLB" -> TypedNativeHandlers.lookupOLLB(n); "OLOB" -> TypedNativeHandlers.lookupOLOB(n)
+                "OOOO" -> TypedNativeHandlers.lookupOOOO(n); "OLLO" -> TypedNativeHandlers.lookupOLLO(n)
+                "OLOO" -> TypedNativeHandlers.lookupOLOO(n); "OB" -> TypedNativeHandlers.lookupOB(n)
+                "LO" -> TypedNativeHandlers.lookupLO(n); "OO" -> TypedNativeHandlers.lookupOO(n)
+                else -> TypedNativeHandlers.lookupOOO(n)
+            }
+            assertNotNull(found, "$op not on $shape")
+        }
+    }
 }
