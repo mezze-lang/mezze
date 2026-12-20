@@ -19,6 +19,8 @@ import com.mezze.language.typedast.TypedVar
 import com.mezze.language.typedast.TypedFieldAccess
 import com.mezze.language.typedast.TypedExpr
 import com.mezze.language.typedast.TypedCall
+import com.mezze.language.typedast.TypedRecord
+import com.mezze.language.typedast.TypedRecordEntry
 import com.mezze.language.ast.ScopedEffectConstants
 import com.mezze.language.ast.MezzeType
 
@@ -70,9 +72,25 @@ internal fun TypedASTCompiler.compilePerformBody(expr: TypedPerform, src: Source
  * wrapper's one native call is flagged once, for every caller. A pure callback
  * (`effects == null`) cannot park and costs nothing.
  */
-internal fun nativeMaySuspend(arg: TypedExpr): Boolean {
-    val rec = arg.type as? MezzeType.RecordType ?: return false
-    return rec.fields.values.any { it is MezzeType.FunctionType && it.effects != null }
+internal fun TypedASTCompiler.nativeMaySuspend(arg: TypedExpr, argIR: List<NodeIR>): Boolean {
+    // The argument record's TYPE is unified with the native's declared signature, whose callback
+    // parameters are pure, so it can call an effectful callback pure: the stdlib's
+    // `sort_by` hands `__native_seq_sort_by` a fresh `{ a, b } -> if cmp {…} …` and was flagged
+    // false, so a park in the comparator yielded through the sort's Java frames (found by the BDSL
+    // park prototype). Two sources that are not unified away: each field's OWN expression type,
+    // read through the solved substitution (a callback parameter passed straight on), and the
+    // lowered argument IR (a lambda whose body may suspend, by its FunctionIR verdict).
+    fun mayBeEffectful(type: MezzeType): Boolean = when (val t = substitution.apply(type)) {
+        is MezzeType.FunctionType -> t.effects != null
+        is MezzeType.VarType -> true   // not in hand: may be an effectful function
+        else -> false
+    }
+    val byFields = (arg as? TypedRecord)?.entries?.any { e ->
+        e is TypedRecordEntry.Field && mayBeEffectful(e.value.type)
+    } ?: false
+    val byType = (substitution.apply(arg.type) as? MezzeType.RecordType)?.fields?.values?.any { mayBeEffectful(it) } ?: false
+    val byIR = argIR.any { ir -> bodyMaySuspend(ir) { h -> loweredIR(h) ?: preloweredFunctions[h] } }
+    return byFields || byType || byIR
 }
 
 /**

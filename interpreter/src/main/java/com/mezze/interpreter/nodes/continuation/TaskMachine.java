@@ -1237,7 +1237,7 @@ public final class TaskMachine {
             return null;
         });
         int n = debugCount++;
-        if (n < 4 || n > 12) return;
+        if (n > 8) return;
         StringBuilder sb = new StringBuilder("[bdsl] park yields under a non-direct call, pins=" + HandlerChainRegistry.pinned() + ", frames (innermost first):");
         com.oracle.truffle.api.Truffle.getRuntime().iterateFrames(fi -> {
             com.oracle.truffle.api.nodes.Node call = fi.getCallNode();

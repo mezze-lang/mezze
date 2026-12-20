@@ -91,4 +91,26 @@ class CallMaySuspendIRTest {
         }
         assertTrue(flags.all { it }, "an unannotated callback's row is open, so the call may suspend: $flags")
     }
+
+    /**
+     * A native that runs a callback must be flagged when the callback may suspend: that flag is
+     * what pins the thread around the native under BDSL suspension. Found by the comparator park
+     * in CoopAsyncSchedulerTest: an UNANNOTATED parameter handed on as the comparator read as
+     * pure, so the park yielded through the sort's Java frames and the comparator never resumed.
+     */
+    @Test
+    fun `a native handed an unannotated callback parameter may suspend`() {
+        val fns = lower("""
+            use std::collections::seq
+            let each = { xs, f } -> seq::sort_by { xs = xs, cmp = f }
+            let main = {} -> {}
+        """)
+        val each = fns.first { it.name == "each" && it.sourceFile == "p.mz" }
+        val nodes = mutableListOf<NodeIR>(); collect(each.body, nodes)
+        val natives = nodes.filterIsInstance<CallNativeIR>().filter { it.name.startsWith("__native_seq_sort") }
+        val directs = nodes.filterIsInstance<CallDirectIR>()
+        assertTrue(natives.isNotEmpty() || directs.isNotEmpty(), "each must reach the sort: ${each.body}")
+        assertTrue(natives.all { it.maySuspend } && directs.all { it.maySuspend },
+            "the comparator is a callback parameter with an open row: natives=${natives.map { it.name to it.maySuspend }} directs=${directs.map { it.maySuspend }}")
+    }
 }

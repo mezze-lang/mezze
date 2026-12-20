@@ -92,7 +92,7 @@ class TypedASTCompiler(
      *  strip before compiling to a call. Fields correspond to closure
      *  params that were dead-code eliminated from the specialized decl. */
     private val monoStripBySiteLoc: Map<com.mezze.language.parsedast.Loc, Set<String>> = emptyMap(),
-    private val preloweredFunctions: Map<Hash, FunctionIR> = emptyMap(),
+    internal val preloweredFunctions: Map<Hash, FunctionIR> = emptyMap(),
     /**
      * Dict method requirements discovered during stdlib pre-compilation.
      * Seeded into [dictMethodsForHash] so user-code call sites correctly inject
@@ -771,7 +771,7 @@ class TypedASTCompiler(
     /** [h] as lowered so far — this build's, or the standard library's prelowered IR. */
     private fun loweredFn(h: Hash): LoweredUnits.Fn? = hashToFunctionIR[h] ?: preloweredFunctions[h]?.let { LoweredUnits.Fn.pre(it) }
 
-    private fun loweredIR(h: Hash): FunctionIR? {
+    internal fun loweredIR(h: Hash): FunctionIR? {
         val fn = loweredFn(h)
         unitLookups?.add(h to fn)
         return fn?.ir
@@ -2244,7 +2244,7 @@ class TypedASTCompiler(
                                 name = binding.name,
                                 arg = UnitLitIR(src),
                                 src = src,
-                                maySuspend = nativeMaySuspend(expr.arg),   // C4
+                                maySuspend = nativeMaySuspend(expr.arg, positional),   // C4
                                 args = positional,
                                 argKinds = sig.argKinds,
                                 isPure = sig.pure,
@@ -2257,7 +2257,7 @@ class TypedASTCompiler(
                     }
                     val nativeSig = NativeSignatures.signatureOf(binding.name)
                     CallNativeIR(binding.name, argIR, src,
-                        maySuspend = nativeMaySuspend(expr.arg),   // C4
+                        maySuspend = nativeMaySuspend(expr.arg, listOf(argIR)),   // C4
                         isPure = nativeSig?.pure == true,
                         inlineOp = nativeSig?.inlineOp,
                         producesKind = collectionKindOf(expr.type),
