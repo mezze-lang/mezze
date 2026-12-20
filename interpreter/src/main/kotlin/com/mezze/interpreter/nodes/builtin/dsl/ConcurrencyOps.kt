@@ -46,8 +46,96 @@ object ConcurrencyOps {
         listOf(Param("atom", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.atomDerefT(a.obj(0)) }
 
+
+    // ── Batch 5 of the record-ABI census (2026-12-20): channel / mutex / semaphore / waitgroup /
+    // latch. All were record-ABI only. waitgroup_wait_timeout ((O, L) -> Bool) has no shape yet.
+    private val CHANNEL_MAKE = NativeOp("__native_channel_make",
+        listOf(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.channelMakeT() }
+    private val CHANNEL_MAKE_BUFFERED = NativeOp("__native_channel_make_buffered",
+        listOf(Param("capacity", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.channelMakeBufferedT(a.long(0)) }
+    private val CHANNEL_IS_CLOSED = NativeOp("__native_channel_is_closed",
+        listOf(Param("ch", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.channelIsClosedT(a.obj(0)) }
+    private val CHANNEL_TRY_RECV = NativeOp("__native_channel_try_recv",
+        listOf(Param("ch", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.channelTryRecvT(a.obj(0)) }
+    private val CHANNEL_TRY_SEND = NativeOp("__native_channel_try_send",
+        listOf(Param("ch", SlotKind.OBJECT), Param("val", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.channelTrySendT(a.obj(0), a.obj(1)) }
+    private val MUTEX_NEW = NativeOp("__native_mutex_new",
+        listOf(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.mutexNewT() }
+    private val MUTEX_LOCK = NativeOp("__native_mutex_lock",
+        listOf(Param("mutex", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.mutexLockT(a.obj(0)) }
+    private val MUTEX_TRY_LOCK = NativeOp("__native_mutex_try_lock",
+        listOf(Param("mutex", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.mutexTryLockT(a.obj(0)) }
+    private val MUTEX_IS_HELD_BY_CURRENT_THREAD = NativeOp("__native_mutex_is_held_by_current_thread",
+        listOf(Param("mutex", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.mutexIsHeldByCurrentThreadT(a.obj(0)) }
+    private val SEMAPHORE_NEW = NativeOp("__native_semaphore_new",
+        listOf(Param("permits", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.semaphoreNewT(a.long(0)) }
+    private val SEMAPHORE_ACQUIRE = NativeOp("__native_semaphore_acquire",
+        listOf(Param("sem", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.semaphoreAcquireT(a.obj(0)) }
+    private val SEMAPHORE_RELEASE = NativeOp("__native_semaphore_release",
+        listOf(Param("sem", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.semaphoreReleaseT(a.obj(0)) }
+    private val SEMAPHORE_AVAILABLE = NativeOp("__native_semaphore_available",
+        listOf(Param("sem", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { a -> ConcurrencyNatives.semaphoreAvailableT(a.obj(0)) }
+    private val SEMAPHORE_TRY_ACQUIRE = NativeOp("__native_semaphore_try_acquire",
+        listOf(Param("sem", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.semaphoreTryAcquireT(a.obj(0)) }
+    private val WAITGROUP_NEW = NativeOp("__native_waitgroup_new",
+        listOf(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.waitgroupNewT() }
+    private val WAITGROUP_ADD = NativeOp("__native_waitgroup_add",
+        listOf(Param("wg", SlotKind.OBJECT), Param("delta", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.waitgroupAddT(a.obj(0), a.long(1)) }
+    private val WAITGROUP_GET_COUNT = NativeOp("__native_waitgroup_get_count",
+        listOf(Param("wg", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { a -> ConcurrencyNatives.waitgroupGetCountT(a.obj(0)) }
+    private val WAITGROUP_WAIT = NativeOp("__native_waitgroup_wait",
+        listOf(Param("wg", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.waitgroupWaitT(a.obj(0)) }
+    private val LATCH_NEW = NativeOp("__native_latch_new",
+        listOf(Param("count", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.latchNewT(a.long(0)) }
+    private val LATCH_COUNT_DOWN = NativeOp("__native_latch_count_down",
+        listOf(Param("latch", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.latchCountDownT(a.obj(0)) }
+    private val LATCH_GET_COUNT = NativeOp("__native_latch_get_count",
+        listOf(Param("latch", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { a -> ConcurrencyNatives.latchGetCountT(a.obj(0)) }
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_CONC") == null) {
+        TypedNativeHandlers.registerZ("__native_channel_make", ConcurrencyNatives::channelMakeT)
+        TypedNativeHandlers.registerLO("__native_channel_make_buffered", ConcurrencyNatives::channelMakeBufferedT)
+        TypedNativeHandlers.registerOB("__native_channel_is_closed", ConcurrencyNatives::channelIsClosedT)
+        TypedNativeHandlers.registerOO("__native_channel_try_recv", ConcurrencyNatives::channelTryRecvT)
+        TypedNativeHandlers.registerOOB("__native_channel_try_send", ConcurrencyNatives::channelTrySendT)
+        TypedNativeHandlers.registerZ("__native_mutex_new", ConcurrencyNatives::mutexNewT)
+        TypedNativeHandlers.registerOO("__native_mutex_lock", ConcurrencyNatives::mutexLockT)
+        TypedNativeHandlers.registerOB("__native_mutex_try_lock", ConcurrencyNatives::mutexTryLockT)
+        TypedNativeHandlers.registerOB("__native_mutex_is_held_by_current_thread", ConcurrencyNatives::mutexIsHeldByCurrentThreadT)
+        TypedNativeHandlers.registerLO("__native_semaphore_new", ConcurrencyNatives::semaphoreNewT)
+        TypedNativeHandlers.registerOO("__native_semaphore_acquire", ConcurrencyNatives::semaphoreAcquireT)
+        TypedNativeHandlers.registerOO("__native_semaphore_release", ConcurrencyNatives::semaphoreReleaseT)
+        TypedNativeHandlers.registerOL("__native_semaphore_available", ConcurrencyNatives::semaphoreAvailableT)
+        TypedNativeHandlers.registerOB("__native_semaphore_try_acquire", ConcurrencyNatives::semaphoreTryAcquireT)
+        TypedNativeHandlers.registerZ("__native_waitgroup_new", ConcurrencyNatives::waitgroupNewT)
+        TypedNativeHandlers.registerOLO("__native_waitgroup_add", ConcurrencyNatives::waitgroupAddT)
+        TypedNativeHandlers.registerOL("__native_waitgroup_get_count", ConcurrencyNatives::waitgroupGetCountT)
+        TypedNativeHandlers.registerOO("__native_waitgroup_wait", ConcurrencyNatives::waitgroupWaitT)
+        TypedNativeHandlers.registerLO("__native_latch_new", ConcurrencyNatives::latchNewT)
+        TypedNativeHandlers.registerOO("__native_latch_count_down", ConcurrencyNatives::latchCountDownT)
+        TypedNativeHandlers.registerOL("__native_latch_get_count", ConcurrencyNatives::latchGetCountT)
         TypedNativeHandlers.registerOO("__native_tvar_new", ConcurrencyNatives::tvarNewT)
         TypedNativeHandlers.registerOO("__native_tvar_deref", ConcurrencyNatives::tvarDerefT)
         TypedNativeHandlers.registerOO("__native_stm_read", ConcurrencyNatives::stmReadT)

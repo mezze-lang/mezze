@@ -19,6 +19,18 @@
 
 `await_latch`, `await_latch_async`, `await_latch_timeout`
 
+## Rows that bind to no declared op (3)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `latch::count_down_typed` | 3 837 | latchops:1 |
+| `latch::get_count_typed` | 2 694 | latchops:2 |
+| `latch::latch_typed` | 8 603 | latchops:3 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `latch::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

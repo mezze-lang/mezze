@@ -24,6 +24,20 @@
 
 `acquire_async`, `acquire_n_async`, `with_permit`
 
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `semaphore::acquire_typed` | 5 024 | semaphoreops:1 |
+| `semaphore::available_typed` | 2 687 | semaphoreops:3 |
+| `semaphore::release_typed` | 3 803 | semaphoreops:4 |
+| `semaphore::semaphore_typed` | 8 767 | semaphoreops:6 |
+| `semaphore::try_acquire_typed` | 3 318 | semaphoreops:7 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `semaphore::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

@@ -3436,3 +3436,26 @@ waitgroup	wait_timeout	16754	200	20000	waitgroupops:5	2026-12-20
 latch	count_down	11671	1200	20000	latchops:1	2026-12-20
 latch	get_count	10462	1200	20000	latchops:2	2026-12-20
 latch	latch	18444	200	20000	latchops:3	2026-12-20
+channel	chan_typed	21462	1200	20000	channelops:1	2026-12-20
+channel	chan_bounded_typed	1524393	1200	20000	channelops:2	2026-12-20
+channel	is_closed_typed	2446	1200	20000	channelops:3	2026-12-20
+channel	try_recv_typed	3124	1200	20000	channelops:4	2026-12-20
+channel	try_send_typed	10994	1200	20000	channelops:5	2026-12-20
+mutex	is_held_by_current_thread_typed	2694	1200	20000	mutexops:1	2026-12-20
+mutex	lock_typed	5780	1200	20000	mutexops:2	2026-12-20
+mutex	mutex_typed	8478	1200	20000	mutexops:3	2026-12-20
+mutex	try_lock_typed	3621	1200	20000	mutexops:4	2026-12-20
+semaphore	acquire_typed	5024	1200	20000	semaphoreops:1	2026-12-20
+semaphore	available_typed	2687	1200	20000	semaphoreops:3	2026-12-20
+semaphore	release_typed	3803	1200	20000	semaphoreops:4	2026-12-20
+semaphore	semaphore_typed	8767	1200	20000	semaphoreops:6	2026-12-20
+semaphore	try_acquire_typed	3318	1200	20000	semaphoreops:7	2026-12-20
+waitgroup	add_typed	3257	1200	20000	waitgroupops:1	2026-12-20
+waitgroup	get_count_wg_typed	2651	1200	20000	waitgroupops:2	2026-12-20
+waitgroup	wait_typed	6180	1200	20000	waitgroupops:3	2026-12-20
+waitgroup	wait_group_typed	8770	1200	20000	waitgroupops:4	2026-12-20
+waitgroup	wait_timeout_typed	15251	1200	20000	waitgroupops:5	2026-12-20
+latch	count_down_typed	3837	1200	20000	latchops:1	2026-12-20
+latch	get_count_typed	2694	1200	20000	latchops:2	2026-12-20
+latch	latch_typed	8603	1200	20000	latchops:3	2026-12-20
+# async primitives typed (record-ABI census batch 5, ConcurrencyOps; record-path baseline = the sweep rows above): mutex lock 14 859 -> 5 780, semaphore acquire 14 550 -> 5 024, waitgroup add 16 396 -> 3 257, latch count_down 11 671 -> 3 837, channel try_send 23 141 -> 10 994. waitgroup_wait_timeout stays record-ABI (no OLB shape) — its 15 ns is the record path still.

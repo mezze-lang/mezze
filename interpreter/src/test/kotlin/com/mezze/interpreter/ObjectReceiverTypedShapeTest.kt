@@ -393,4 +393,30 @@ class ObjectReceiverTypedShapeTest {
             assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
         assertNotNull(TypedNativeHandlers.lookupDO("__native_nat_from_float"))
     }
+
+    /** Batch 5 of the record-ABI census: the async primitives (2026-12-20). */
+    @Test
+    fun `the async primitives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_channel_make"), "channel_make")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_channel_make_buffered"), "channel_make_buffered")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_channel_is_closed"), "channel_is_closed")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_channel_try_recv"), "channel_try_recv")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_channel_try_send"), "channel_try_send")
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_mutex_new"), "mutex_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_mutex_lock"), "mutex_lock")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_mutex_try_lock"), "mutex_try_lock")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_mutex_is_held_by_current_thread"), "mutex_is_held_by_current_thread")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_semaphore_new"), "semaphore_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_semaphore_acquire"), "semaphore_acquire")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_semaphore_release"), "semaphore_release")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_semaphore_available"), "semaphore_available")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_semaphore_try_acquire"), "semaphore_try_acquire")
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_waitgroup_new"), "waitgroup_new")
+        assertNotNull(TypedNativeHandlers.lookupOLO("__native_waitgroup_add"), "waitgroup_add")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_waitgroup_get_count"), "waitgroup_get_count")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_waitgroup_wait"), "waitgroup_wait")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_latch_new"), "latch_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_latch_count_down"), "latch_count_down")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_latch_get_count"), "latch_get_count")
+    }
 }

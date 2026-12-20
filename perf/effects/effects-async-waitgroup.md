@@ -20,6 +20,20 @@
 
 `done`, `wait_async`
 
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `waitgroup::add_typed` | 3 257 | waitgroupops:1 |
+| `waitgroup::get_count_wg_typed` | 2 651 | waitgroupops:2 |
+| `waitgroup::wait_group_typed` | 8 770 | waitgroupops:4 |
+| `waitgroup::wait_timeout_typed` | 15 251 | waitgroupops:5 |
+| `waitgroup::wait_typed` | 6 180 | waitgroupops:3 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `waitgroup::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

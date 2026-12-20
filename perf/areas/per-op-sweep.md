@@ -308,3 +308,12 @@ generated. 22 converged at 8.5-18 ns a call (mutex lock 14.9, semaphore acquire 
 count_down 11.7, channel try_send 23.1; `chan_bounded` 1.66 µs — it allocates the buffer). Java
 uncontended: ReentrantLock lock/unlock ~15-20 ns, Semaphore acquire ~10, CountDownLatch
 countDown ~5. ALL 23 natives are record-ABI (census) — next batch.
+
+**Batch 5 (async primitives), 2026-12-20.** The 21 record-ABI natives of channel / mutex /
+semaphore / waitgroup / latch declared scalar-ABI with typed shapes (`ConcurrencyOps`); each
+record method now delegates to an operand-taking `…T` method holding its original body, so the
+blocking ones still park through `TaskMachine.waitOnQueue` exactly as before. mutex lock
+14.9 -> 5.8 ns, semaphore acquire 14.6 -> 5.0, waitgroup add 16.4 -> 3.3, latch count_down
+11.7 -> 3.8, channel try_send 23.1 -> 11.0, is_closed 9.7 -> 2.4 — now under Java's
+uncontended ReentrantLock (~15-20 ns lock+unlock).
+

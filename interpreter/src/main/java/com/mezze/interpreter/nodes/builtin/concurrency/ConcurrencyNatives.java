@@ -127,6 +127,13 @@ public final class ConcurrencyNatives {
     // boundary and no argument record. The 2026-12-20 record-ABI census found these called per
     // element through CallNativeRecord. Same behaviour as the record forms below.
     @TruffleBoundary public static Object tvarNewT(Object init) { return new MezzeTVar(init); }
+    // Constructors of the async primitives (record-ABI census batch 5): same as the record forms.
+    @TruffleBoundary public static Object channelMakeT() { return new MezzeChannel(0); }
+    @TruffleBoundary public static Object channelMakeBufferedT(long capacity) { return new MezzeChannel((int) capacity); }
+    @TruffleBoundary public static Object mutexNewT() { return new MezzeMutex(); }
+    @TruffleBoundary public static Object semaphoreNewT(long permits) { return new MezzeSemaphore((int) permits); }
+    @TruffleBoundary public static Object waitgroupNewT() { return new MezzeWaitGroup(); }
+    @TruffleBoundary public static Object latchNewT(long count) { return new MezzeLatch((int) count); }
     @TruffleBoundary public static Object tvarDerefT(Object var) { return ((MezzeTVar) var).read(); }
     @TruffleBoundary public static Object stmReadT(Object var) { return getOrCreateTransaction().read((MezzeTVar) var); }
     @TruffleBoundary public static Object stmWriteT(Object var, Object val) {
@@ -781,7 +788,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord mutexLock(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexLockT(getMutex(args, "mutex"));
+    }
+
+    /** mutexLock with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord mutexLockT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(mutex.waitQueue, mutex::tryLock, 0); return MezzeRecord.empty(); }
         // Interruptibly so Async.cancel surfaces AsyncCancelled to a
         // task blocked on mutex.lock.
@@ -803,7 +816,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean mutexTryLock(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexTryLockT(getMutex(args, "mutex"));
+    }
+
+    /** mutexTryLock with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean mutexTryLockT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         return mutex.tryLock();
     }
 
@@ -840,7 +859,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord semaphoreAcquire(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreAcquireT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreAcquire with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord semaphoreAcquireT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(sem.waitQueue, sem::tryAcquire, 0); return MezzeRecord.empty(); }
         try {
             sem.acquire();
@@ -853,7 +878,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord semaphoreRelease(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreReleaseT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreRelease with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord semaphoreReleaseT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         sem.release();
         sem.waitQueue.signal();
         return MezzeRecord.empty();
@@ -861,13 +892,25 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean semaphoreTryAcquire(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreTryAcquireT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreTryAcquire with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean semaphoreTryAcquireT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         return sem.tryAcquire();
     }
 
     @TruffleBoundary
     public static long semaphoreAvailable(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreAvailableT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreAvailable with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long semaphoreAvailableT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         return sem.availablePermits();
     }
 
@@ -903,7 +946,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord latchCountDown(MezzeRecord args) {
-        MezzeLatch latch = getLatch(args, "latch");
+        return latchCountDownT(getLatch(args, "latch"));
+    }
+
+    /** latchCountDown with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord latchCountDownT(Object latchObj) {
+        MezzeLatch latch = (MezzeLatch) latchObj;
         latch.countDown();
         latch.waitQueue.signal();
         return MezzeRecord.empty();
@@ -924,7 +973,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static long latchGetCount(MezzeRecord args) {
-        MezzeLatch latch = getLatch(args, "latch");
+        return latchGetCountT(getLatch(args, "latch"));
+    }
+
+    /** latchGetCount with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long latchGetCountT(Object latchObj) {
+        MezzeLatch latch = (MezzeLatch) latchObj;
         return latch.getCount();
     }
 
@@ -981,8 +1036,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord waitgroupAdd(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
-        long delta = getLong(args, "delta");
+        return waitgroupAddT(getWaitGroup(args, "wg"), getLong(args, "delta"));
+    }
+
+    /** waitgroupAdd with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord waitgroupAddT(Object wgObj, long delta) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         wg.add((int) delta);
         return MezzeRecord.empty();
     }
@@ -997,7 +1057,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord waitgroupWait(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
+        return waitgroupWaitT(getWaitGroup(args, "wg"));
+    }
+
+    /** waitgroupWait with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord waitgroupWaitT(Object wgObj) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(wg.waitQueue, () -> wg.getCount() == 0, 0); return MezzeRecord.empty(); }
         try {
             wg.await();
@@ -1079,14 +1145,25 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean channelIsClosed(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
+        return channelIsClosedT(getChannel(args, "ch"));
+    }
+
+    /** channelIsClosed with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean channelIsClosedT(Object chObj) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         return ch.isClosed();
     }
 
     @TruffleBoundary
     public static boolean channelTrySend(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
-        Object val = getField(args, "val");
+        return channelTrySendT(getChannel(args, "ch"), getField(args, "val"));
+    }
+
+    /** channelTrySend with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean channelTrySendT(Object chObj, Object val) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         if (ch.isClosed()) return false;
         boolean sent = ch.queue.offer(val);
         if (sent) {
@@ -1102,7 +1179,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object channelTryRecv(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
+        return channelTryRecvT(getChannel(args, "ch"));
+    }
+
+    /** channelTryRecv with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static Object channelTryRecvT(Object chObj) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         Object val = ch.queue.poll();
         if (val == null) return createNone();
         ch.waitQueue.signal();                         // a sender may be waiting for room
@@ -1768,7 +1851,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean mutexIsHeldByCurrentThread(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexIsHeldByCurrentThreadT(getMutex(args, "mutex"));
+    }
+
+    /** mutexIsHeldByCurrentThread with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean mutexIsHeldByCurrentThreadT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         return mutex.lock.isHeldByCurrentThread();
     }
 
@@ -1833,7 +1922,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static long waitgroupGetCount(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
+        return waitgroupGetCountT(getWaitGroup(args, "wg"));
+    }
+
+    /** waitgroupGetCount with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long waitgroupGetCountT(Object wgObj) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         return wg.getCount();
     }
 
