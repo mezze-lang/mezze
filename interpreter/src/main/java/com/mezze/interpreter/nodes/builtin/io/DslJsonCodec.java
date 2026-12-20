@@ -48,6 +48,9 @@ public final class DslJsonCodec {
     private static final String ITEMS_NAME = "items";
     private static final String FIELDS_NAME = "fields";
     private static final String[] KEY_VALUE_FIELDS = {"key", "value"};
+    /** Resolved once: every parsed object member is a record of this shape (see MezzeRecord.ofShape). */
+    private static final com.mezze.interpreter.values.MezzeRecord.Shape KEY_VALUE_SHAPE =
+        com.mezze.interpreter.values.ShapeCache.getOrCreateAllObjects(KEY_VALUE_FIELDS);
 
     // Cached tag IDs for Json variants (computed once per tag registry)
     private static volatile int tagJNull = -1;
@@ -164,7 +167,7 @@ public final class DslJsonCodec {
             reader.getNextToken(); // Move to value
 
             MezzeVariant value = parseValue(reader);
-            fields.add(MezzeRecord.fromFields(KEY_VALUE_FIELDS, new Object[]{key, value}));
+            fields.add(MezzeRecord.ofShape(KEY_VALUE_SHAPE, new Object[]{key, value}));
 
             next = reader.getNextToken();
             if (next == '}') {

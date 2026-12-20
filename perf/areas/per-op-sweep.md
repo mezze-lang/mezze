@@ -346,3 +346,14 @@ in front of the boundaried `resolveHandler` measured 16.2 -> 15.5 ns on the per-
 and nothing on `random_int` (14.4 -> 14.8). The boundary is not the 16-vs-5 gap; reverted. What
 the stable tier has and this one lacks is constant closure values (the handler's record is a
 compilation constant there) — not pursued further for now.
+
+## json — 2026-12-20
+
+`bench/cases/jsonsurface` (100 objects, 2 293 chars) was unchanged since November: to_str 4.8 µs,
+parse 9.0. JFR put about a third of a parse in `ShapeCache.getOrCreateAllObjects` —
+`parseObject` built every object MEMBER with `MezzeRecord.fromFields(KEY_VALUE_FIELDS, …)`,
+which looks the constant `{key, value}` shape up again by hashing and comparing the name list.
+Resolved once (`MezzeRecord.ofShape`): parse 9.0 -> 6.0 µs (2.6 ns a char). The records are
+identical (same cached shape object), so the 300 JSON / codec tests cover it. Follow-up: the
+HTTP / WebSocket servers build per-request records with `fromFields(new String[]{…})` — one such
+lookup per request.

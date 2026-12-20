@@ -530,6 +530,17 @@ public final class MezzeRecord implements TruffleObject {
      * New records always start with ownership=true.
      */
     @TruffleBoundary
+    /**
+     * An all-object record of a shape the caller already holds — {@link #fromFields} without
+     * the per-call shape lookup, which hashes and compares the field-name list
+     * (`ShapeCache.getOrCreateAllObjects`). For a caller that builds MANY records of one fixed
+     * shape: `json::parse` made one `{key, value}` record per object member, and that lookup was
+     * about a third of a parse (JFR, 2026-12-20).
+     */
+    public static MezzeRecord ofShape(Shape shape, Object[] values) {
+        return new MezzeRecord(shape, EMPTY_LONGS, EMPTY_DOUBLES, values, true);
+    }
+
     public static MezzeRecord fromFields(String[] fieldNames, Object[] values) {
         Shape shape = ShapeCache.getOrCreateAllObjects(fieldNames);
         return new MezzeRecord(shape, EMPTY_LONGS, EMPTY_DOUBLES, values, true);
