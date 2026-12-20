@@ -5,6 +5,7 @@ import com.mezze.interpreter.values.MezzeFunction;
 import com.mezze.interpreter.values.MezzeGuestException;
 import com.mezze.interpreter.values.MezzeRecord;
 import com.mezze.interpreter.values.MezzeVariant;
+import com.oracle.truffle.api.CallTarget;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.TruffleLanguage.Env;
 import com.oracle.truffle.api.interop.TruffleObject;
@@ -118,7 +119,14 @@ public final class TaskMachine {
         /** BDSL suspension (MEZZE_BDSL_PARK=1): the innermost suspended root, resumed with the
          *  park's outcome, and the suspended roots above it, innermost on top. */
         com.oracle.truffle.api.bytecode.ContinuationResult leaf;
-        final ArrayDeque<com.oracle.truffle.api.bytecode.ContinuationResult> frames = new ArrayDeque<>();
+        /** The suspended roots above the leaf, innermost on top (a plain array: ResumeDriver walks it
+         *  from compiled code). */
+        com.oracle.truffle.api.bytecode.ContinuationResult[] frameStack = new com.oracle.truffle.api.bytecode.ContinuationResult[4];
+        int frameCount;
+        void pushFrame(com.oracle.truffle.api.bytecode.ContinuationResult cr) {
+            if (frameCount == frameStack.length) frameStack = java.util.Arrays.copyOf(frameStack, frameCount * 2);
+            frameStack[frameCount++] = cr;
+        }
         /** A FOREIGN parker (a Loom task, an HTTP handler, a polyglot callback) that called
          *  `cont.park` under this boundary: no carrier, no baton — the outcome is delivered to
          *  its own thread, which blocks meanwhile. Null for the machine's own tasks. */
@@ -662,7 +670,7 @@ public final class TaskMachine {
                 Object d = t.deliver;
                 t.leaf = null; t.deliver = null; t.parkedOn = null;
                 if (d == ABANDON) throw new BoundaryAbandoned();
-                r = continueBounced(leaf, d);
+                r = resumeChain(t, leaf, d);
             } else {
                 r = callWith(t.thunk, MezzeRecord.empty());
             }
@@ -1261,7 +1269,7 @@ public final class TaskMachine {
             if (cur instanceof com.oracle.truffle.api.bytecode.ContinuationResult cr) {
                 Object yielded = cr.getResult();
                 if (yielded instanceof com.oracle.truffle.api.bytecode.ContinuationResult) {
-                    t.frames.push(cr);
+                    t.pushFrame(cr);
                     cur = yielded;
                     continue;
                 }
@@ -1275,18 +1283,29 @@ public final class TaskMachine {
             if (cur instanceof ParkRequest) {
                 throw new IllegalStateException("a park request reached a task's top without a suspended root");
             }
-            if (t.frames.isEmpty()) return cur;
-            cur = continueBounced(t.frames.pop(), cur);
+            if (t.frameCount != 0) throw new IllegalStateException("a task's value came back with " + t.frameCount + " roots still suspended");
+            return cur;
         }
     }
 
-    private static Object continueBounced(com.oracle.truffle.api.bytecode.ContinuationResult cr, Object value) {
+    /** Resume {@code t}'s parked leaf with {@code value} and the suspended roots above it, from the
+     *  compiled resume driver, until a new suspension or the task's result. */
+    private Object resumeChain(Task t, com.oracle.truffle.api.bytecode.ContinuationResult leaf, Object value) {
+        CallTarget d = resumeDriver;
+        if (d == null) {
+            d = new ResumeDriver(com.mezze.interpreter.runtime.MezzeLanguage.get(null)).getCallTarget();
+            resumeDriver = d;
+        }
         try {
-            return cr.continueWith(value);
+            return d.call(t, leaf, value);
         } catch (com.mezze.interpreter.nodes.function.TailCallException tce) {
-            return bounce(tce);   // a resumed root has no trampoline above it
+            return bounce(tce);
         }
     }
+
+    private CallTarget resumeDriver;
+
+    static Object bounceTail(com.mezze.interpreter.nodes.function.TailCallException tce) { return bounce(tce); }
 
     /** Drive {@code t} from the value its last run returned until it parks holding no thread (true)
      *  or ends (false, with {@code t.result} set). Throws what the task throws. */
@@ -1298,7 +1317,7 @@ public final class TaskMachine {
             if (now == null) return true;
             com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
             t.leaf = null; t.parkedOn = null;
-            r = continueBounced(leaf, now);
+            r = resumeChain(t, leaf, now);
         }
     }
 
