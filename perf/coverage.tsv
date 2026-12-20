@@ -3563,3 +3563,12 @@ async	try_await_typed	9267	1200	20000	asyncops:10	2026-12-20
 atom	compare_and_set_typed	4763	1200	20000	atomops:3	2026-12-20
 waitgroup	wait_timeout_typed	3904	1200	20000	waitgroupops:5	2026-12-20
 # new typed shapes OOOB / OLB: atom compare_and_set 20 271 -> 4 763, waitgroup wait_timeout 16 754 -> 3 904 (record path -> typed, min of 3).
+# TIME SWEEP 2026-12-20 (generated, one perform SystemTime per pass; monotonic / elapsed_* unconverged = Int overflow summing nanoseconds, kernel artefact). Clocks instant_now / duration_monotonic then given the Z typed shape: current_* 32.5-36.3 -> 30.0-35.2 ns (3-8%%; the clock read and field extraction dominate), now unchanged ~32 ns. Java Instant.now ~25-40 ns.
+time	walk_floor_fold	54	43200	20000	timeops:0	2026-12-20
+time	current_day	36296	200	20000	timeops:1	2026-12-20
+time	current_hour	33062	200	20000	timeops:2	2026-12-20
+time	current_minute	32473	200	20000	timeops:3	2026-12-20
+time	current_month	35233	200	20000	timeops:4	2026-12-20
+time	current_second	32768	200	20000	timeops:5	2026-12-20
+time	current_year	35712	200	20000	timeops:6	2026-12-20
+time	now	30269	200	20000	timeops:10	2026-12-20

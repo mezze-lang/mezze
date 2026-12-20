@@ -4,26 +4,36 @@
 
 # time
 
-`std::effects::time` · 12 operations · 0 with a bench row · 0 with a number
+`std::effects::time` · 12 operations · 10 with a bench row · 7 with a number · walk floor `time::current_day` = 1 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `current_datetime` | **UNMEASURED** | | | | |
-| `current_day` | **UNMEASURED** | | | | |
-| `current_hour` | **UNMEASURED** | | | | |
-| `current_minute` | **UNMEASURED** | | | | |
-| `current_month` | **UNMEASURED** | | | | |
-| `current_second` | **UNMEASURED** | | | | |
-| `current_year` | **UNMEASURED** | | | | |
-| `elapsed_monotonic_since` | **UNMEASURED** | | | | |
-| `elapsed_since` | **UNMEASURED** | | | | |
-| `monotonic` | **UNMEASURED** | | | | |
-| `now` | **UNMEASURED** | | | | |
+| `current_day` | 36 296 | 20000 | 1 | 1.0x walk | timeops:1 |
+| `current_hour` | 33 062 | 20000 | 1 | 1.0x walk | timeops:2 |
+| `current_minute` | 32 473 | 20000 | 1 | 1.0x walk | timeops:3 |
+| `current_month` | 35 233 | 20000 | 1 | 1.0x walk | timeops:4 |
+| `current_second` | 32 768 | 20000 | 1 | 1.0x walk | timeops:5 |
+| `current_year` | 35 712 | 20000 | 1 | 1.0x walk | timeops:6 |
+| `elapsed_monotonic_since` | — | | | | called in timeops, no number |
+| `elapsed_since` | — | | | | called in timeops, no number |
+| `monotonic` | — | | | | called in timeops, no number |
+| `now` | 30 269 | 20000 | 1 | 1.0x walk | timeops:10 |
 | `sleep` | **UNMEASURED** | | | | |
 
-## Unmeasured (12 of 12)
+## Unmeasured (2 of 12)
 
-`current_datetime`, `current_day`, `current_hour`, `current_minute`, `current_month`, `current_second`, `current_year`, `elapsed_monotonic_since`, `elapsed_since`, `monotonic`, `now`, `sleep`
+`current_datetime`, `sleep`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `time::walk_floor_fold` | 54 | timeops:0 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `time::set`) are NOT counted here — the scan looks for

@@ -407,8 +407,17 @@ object DateTimeOps {
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     private fun zoneOffsetAtT(z: Any, at: Any): Any = DateTimeNatives.zoneOffsetAt(z as DateTimeNatives.MezzeZone, at as DateTimeNatives.MezzeInstant)
 
+    // The clocks: zero-parameter, scalar since B-24, typed here (the `time` sweep, 2026-12-20:
+    // `now` 30 ns, every `current_*` 32-36 ns — each one reads `instant_now`).
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantNowT(): Any = DateTimeNatives.instantNow()
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationMonotonicT(): Any = DateTimeNatives.durationMonotonic()
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_DT") == null) {
+        TypedNativeHandlers.registerZ("__native_instant_now", ::instantNowT)
+        TypedNativeHandlers.registerZ("__native_duration_monotonic", ::durationMonotonicT)
         TypedNativeHandlers.registerZ("__native_zone_utc", ::zoneUtcT)
         TypedNativeHandlers.registerOOL("__native_year_of", ::yearOfT)
         TypedNativeHandlers.registerOOL("__native_month_of", ::monthOfT)

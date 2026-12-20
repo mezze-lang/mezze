@@ -67,7 +67,7 @@
 | `test_clock_monotonic` | **UNMEASURED** | | | | |
 | `test_clock_now` | **UNMEASURED** | | | | |
 | `test_clock_set` | **UNMEASURED** | | | | |
-| `utc` | — | | | | called in datetimeops, datetimesurface, no number |
+| `utc` | — | | | | called in datetimeops, datetimesurface, timeops, no number |
 | `year` | 24 097 | 20000 | 1 | — | datetimeops:54 |
 | `zone_decode` | 2 952 615 | 20000 | 147 | — | datetimeops:55 |
 | `zone_encode` | 10 263 | 20000 | 0 | — | datetimeops:56 |

@@ -364,6 +364,8 @@ class ObjectReceiverTypedShapeTest {
     @Test
     fun `the datetime record-ABI natives are on typed shapes`() {
         assertNotNull(TypedNativeHandlers.lookupZ("__native_zone_utc"))
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_instant_now"))
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_duration_monotonic"))
         for (g in listOf("year", "month", "day", "hour", "minute", "second", "nanos"))
             assertNotNull(TypedNativeHandlers.lookupOOL("__native_${g}_of"), g)
         assertNotNull(TypedNativeHandlers.lookupOOOO("__native_datetime_format"))

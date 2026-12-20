@@ -150,7 +150,8 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             # every await blocks while the count is above zero (and `ms = x` would sleep x ms)
             'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'},
             # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
-            'async': {'sleep', 'cancel'}}
+            'async': {'sleep', 'cancel'},
+            'time': {'sleep'}}
 
 # Modules whose ops need a performer: every kernel's pass runs inside `perform <P> in`, with its
 # cells built there. module -> (performer, extra import)
@@ -167,6 +168,7 @@ PERFORMERS = {
     # a fixed seed: every pass draws the same sequence
     'random':    ('SeededRandom { seed = 42 }', 'use std::effects::random::{ SeededRandom }\n'),
     'async':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    'time':      ('SystemTime', ''),   # the harness header already imports SystemTime
 }
 CELLS_USED = set()
 
