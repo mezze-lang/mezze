@@ -353,7 +353,8 @@ compilation constant there) — not pursued further for now.
 parse 9.0. JFR put about a third of a parse in `ShapeCache.getOrCreateAllObjects` —
 `parseObject` built every object MEMBER with `MezzeRecord.fromFields(KEY_VALUE_FIELDS, …)`,
 which looks the constant `{key, value}` shape up again by hashing and comparing the name list.
-Resolved once (`MezzeRecord.ofShape`): parse 9.0 -> 6.0 µs (2.6 ns a char). The records are
+Resolved once (`MezzeRecord.ofShape`): parse 9.0 -> 6.0 µs (2.6 ns a char). to_str: Seqs walked in place (no copy per array / object) and canonical members read by
+index — 4.74 -> 4.15 µs (to_bytes 4.54 -> 3.92); the rest is spread over writing. The records are
 identical (same cached shape object), so the 300 JSON / codec tests cover it. Follow-up: the
 HTTP / WebSocket servers build per-request records with `fromFields(new String[]{…})` — one such
 lookup per request.

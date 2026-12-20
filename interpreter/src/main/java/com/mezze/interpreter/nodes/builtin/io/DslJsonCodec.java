@@ -338,6 +338,18 @@ public final class DslJsonCodec {
      * Serialize JArray items.
      */
     private static void serializeArray(JsonWriter writer, Object items) throws IOException {
+        // A Seq is walked in place: toArray() copied every array before writing it (JFR,
+        // 2026-12-20 — MezzeSeq.toArray was ~5% of a to_str), and it walks get(i) itself.
+        if (items instanceof MezzeSeq<?> seq) {
+            writer.writeByte((byte) '[');
+            int n = seq.size();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) writer.writeByte((byte) ',');
+                serializeValue(writer, (MezzeVariant) seq.get(i));
+            }
+            writer.writeByte((byte) ']');
+            return;
+        }
         Object[] elements = getArrayElements(items);
         writer.writeByte((byte) '[');
 
@@ -355,24 +367,42 @@ public final class DslJsonCodec {
      * Serialize JObject fields.
      */
     private static void serializeObject(JsonWriter writer, Object fields) throws IOException {
-        Object[] entries = getArrayElements(fields);
         writer.writeByte((byte) '{');
-
-        for (int i = 0; i < entries.length; i++) {
-            if (i > 0) {
-                writer.writeByte((byte) ',');
+        if (fields instanceof MezzeSeq<?> seq) {       // walked in place, as in serializeArray
+            int n = seq.size();
+            for (int i = 0; i < n; i++) {
+                if (i > 0) writer.writeByte((byte) ',');
+                serializeMember(writer, (MezzeRecord) seq.get(i));
             }
-
-            MezzeRecord entry = (MezzeRecord) entries[i];
-            String key = (String) entry.getField("key");
-            MezzeVariant value = (MezzeVariant) entry.getField("value");
-
-            writer.writeString(key);
-            writer.writeByte((byte) ':');
-            serializeValue(writer, value);
+        } else {
+            Object[] entries = getArrayElements(fields);
+            for (int i = 0; i < entries.length; i++) {
+                if (i > 0) writer.writeByte((byte) ',');
+                serializeMember(writer, (MezzeRecord) entries[i]);
+            }
         }
-
         writer.writeByte((byte) '}');
+    }
+
+    /**
+     * One `key: value` member. A member of the canonical {key, value} shape — every one the
+     * parser builds, and a record literal of those two fields — is read by index; anything else
+     * by name, as before. The by-name read was ~5% of a to_str (`findFieldIndexSmall`, JFR
+     * 2026-12-20).
+     */
+    private static void serializeMember(JsonWriter writer, MezzeRecord entry) throws IOException {
+        String key;
+        MezzeVariant value;
+        if (entry.getShape() == KEY_VALUE_SHAPE) {
+            key = (String) entry.getFieldKnownShape(KEY_VALUE_SHAPE, 0);
+            value = (MezzeVariant) entry.getFieldKnownShape(KEY_VALUE_SHAPE, 1);
+        } else {
+            key = (String) entry.getField("key");
+            value = (MezzeVariant) entry.getField("value");
+        }
+        writer.writeString(key);
+        writer.writeByte((byte) ':');
+        serializeValue(writer, value);
     }
 
     // =========================================================================
