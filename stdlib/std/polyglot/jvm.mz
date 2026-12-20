@@ -1,7 +1,7 @@
 # JVM host-language access. A `JvmForeign` is a live handle or a carried error; value
 # verbs short-circuit an errored one, and a `Result` appears only when crossing back.
 # Verbs delegate via `perform Runtime in Polyglot.<op>`; needs host class lookup allowed.
-use std::effects::async::{ Async }
+use std::effects::async::{ Async, go }
 use std::polyglot::core::{ InteropError, Polyglot, Runtime, Foreign }
 use std::codec::core::{
   Format,
@@ -152,8 +152,7 @@ pub let from_fn3: { f: { a: JvmForeign, b: JvmForeign, c: JvmForeign } -> 'r } -
 ## event-loop library whose callbacks must do real Mezze work, not just complete a promise.
 pub let from_fn_task: { f: { x: JvmForeign } -> {} <...> } -> JvmForeign <Async, ...> = { f } ->
   __native_polyglot_box_fn { f = { x } -> do
-      Async.spawn { f = {} -> f { x = x } }
-      {}, lang = "jvm", arity = 1, under = True }
+      go { f = {} -> f { x = x } }, lang = "jvm", arity = 1, under = True }
 pub let null_val:   {}            -> JvmForeign = {} ->
   __native_polyglot_box_null  { lang = "jvm" }
 

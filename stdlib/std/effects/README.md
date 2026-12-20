@@ -79,9 +79,9 @@ The effect has five operations; a scheduler implements them.
 
 | Performer | Notes |
 |-----------|-------|
-| `LoomAsync`, `LoomAsyncWith { max_concurrent }` | a virtual thread per task (the usual choice) |
-| `OSThreadAsync`, `OSThreadAsyncWith { pool_size }` | a platform thread per task, for CPU-bound parallel work |
-| `CoopAsync`, `CoopAsyncWith { on_stall }` | every task on one thread in a repeatable order; needs a `Time` performer |
+| `LoomAsync`, `LoomAsyncWith { max_concurrent, on_lost_failure }` | a virtual thread per task (the usual choice) |
+| `OSThreadAsync`, `OSThreadAsyncWith { pool_size, on_lost_failure }` | a platform thread per task, for CPU-bound parallel work |
+| `CoopAsync`, `CoopAsyncWith { on_stall, on_lost_failure }` | every task on one thread in a repeatable order; needs a `Time` performer |
 
 Any `impl Async for …` is a scheduler too.
 

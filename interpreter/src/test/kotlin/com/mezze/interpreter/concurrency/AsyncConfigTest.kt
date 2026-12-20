@@ -30,7 +30,7 @@ class AsyncConfigTest {
         val code = """
             use std::effects::async::{ Async, LoomAsyncWith, await }
 
-            perform LoomAsyncWith {max_concurrent = 4} in do
+            perform LoomAsyncWith {max_concurrent = 4, on_lost_failure = None} in do
                 let p = Async.spawn {f = {} -> 42}
                 match await {p = p} is
                     Ok {val} -> val
@@ -45,7 +45,7 @@ class AsyncConfigTest {
         val code = """
             use std::effects::async::{ Async, LoomAsyncWith, await }
 
-            perform LoomAsyncWith {max_concurrent = 2} in do
+            perform LoomAsyncWith {max_concurrent = 2, on_lost_failure = None} in do
                 let p1 = Async.spawn {f = {} -> 10}
                 let p2 = Async.spawn {f = {} -> 20}
                 let p3 = Async.spawn {f = {} -> 30}
@@ -72,7 +72,7 @@ class AsyncConfigTest {
             use std::effects::async::{ Async, LoomAsyncWith, await }
 
             # max_concurrent = 0 means unbounded
-            perform LoomAsyncWith {max_concurrent = 0} in do
+            perform LoomAsyncWith {max_concurrent = 0, on_lost_failure = None} in do
                 let p1 = Async.spawn {f = {} -> 1}
                 let p2 = Async.spawn {f = {} -> 2}
                 let p3 = Async.spawn {f = {} -> 3}
@@ -117,7 +117,7 @@ class AsyncConfigTest {
         val code = """
             use std::effects::async::{ Async, OSThreadAsyncWith, await }
 
-            perform OSThreadAsyncWith {pool_size = 4} in do
+            perform OSThreadAsyncWith {pool_size = 4, on_lost_failure = None} in do
                 let p1 = Async.spawn {f = {} -> 10}
                 let p2 = Async.spawn {f = {} -> 20}
                 let p3 = Async.spawn {f = {} -> 30}
@@ -144,7 +144,7 @@ class AsyncConfigTest {
             use std::effects::async::{ Async, OSThreadAsyncWith, await }
 
             # pool_size = 0 means create new thread for each spawn
-            perform OSThreadAsyncWith {pool_size = 0} in do
+            perform OSThreadAsyncWith {pool_size = 0, on_lost_failure = None} in do
                 let p1 = Async.spawn {f = {} -> 1}
                 let p2 = Async.spawn {f = {} -> 2}
 

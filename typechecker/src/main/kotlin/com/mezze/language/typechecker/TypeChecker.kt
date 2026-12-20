@@ -1154,9 +1154,12 @@ class TypeChecker(
                     ?: parsedModule.decls.filterIsInstance<ParsedEffectDecl>().firstOrNull { it.contentHash == h }?.name
             },
         ).map { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
+        val mustUseWarnings = com.mezze.language.typechecker.validation.MustUseLinter.lint(
+            typed, parsedModule, importContext?.metadataByHash ?: emptyMap(),
+        ).map { TypeCheckWarning(message = it.message, loc = it.loc, code = it.code) }
         return TypeCheckResult.Success(
             substitution = substitution, importContext = importContext,
-            warnings = warnings + validationWarnings + deprecationWarnings,
+            warnings = warnings + validationWarnings + deprecationWarnings + mustUseWarnings,
             loadedModules = loadedModules,
             abilityImpls = context.getAllAbilityImpls(),
             typedModule = typed,

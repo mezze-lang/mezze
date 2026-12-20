@@ -206,7 +206,7 @@ class BlockBodiedTailLoopTest {
                     }
                     go { i = i - 1, c = c }
 
-                let main = {} -> perform LoomAsyncWith { max_concurrent = 2 } in
+                let main = {} -> perform LoomAsyncWith { max_concurrent = 2, on_lost_failure = None } in
                   perform LocalMut in do
                     let c = int_to_mut { n = 0 }
                     go { i = 3, c = c }

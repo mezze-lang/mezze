@@ -42,7 +42,7 @@ class StallReportTest {
             let main = {} -> perform Console in do
               let box = promise_from { setup = { complete, fail, on_cancel } -> {} }
               let r = perform SystemTime, CoopAsyncWith { on_stall = Some { val = { after = duration_millis { n = 150 }, f = { waiting } -> do
-                  println { msg = "stall: $(int::to_str { n = seq::size { xs = waiting } }) parked" } } } } in do
+                  println { msg = "stall: $(int::to_str { n = seq::size { xs = waiting } }) parked" } } }, on_lost_failure = None } in do
                 let p = Async.spawn { f = {} -> result::get_or { result = await { p = box }, def = 0 - 1 } }
                 let t = Async.spawn { f = {} -> do
                   Async.park_until { predicate = {} -> False, ms = 400 }
@@ -69,7 +69,7 @@ class StallReportTest {
             use std::int
             use std::effects::async::{ promise_from }
             let main = {} -> perform Console in do
-              let r = perform SystemTime, CoopAsyncWith { on_stall = Some { val = { after = duration_millis { n = 150 }, f = { waiting } -> println { msg = "stalled" } } } } in do
+              let r = perform SystemTime, CoopAsyncWith { on_stall = Some { val = { after = duration_millis { n = 150 }, f = { waiting } -> println { msg = "stalled" } } }, on_lost_failure = None } in do
                 let p = promise_from { setup = { complete, fail, on_cancel } -> {} }
                 let t = Async.spawn { f = {} -> do
                   Async.park_until { predicate = {} -> False, ms = 400 }
@@ -93,7 +93,7 @@ class StallReportTest {
             use std::result
             use std::int
             let main = {} -> perform Console in do
-              let r = perform SystemTime, CoopAsyncWith { on_stall = None } in do
+              let r = perform SystemTime, CoopAsyncWith { on_stall = None, on_lost_failure = None } in do
                 let t = Async.spawn { f = {} -> do
                   Async.park_until { predicate = {} -> False, ms = 60 }
                   3 }
@@ -120,7 +120,7 @@ class StallReportTest {
                 perform SystemTime, CoopAsyncWith { on_stall = Some { val = { after = duration_millis { n = 100 }, f = { waiting } -> do
                     let zero = seq::size { xs = waiting } - seq::size { xs = waiting }
                     1 / zero
-                    {} } } } in do
+                    {} } }, on_lost_failure = None } in do
                   let t = Async.spawn { f = {} -> do
                     Async.park { predicate = {} -> False }
                     1 }

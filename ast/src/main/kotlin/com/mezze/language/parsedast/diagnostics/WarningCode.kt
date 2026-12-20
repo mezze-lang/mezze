@@ -36,6 +36,7 @@ enum class WarningCode {
     W0304_FOREIGN_INTERPOLATION, // `"hello ${name}"` — another language's interpolation, which Mezze reads as text; Mezze's is `$(name)`
     W0305_UNSATISFIABLE_OPERATOR, // `{ x } -> x * "x"`: no type's `*` takes a Str on the right, so no call can check
     W0306_UNKNOWN_METHOD,     // `x.too_dbg {}`: no type has the method; one near it does (`to_dbg`)
+    W0307_DROPPED_MUST_USE,   // a value of a `#{ must_use: … }` type (a task's Promise) dropped as a bare statement
 
     // ─── Effect / handler hygiene (W04xx) ────────────────────────────────
     W0401_UNUSED_HANDLER,    // `perform Handler in body` where body performs no op of the handler's effect

@@ -3296,6 +3296,15 @@ public final class NativeDispatch extends MezzeNode {
             return MezzeRecord.empty();
         });
         reg("__native_async_finalize_scope", (r, c) -> AsyncNatives.finalizeScopeNative(r));
+        reg("__native_async_finalize_scope_lost", (r, c) -> AsyncNatives.finalizeScopeLost(r));
+        // CoopAsyncWith { on_lost_failure = Some … }: ask the boundary about to open for its lost
+        // failures (initialize_scope), and take them when the perform ends (finalize_scope).
+        reg("__native_coop_request_lost", (r, c) -> {
+            if (getField(r, "on_lost_failure") instanceof MezzeVariant v && "Some".equals(v.getConstructorName()))
+                com.mezze.interpreter.nodes.continuation.TaskMachine.requestLostFailures();
+            return MezzeRecord.empty();
+        });
+        reg("__native_coop_take_lost", (r, c) -> com.mezze.interpreter.nodes.continuation.TaskMachine.takeLostFailures());
 
         // Simple operations that don't spawn threads use regular HANDLERS
         reg("__native_promise_await", (r, c) -> AsyncNatives.awaitOp(r));

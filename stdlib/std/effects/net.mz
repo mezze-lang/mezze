@@ -4,7 +4,7 @@ use std::collections::bytes
 use std::int
 use std::option
 use std::result
-use std::effects::async::{ Async }
+use std::effects::async::{ Async, go }
 
 ## A host name or IP literal and a port. Names resolve at `connect` or `bind`.
 pub type Addr = { host: Str, port: Int }
@@ -278,7 +278,7 @@ pub let serve_on
     Err { error = NetClosed } -> Ok { val = {} }
     Err { error } -> Err { error = error }
     Ok { val = a } -> do
-      Async.spawn { f = {} -> do
+      go { f = {} -> do
         handler { conn = a.conn, peer = a.peer }
         Tcp.close { conn = a.conn } }
       serve_on { listener = listener, handler = handler }

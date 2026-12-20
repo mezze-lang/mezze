@@ -31,6 +31,13 @@ object MetadataFields {
      * it — usually which performer to wrap the code in. Value: Str.
      */
     const val UNHANDLED = "unhandled"
+
+    /**
+     * On a type: a value of it dropped as a bare `do` statement is a likely
+     * mistake (W0307), and the string says what to do instead. Rust's
+     * `#[must_use]`. Value: Str.
+     */
+    const val MUST_USE = "must_use"
 }
 
 /**
@@ -66,6 +73,10 @@ data class ParsedMetadata(
     /** The author's message for this effect performed with nothing handling it, if written. */
     val unhandled: String?
         get() = (fields[MetadataFields.UNHANDLED] as? ParsedMetadataValue.StringVal)?.value
+
+    /** The author's advice for a value of this type dropped as a statement, if the type is `must_use`. */
+    val mustUse: String?
+        get() = (fields[MetadataFields.MUST_USE] as? ParsedMetadataValue.StringVal)?.value
 
     /**
      * The block as JSON text: what the store keeps and `std::codebase` hands a

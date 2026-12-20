@@ -293,6 +293,12 @@ public final class AsyncNatives {
             return cancel(null);
         }
 
+        /** Someone read how this task ended (await, inspect, …). A failure nobody read is
+         *  "lost" and goes to the scope's `on_lost_failure` at the end of its perform block.
+         *  Plain field: the reader is the scope's own thread or a task the scope has joined. */
+        boolean observed;
+        void markObserved() { observed = true; }
+
         /**
          * Cancel with a caller-supplied reason.
          *
@@ -694,8 +700,12 @@ public final class AsyncNatives {
             if (cancelling) promise.cancel(teardownReason());
         }
 
+        /** Tasks that ended FAILED: kept to the end of the block, when those nobody read are lost. */
+        private final ConcurrentLinkedQueue<MezzePromise> failed = new ConcurrentLinkedQueue<>();
+
         /** Called by the task itself as the last thing it does, finished, failed or cancelled. */
         void taskEnded(MezzePromise promise) {
+            if (promise.snapshotState() == MezzePromise.FAILED) failed.add(promise);
             live.remove(promise);
             Thread t = finisher;
             if (t != null && live.isEmpty()) LockSupport.unpark(t);
@@ -734,6 +744,29 @@ public final class AsyncNatives {
             finisher = null;
             if (interrupted) Thread.currentThread().interrupt();
         }
+
+        /** After [finish]: how each task that failed with nobody reading it failed, as AsyncError values. */
+        MezzeSeq lostFailures() { return lostOf(failed); }
+    }
+
+    /** The AsyncErrors of the FAILED promises in [failed] that nobody read; drains [failed]. A host
+     *  exception (a bug in Mezze) is named as one rather than re-raised: this runs at scope end,
+     *  where nothing would catch it. */
+    @TruffleBoundary
+    public static MezzeSeq lostOf(java.util.Queue<MezzePromise> failed) {
+        java.util.ArrayList<Object> out = new java.util.ArrayList<>();
+        MezzePromise p;
+        while ((p = failed.poll()) != null) {
+            if (p.observed) continue;
+            Object r = p.snapshotResult();
+            Object err;
+            if (r instanceof MezzeVariant v) err = v;
+            else if (r instanceof AbstractTruffleException t && !(t instanceof MezzeExitException)) err = createAsyncFailed(t.getMessage());
+            else if (r instanceof Throwable t) err = createAsyncFailed("internal error (a bug in Mezze): " + t);
+            else err = createAsyncFailed(r == null ? "Unknown error" : r.toString());
+            out.add(err);
+        }
+        return MezzeSeq.fromArray(out.toArray());
     }
 
     private static Object teardownReason() {
@@ -755,6 +788,19 @@ public final class AsyncNatives {
      * End of a LoomAsync perform block: cancel the tasks still running and
      * wait until they have stopped. See {@link PromiseTracker#finish}.
      */
+    /**
+     * End of a perform block whose performer reports lost failures: finish the
+     * tasks (cancel=True: cancel and join; False: join) and answer the
+     * AsyncErrors of the tasks that failed with nobody reading them.
+     */
+    @TruffleBoundary
+    public static MezzeSeq finalizeScopeLost(MezzeRecord args) {
+        Object trackerObj = getFieldValue(args, "tracker");
+        if (!(trackerObj instanceof PromiseTracker tracker)) return MezzeSeq.fromArray(new Object[0]);
+        tracker.finish(Boolean.TRUE.equals(getFieldValue(args, "cancel")));
+        return tracker.lostFailures();
+    }
+
     @TruffleBoundary
     public static MezzeRecord finalizeScopeNative(MezzeRecord args) {
         Object trackerObj = getFieldValue(args, "tracker");
@@ -1120,6 +1166,7 @@ public final class AsyncNatives {
     @TruffleBoundary
     public static Object awaitOp(MezzeRecord args) {
         MezzePromise promise = getPromise(args, "p");
+        promise.observed = true;
         return awaitPromise(promise);
     }
 
@@ -1540,6 +1587,7 @@ public final class AsyncNatives {
     @TruffleBoundary
     public static MezzeVariant promiseInspect(MezzeRecord args) {
         MezzePromise p = getPromise(args, "p");
+        p.observed = true;
         int state = p.snapshotState();
         // A task that ran into an op NOBODY has handled yet is marked COMPLETED
         // carrying the op, because that is how the effect reaches the awaiter:
@@ -1611,6 +1659,7 @@ public final class AsyncNatives {
      *  crossed two boundaries and threw+caught for FAILED/CANCELLED. */
     public static Object promiseAwaitResult(MezzeRecord args) {
         MezzePromise p = getPromise(args, "p");
+        p.observed = true;
         if (p.isDone()) {
             return promiseAwaitResultDone(p);
         }

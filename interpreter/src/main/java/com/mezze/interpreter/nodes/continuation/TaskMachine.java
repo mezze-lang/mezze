@@ -1,5 +1,6 @@
 package com.mezze.interpreter.nodes.continuation;
 
+import com.mezze.interpreter.nodes.builtin.effects.AsyncNatives;
 import com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.MezzePromise;
 import com.mezze.interpreter.values.MezzeFunction;
 import com.mezze.interpreter.values.MezzeGuestException;
@@ -230,6 +231,10 @@ public final class TaskMachine {
         final long stallAfterNanos;
         final MezzeFunction stallHook;
         boolean stallReported;
+        /** Promises of this boundary's tasks that ended FAILED; at the end those nobody read are
+         *  the lost failures, handed to `on_lost_failure` when the performer asked for them. */
+        final java.util.concurrent.ConcurrentLinkedQueue<AsyncNatives.MezzePromise> failedTasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        boolean reportLost;
         Boundary(MezzeFunction drive, MezzeRecord handler, Object[] stall) {
             this.stallAfterNanos = (Long) stall[0]; this.stallHook = (MezzeFunction) stall[1];
             this.handler = handler; this.drive = drive; this.runQueue = new RunQueue(this); this.entryThread = Thread.currentThread(); }
@@ -508,6 +513,7 @@ public final class TaskMachine {
         Object[] stall = PENDING_STALL.get(); PENDING_STALL.remove();   // handed over by initialize_scope on this thread
         if (stall == null) stall = stallHooksOf(handler);                  // or declared impl-only, like `drive`
         Boundary b = new Boundary(driveOf(handler), handler, stall);
+        b.reportLost = PENDING_LOST.get() != null; PENDING_LOST.remove();
         boundaries.push(b);
         if (handler != null) b.prevForHandler = openByHandler.put(handler, b);
         try {
@@ -522,6 +528,7 @@ public final class TaskMachine {
                 if (closing) throw new MachineClosed();
                 LockSupport.park(b);
             }
+            if (b.reportLost) LOST.set(AsyncNatives.lostOf(b.failedTasks));
             if (b.failure != null) sneakyThrow(b.failure);
             return body.result;
         } finally {
@@ -691,7 +698,7 @@ public final class TaskMachine {
         if (suspended) {
             // parked (or re-queued by a yield) holding its continuation, not this thread
         } else if (t.promise != null) {
-            if (t.state == DONE) t.promise.complete(t.result); else t.promise.fail(t.failure);
+            if (t.state == DONE) t.promise.complete(t.result); else { t.promise.fail(t.failure); b.failedTasks.add(t.promise); }
         } else if (t.state == FAILED && b.failure == null) {
             b.failure = t.failure;                     // the body's failure is the perform's, rethrown on the entry thread
         }
@@ -874,7 +881,7 @@ public final class TaskMachine {
             me.current = parent;
         }
         child.carrier = null;
-        if (child.state == DONE) child.promise.complete(child.result); else child.promise.fail(child.failure);
+        if (child.state == DONE) child.promise.complete(child.result); else { child.promise.fail(child.failure); child.owner.failedTasks.add(child.promise); }
     }
 
     /** Thrown through a parked carrier when its context is disposed, so the thread exits. */
@@ -1168,6 +1175,22 @@ public final class TaskMachine {
      *  ops (config lives in their closures), so the performer, not the machine, reads the field. */
     private static final ThreadLocal<Object[]> PENDING_STALL = new ThreadLocal<>();
 
+    /** `CoopAsyncWith { on_lost_failure = Some … }`'s `initialize_scope` asks, on the opening
+     *  thread, for the boundary about to open to keep its lost failures; `runBoundary` leaves them
+     *  in {@link #LOST} for the same perform's `finalize_scope` to take. */
+    private static final ThreadLocal<Boolean> PENDING_LOST = new ThreadLocal<>();
+    private static final ThreadLocal<Object> LOST = new ThreadLocal<>();
+
+    @TruffleBoundary
+    public static void requestLostFailures() { PENDING_LOST.set(Boolean.TRUE); }
+
+    /** The lost failures of the boundary that just finished on this thread (an empty list if none). */
+    @TruffleBoundary
+    public static Object takeLostFailures() {
+        Object l = LOST.get(); LOST.remove();
+        return l != null ? l : com.mezze.datastructures.seq.MezzeSeq.fromArray(new Object[0]);
+    }
+
     /** `__native_coop_on_stall { on_stall }`: `None` → no report; `Some { val = { after, f } }` → the
      *  report `f { waiting }` after `after` of no progress. Anything else is a stdlib bug. */
     @TruffleBoundary
@@ -1348,7 +1371,7 @@ public final class TaskMachine {
         }
         child.carrier = null;
         if (!suspended) {
-            if (child.state == DONE) child.promise.complete(child.result); else child.promise.fail(child.failure);
+            if (child.state == DONE) child.promise.complete(child.result); else { child.promise.fail(child.failure); child.owner.failedTasks.add(child.promise); }
         }
         return suspended;
     }

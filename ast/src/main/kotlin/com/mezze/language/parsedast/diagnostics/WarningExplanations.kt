@@ -36,6 +36,12 @@ fun WarningCode.explain(): String = when (this) {
         "the last expression and isn't bound). This is usually a mistake — bind it " +
         "with `let`, or remove it if it's pure and has no effect."
 
+    WarningCode.W0307_DROPPED_MUST_USE ->
+        "A value whose type is marked `#{ must_use: … }` is dropped as a bare statement. For a task's " +
+        "`Promise` that means nobody can see how the task ended, so a failure in it is lost. `await` it " +
+        "(or keep it and look later), or start the task with `go { f }` to say it runs unwatched on purpose.\n\n" +
+        "Mark your own type the same way: `#{ must_use: \"what to do instead\" }` before its declaration."
+
     WarningCode.W0302_CONSTANT_CONDITION ->
         "The condition of this `if`/`match` is a constant, so one branch can never " +
         "run. Simplify to the branch that always executes."

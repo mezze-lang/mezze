@@ -8,6 +8,7 @@ use std::int
 use std::bool
 
 ## Opaque promise representing an asynchronous computation.
+#{ must_use: "it is the only way to see how the task ended, so a failure in it would be lost. `await` it, or start the task with `go { f }` if it runs unwatched on purpose." }
 pub newtype Promise 'a = __NativePromise
 
 ## Opaque scope for structured concurrency.
@@ -142,7 +143,7 @@ let settle_by
       on_cancel { hook = { reason } -> do
         Async.cancel { p = task, reason = reason }
         {} }
-      Async.spawn { f = {} -> match Async.await { p = task } is
+      go { f = {} -> match Async.await { p = task } is
         Ok { ... } -> {}
         Err { error } -> fail { err = error } }
       {} }
@@ -353,13 +354,18 @@ impl Async for CoopAsync where {
 ## `CoopAsync`. A deadlock, where nothing could ever wake, is always an error.
 ##
 ##   perform CoopAsyncWith { on_stall = Some { val = { after = duration_seconds { n = 10 },
-##     f = { waiting } -> Log.warn { msg = "stalled: $(seq::size { xs = waiting }) waiting" } } } } in …
-impl Async for CoopAsyncWith { on_stall: Option { after: Duration, f: { waiting: [{ id: Int, on: Str }] } -> {} <...> } } where {
+##     f = { waiting } -> Log.warn { msg = "stalled: $(seq::size { xs = waiting }) waiting" } } }, on_lost_failure = None } in …
+## `on_lost_failure` as for `LoomAsyncWith`.
+impl Async for CoopAsyncWith {
+  on_stall: Option { after: Duration, f: { waiting: [{ id: Int, on: Str }] } -> {} <...> },
+  on_lost_failure: Option ({ err: AsyncError } -> {} <...>),
+} where {
   # The host answers `{}`; the binding's type says so, as no wrapper can carry the stall callback's row.
   initialize_scope = {} -> do
+    __native_coop_request_lost { on_lost_failure = on_lost_failure }
     let registered: {} = __native_coop_on_stall { on_stall = on_stall }
     registered,
-  finalize_scope = {} -> {},
+  finalize_scope = {} -> report_lost { lost = coop_take_lost {}, to = on_lost_failure },
   spawn = { f } -> spawn_task { f = f },
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
@@ -433,6 +439,24 @@ let async_init_scope: {} -> PromiseTracker = {} -> __native_async_init_scope {}
 let async_finalize_scope: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope { tracker = tracker }
 let async_init_scope_os: {} -> PromiseTracker = {} -> __native_async_init_scope_os {}
 let async_finalize_scope_os: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope_os { tracker = tracker }
+# Finish the block's tasks (`cancel`: cancel then wait; otherwise wait) and answer how each task that
+# failed with nobody reading it failed.
+let async_finalize_scope_lost: { tracker: PromiseTracker, cancel: Bool } -> [AsyncError] = { tracker, cancel } ->
+  __native_async_finalize_scope_lost { tracker = tracker, cancel = cancel }
+
+# The lost failures of the cooperative boundary that just ended on this thread.
+let coop_take_lost: {} -> [AsyncError] = {} -> __native_coop_take_lost {}
+
+# Hand each lost failure to the performer's `on_lost_failure`, under the perform site's handlers.
+# Plain recursion: the callback may perform anything the site handles.
+let report_lost: { lost: [AsyncError], to: Option ({ err: AsyncError } -> {} <...>) } -> {} <...> = { lost, to } ->
+  match to is
+    None -> {}
+    Some { val = f } -> match lost is
+      [] -> {}
+      [x, ...rest] -> do
+        f { err = x }
+        report_lost { lost = rest, to = to }
 
 # initialize_scope / finalize_scope bracket the perform block: they track its tasks.
 ## A virtual thread per task: millions of cheap tasks. The usual choice.
@@ -449,9 +473,14 @@ impl Async for LoomAsync where {
 }
 
 ## `LoomAsync` running at most `max_concurrent` tasks at once (0 means no limit).
-impl Async for LoomAsyncWith { max_concurrent: Int } where {
+## `on_lost_failure`, when `Some`, is called at the end of the block with each task that failed
+## and that nobody read (`await`, `inspect`, …), under this perform site's handlers:
+##
+##   perform Console, LoomAsyncWith { max_concurrent = 0,
+##     on_lost_failure = Some { val = { err } -> println { msg = "a task failed unseen: $(err.to_dbg {})" } } } in …
+impl Async for LoomAsyncWith { max_concurrent: Int, on_lost_failure: Option ({ err: AsyncError } -> {} <...>) } where {
   initialize_scope = {} -> async_init_scope {},
-  finalize_scope = {} -> async_finalize_scope { tracker = scope },
+  finalize_scope = {} -> report_lost { lost = async_finalize_scope_lost { tracker = scope, cancel = True }, to = on_lost_failure },
   spawn = { f } ->
     __native_async_spawn_tracked {
       f = f,
@@ -476,10 +505,11 @@ impl Async for OSThreadAsync where {
   park_until = { predicate, ms } -> __native_async_park_until_deadline { predicate = predicate, ms = ms },
 }
 
-## `OSThreadAsync` on a pool of `pool_size` threads (0 means no limit).
-impl Async for OSThreadAsyncWith { pool_size: Int } where {
+## `OSThreadAsync` on a pool of `pool_size` threads (0 means no limit). `on_lost_failure` as for
+## `LoomAsyncWith`.
+impl Async for OSThreadAsyncWith { pool_size: Int, on_lost_failure: Option ({ err: AsyncError } -> {} <...>) } where {
   initialize_scope = {} -> async_init_scope_os {},
-  finalize_scope = {} -> async_finalize_scope_os { tracker = scope },
+  finalize_scope = {} -> report_lost { lost = async_finalize_scope_lost { tracker = scope, cancel = False }, to = on_lost_failure },
   spawn = { f } ->
     __native_async_spawn_tracked_os { f = f, pool_size = pool_size, tracker = scope },
   await = { p } -> __native_promise_await_result { p = p },
@@ -494,10 +524,12 @@ pub let run: { f: {} -> 'a <...> } -> Result 'a AsyncError <Async, ...> = { f } 
     let p = Async.spawn { f = f }
     await { p = p }
 
-## Spawn and detach (fire and forget).
-pub let go: { f: {} -> 'a <...> } -> {} <Async, ...> = { f } -> do
-  Async.spawn { f = f }
-  {}
+## Spawn and detach (fire and forget): the task runs unwatched on purpose, so nothing
+## reads how it ended. Writing `Async.spawn` as a statement instead warns (W0307).
+pub let go: { f: {} -> 'a <...> } -> {} <Async, ...> = { f } -> detach { p = Async.spawn { f = f } }
+
+# Let go of a task's promise on purpose: the one place a dropped Promise is meant.
+let detach: { p: Promise 'a } -> {} = { p } -> {}
 
 ## Wait for any of a list of promises to settle, returning the first
 ## non-cancelled outcome as `Result 'a AsyncError`. Losing siblings are

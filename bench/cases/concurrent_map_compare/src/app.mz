@@ -43,7 +43,7 @@ let sequential = { xs: [Int] } -> seq::fold {
 }
 
 ## par_map answers [Result 'b AsyncError], so the fold unwraps.
-let forked = { xs: [Int] } -> perform LoomAsyncWith { max_concurrent = 16 } in
+let forked = { xs: [Int] } -> perform LoomAsyncWith { max_concurrent = 16, on_lost_failure = None } in
   seq::fold {
     xs = par_map { xs = xs, f = { x } -> work { x = x } },
     init = 0,
@@ -89,7 +89,7 @@ let io_sequential = { xs: [Int] } -> seq::fold {
   f = { acc, x } -> acc + x,
 }
 
-let io_forked = { xs: [Int] } -> perform LoomAsyncWith { max_concurrent = 16 } in
+let io_forked = { xs: [Int] } -> perform LoomAsyncWith { max_concurrent = 16, on_lost_failure = None } in
   seq::fold {
     xs = par_map { xs = xs, f = { x } -> io_work { x = x } },
     init = 0,
