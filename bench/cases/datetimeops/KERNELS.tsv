@@ -1,0 +1,59 @@
+1	abs_duration	{ d: Duration } -> Duration
+2	add	{ i: Instant, d: Duration } -> Instant
+3	add_days	{ i: Instant, n: Int } -> Instant
+4	add_duration	{ a: Duration, b: Duration } -> Duration
+5	add_hours	{ i: Instant, n: Int } -> Instant
+6	add_millis	{ i: Instant, n: Int } -> Instant
+7	add_minutes	{ i: Instant, n: Int } -> Instant
+8	add_seconds	{ i: Instant, n: Int } -> Instant
+9	after	{ a: Instant, b: Instant } -> Bool
+10	before	{ a: Instant, b: Instant } -> Bool
+11	day	{ i: Instant, z: Zone } -> Int
+12	days_in_month	{ year: Int, month: Int } -> Int
+13	diff	{ s: Instant, e: Instant } -> Duration
+14	diff_millis	{ s: Instant, e: Instant } -> Int
+15	diff_nanos	{ s: Instant, e: Instant } -> Int
+16	diff_seconds	{ s: Instant, e: Instant } -> Int
+17	duration_days	{ n: Int } -> Duration
+18	duration_decode	{ s: Str } -> Result Duration Str
+19	duration_encode	{ d: Duration } -> Str
+20	duration_hours	{ n: Int } -> Duration
+21	duration_millis	{ n: Int } -> Duration
+22	duration_minutes	{ n: Int } -> Duration
+23	duration_nanos	{ n: Int } -> Duration
+24	duration_seconds	{ n: Int } -> Duration
+25	duration_to_millis	{ d: Duration } -> Int
+26	duration_to_nanos	{ d: Duration } -> Int
+27	duration_to_seconds	{ d: Duration } -> Int
+28	duration_zero	{} -> Duration
+29	epoch	{} -> Instant
+30	format	{ i: Instant, p: Str, z: Zone } -> Str
+31	format_date	{ i: Instant, z: Zone } -> Str
+32	format_datetime	{ i: Instant, z: Zone } -> Str
+33	format_iso8601	{ i: Instant } -> Str
+34	format_time	{ i: Instant, z: Zone } -> Str
+35	hour	{ i: Instant, z: Zone } -> Int
+36	instant_decode	{ s: Str } -> Result Instant Str
+37	instant_encode	{ i: Instant } -> Str
+38	instant_from_millis	{ n: Int } -> Instant
+39	instant_from_seconds	{ s: Int, n: Int } -> Instant
+40	instant_nano_of_second	{ i: Instant } -> Int
+41	instant_to_millis	{ i: Instant } -> Int
+42	instant_to_seconds	{ i: Instant } -> Int
+43	is_leap_year	{ year: Int } -> Bool
+44	is_negative_duration	{ d: Duration } -> Bool
+45	minute	{ i: Instant, z: Zone } -> Int
+46	month	{ i: Instant, z: Zone } -> Int
+47	nanos	{ i: Instant, z: Zone } -> Int
+48	negate_duration	{ d: Duration } -> Duration
+49	parse	{ s: Str, p: Str, z: Zone } -> Result Instant Str
+50	second	{ i: Instant, z: Zone } -> Int
+51	sub_duration	{ a: Duration, b: Duration } -> Duration
+52	sub_duration_from_instant	{ i: Instant, d: Duration } -> Instant
+53	utc	{} -> Zone
+54	year	{ i: Instant, z: Zone } -> Int
+55	zone_decode	{ s: Str } -> Result Zone Str
+56	zone_encode	{ z: Zone } -> Str
+57	zone_id	{ z: Zone } -> Str
+58	zone_of	{ id: Str } -> Result Zone Str
+59	zone_offset_at	{ z: Zone, at: Instant } -> Duration

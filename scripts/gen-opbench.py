@@ -90,6 +90,9 @@ def is_tvar(t): return re.fullmatch(r"'\w+", t) is not None
 
 def callback(fields, ret):
     names = [n for n, _ in fields]
+    # A callback over an ERROR ('e is built as a Str) returns its size: an Int, like every other tvar.
+    if len(fields) == 1 and fields[0][1].strip() == "'e" and is_tvar(ret):
+        return '{ ' + names[0] + ' } -> str::size { s = ' + names[0] + ' }'
     if any(not (is_tvar(t) or t in ('Int',)) for _, t in fields):
         raise Skip('callback parameter type ' + ', '.join(t for _, t in fields))
     head = '{ ' + ', '.join(names) + ' } -> '
@@ -105,6 +108,33 @@ def callback(fields, ret):
 
 INT_BY_NAME = {'i': 'n / 2', 'j': 'n / 4', 'k': '2', 'n': 'n / 2', 'size': '4',
                'start': '1', 'end': 'n / 2', 'step': '2', 'count': 'n / 2', 'index': 'n / 2'}
+
+def scalar_of(t, first):
+    """An expression building a value of type `t` from the element `x` (first = the first
+    argument of that type, so it varies with x; later ones are fixed), or None."""
+    t = t.strip()
+    if t.startswith('(') and t.endswith(')'): t = t[1:-1].strip()
+    if t == 'Int': return 'x' if first else '3'
+    if t == 'Float': return 'float::from_int { n = x }' if first else '1.5'
+    if t == 'Str': return 'int::to_str { n = x }' if first else '"e"'
+    if t == 'Bool': return 'x % 2 == 0' if first else 'x % 3 == 0'
+    if t == 'Frac': return ('frac::make { numerator = x + 1, denominator = 7 }' if first
+                            else 'frac::make { numerator = 3, denominator = 5 }')
+    if t == "'e": return '"e"'
+    if is_tvar(t): return 'x' if first else '3'
+    if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
+    if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
+    if t == 'Zone': return 'datetime::utc {}'
+    m = re.fullmatch(r"Option (.+)", t)
+    if m:
+        inner = scalar_of(m.group(1), first)
+        return None if inner is None else f'if x % 2 == 0 then Some {{ val = {inner} }} else None'
+    m = re.fullmatch(r"Result (\S+|\(.+\)) (\S+)", t)
+    if m:
+        inner = scalar_of(m.group(1), first); err = scalar_of(m.group(2), False)
+        if inner is None or err is None: return None
+        return f'if x % 2 == 0 then Ok {{ val = {inner} }} else Err {{ error = {err} }}'
+    return None
 
 def arg_for(name, ty, prep):
     ty = ty.strip()
@@ -168,6 +198,10 @@ def consume(ret):
     m = re.match(r"\{ (\w+): \[", ret)          # a record whose first field is a sequence
     if m: return 'seq::size { xs = r.%s }' % m.group(1)
     if ret.startswith('Option'): return 'if option::is_some { opt = r } then 1 else 0'
+    if ret.startswith('Result'): return 'if result::is_ok { result = r } then 1 else 0'
+    if ret == 'Instant': return 'datetime::instant_to_millis { i = r }'
+    if ret == 'Duration': return 'datetime::duration_to_nanos { d = r }'
+    if ret == 'Zone': return '0'
     if ret == 'Float': return 'if r > 0.0 then 1 else 0'
     if is_tvar(ret): return 'r'
     if re.fullmatch(r"\{ ?\}", ret) or ret == 'Unit': return '0'
@@ -228,6 +262,8 @@ use std::str
 use std::float
 use std::frac
 use std::option
+use std::result
+use std::datetime
 
 let time_it = { f } -> perform SystemTime in do
   let t0 = monotonic {}
@@ -288,19 +324,15 @@ def main():
             # SCALAR MODE: when every argument is a scalar, one call per ELEMENT — the kernel
             # folds over 0..n, the first Int argument is the element (the first Float / Str
             # is made from it), so the call cannot be hoisted and the row is ps per CALL.
-            scalar = bool(fields) and all(ty.strip() in ('Int', 'Float', 'Bool', 'Str', 'Frac') for _, ty in fields)
+            # Every argument is a value built from the element (scalar_of) or a callback.
+            scalar = bool(fields) and all(scalar_of(ty, True) is not None or split_fn(ty) is not None
+                                          for _, ty in fields)
             parts, used = [], set()
             for fname, ty in fields:
                 t = ty.strip()
-                if scalar and t not in used and t in ('Int', 'Float', 'Str', 'Bool', 'Frac'):
+                if scalar and scalar_of(t, True) is not None:
+                    parts.append(f'{fname} = ' + scalar_of(t, t not in used))
                     used.add(t)
-                    parts.append(f'{fname} = ' + {'Int': 'x', 'Float': 'float::from_int { n = x }',
-                                                   'Str': 'int::to_str { n = x }', 'Bool': 'x % 2 == 0',
-                                                   'Frac': 'frac::make { numerator = x + 1, denominator = 7 }'}[t])
-                elif scalar and t == 'Bool':
-                    parts.append(f'{fname} = x % 3 == 0')
-                elif scalar and t == 'Frac':
-                    parts.append(f'{fname} = frac::make {{ numerator = 3, denominator = 5 }}')
                 else:
                     parts.append(f'{fname} = {arg_for(fname, ty, prep)}')
             scalar = scalar and bool(used)

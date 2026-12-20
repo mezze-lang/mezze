@@ -192,3 +192,18 @@ By declaration 182 of 362 scalar-ABI natives have no typed shape. Run over every
 list repeat 20 -> 11, float to_int 14.2 -> 10.0, int to_nat 12.6 -> 9.8, int from_str
 28.5 -> 25.8; list append neutral (the rebuild is the cost). Re-run the census on every new
 sweep case.
+
+## option, result, datetime — 2026-12-20 (scalar mode, generalised)
+
+The generator builds every argument from the element by type (`scalar_of`): `Option` / `Result`
+alternate `Some`/`None` and `Ok`/`Err`, `Instant` / `Duration` come from millis, `Zone` is UTC,
+callbacks sit beside them. 83 operations; rows include ~600-700 ps of harness.
+
+- option / result combinators: 1.8-8.8 ns a call (`option::zip` 8.8, `result::flatten` 6.9).
+- datetime: the decoders and `zone_of` read ~3 us — the INVALID-input path, a `java.time` parse
+  exception with its message, which is what Java pays too. Formatting 89-142 ns.
+- The core Instant / Duration ops were 25-35 ns: the census found 30 datetime natives called per
+  element through the generic boxed call. 24 got typed shapes (boundaried entry points,
+  `MEZZE_NO_TYPED_DT=1` = A side): after 22.1 -> 10.7 ns, duration_millis 14.3 -> 6.1,
+  add_seconds 24.2 -> 15.7, instant_to_millis 13.4 -> 9.3, add_duration 24.3 -> 18.8,
+  diff_nanos 26.3 -> 20.4, add 26.5 -> 22.1, day 34.9 -> 28.2.

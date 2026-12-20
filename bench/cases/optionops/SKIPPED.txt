@@ -1,0 +1,4 @@
+flat_map	callback {val} -> Option 'b
+fold	callback {} -> 'b
+if_none	callback {} -> {}
+if_some	callback {val} -> {}

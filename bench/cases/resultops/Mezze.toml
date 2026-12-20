@@ -1,0 +1,12 @@
+[package]
+name = "resultops"
+version = "0.1.0"
+
+[[app]]
+name = "resultops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

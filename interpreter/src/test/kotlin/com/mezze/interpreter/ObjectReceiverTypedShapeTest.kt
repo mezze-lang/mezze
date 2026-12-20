@@ -290,4 +290,33 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOO("__native_int_from_string"))
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_list_cons"))
     }
+
+    /** The Instant / Duration core the census found on the generic call (2026-12-20). */
+    @Test
+    fun `the datetime core is on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_instant_from_millis"), "instant_from_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_millis"), "instant_to_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_seconds"), "instant_to_seconds")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_nano_of_second"), "instant_nano_of_second")
+        assertNotNull(TypedNativeHandlers.lookupLLO("__native_instant_from_seconds_nanos"), "instant_from_seconds_nanos")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_add"), "instant_add")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_sub_duration"), "instant_sub_duration")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_diff"), "instant_diff")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_instant_after"), "instant_after")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_instant_before"), "instant_before")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_nanos"), "duration_from_nanos")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_millis"), "duration_from_millis")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_seconds"), "duration_from_seconds")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_minutes"), "duration_from_minutes")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_hours"), "duration_from_hours")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_days"), "duration_from_days")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_nanos"), "duration_to_nanos")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_millis"), "duration_to_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_seconds"), "duration_to_seconds")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_duration_is_negative"), "duration_is_negative")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_duration_abs"), "duration_abs")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_duration_negate"), "duration_negate")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_add"), "duration_add")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_sub"), "duration_sub")
+    }
 }

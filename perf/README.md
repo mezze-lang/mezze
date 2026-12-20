@@ -35,10 +35,10 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [datetime](core/datetime.md) | 66 | 18 | 13 | 27% |
-| [option](core/option.md) | 16 | 2 | 0 | 12% |
-| [result](core/result.md) | 16 | 1 | 0 | 6% |
-| **subtotal** | **98** | **21** | **13** | **21%** |
+| [datetime](core/datetime.md) | 66 | 60 | 53 | 91% |
+| [option](core/option.md) | 16 | 12 | 12 | 75% |
+| [result](core/result.md) | 16 | 12 | 12 | 75% |
+| **subtotal** | **98** | **84** | **77** | **86%** |
 
 ## Numbers and math
 
@@ -148,10 +148,10 @@ drift from the code.
 | Data structures | 631 | 582 | 480 | 92% |
 | Effects | 566 | 9 | 8 | 2% |
 | Numbers and math | 102 | 55 | 54 | 54% |
-| Core types | 98 | 21 | 13 | 21% |
+| Core types | 98 | 84 | 77 | 86% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **671** | **559** | **46%** |
+| **TOTAL** | **1474** | **734** | **623** | **50%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

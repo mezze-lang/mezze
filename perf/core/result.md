@@ -4,27 +4,48 @@
 
 # result
 
-`std::result` · 16 operations · 1 with a bench row · 0 with a number
+`std::result` · 16 operations · 12 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `flat_map` | **UNMEASURED** | | | | |
-| `flatten` | **UNMEASURED** | | | | |
-| `fold` | **UNMEASURED** | | | | |
-| `from_option` | **UNMEASURED** | | | | |
-| `get_or` | — | | | | called in asyncsurface, contloop, contsurface, polyglot_python_shared, no number |
+| `flatten` | 6 854 | 20000 | 0 | — | resultops:1 |
+| `fold` | 2 085 | 20000 | 0 | — | resultops:2 |
+| `from_option` | 4 128 | 20000 | 0 | — | resultops:3 |
+| `get_or` | 1 815 | 20000 | 0 | — | resultops:4 |
 | `if_err` | **UNMEASURED** | | | | |
 | `if_ok` | **UNMEASURED** | | | | |
-| `is_err` | **UNMEASURED** | | | | |
-| `is_ok` | **UNMEASURED** | | | | |
-| `map` | **UNMEASURED** | | | | |
-| `map2` | **UNMEASURED** | | | | |
-| `map_err` | **UNMEASURED** | | | | |
+| `is_err` | 2 984 | 20000 | 0 | — | resultops:5 |
+| `is_ok` | 3 125 | 20000 | 0 | — | resultops:6 |
+| `map` | 3 609 | 20000 | 0 | — | resultops:7 |
+| `map2` | 4 250 | 20000 | 0 | — | resultops:8 |
+| `map_err` | 3 696 | 20000 | 0 | — | resultops:9 |
 | `or_else` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_option` | **UNMEASURED** | | | | |
-| `zip` | **UNMEASURED** | | | | |
+| `to_list` | 4 310 | 20000 | 0 | — | resultops:10 |
+| `to_option` | 4 617 | 20000 | 0 | — | resultops:11 |
+| `zip` | 4 637 | 20000 | 0 | — | resultops:12 |
 
-## Unmeasured (15 of 16)
+## Unmeasured (4 of 16)
 
-`flat_map`, `flatten`, `fold`, `from_option`, `if_err`, `if_ok`, `is_err`, `is_ok`, `map`, `map2`, `map_err`, `or_else`, `to_list`, `to_option`, `zip`
+`flat_map`, `if_err`, `if_ok`, `or_else`
+
+## Rows that bind to no declared op (12)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `result::flatten_200` | 6 576 | resultops:1 |
+| `result::fold_200` | 2 100 | resultops:2 |
+| `result::from_option_200` | 3 464 | resultops:3 |
+| `result::get_or_200` | 1 681 | resultops:4 |
+| `result::is_err_200` | 2 598 | resultops:5 |
+| `result::is_ok_200` | 2 641 | resultops:6 |
+| `result::map2_200` | 3 916 | resultops:8 |
+| `result::map_200` | 3 283 | resultops:7 |
+| `result::map_err_200` | 3 292 | resultops:9 |
+| `result::to_list_200` | 3 993 | resultops:10 |
+| `result::to_option_200` | 4 162 | resultops:11 |
+| `result::zip_200` | 4 441 | resultops:12 |

@@ -1,0 +1,12 @@
+1	flatten	{ result: Result (Result 'a 'e) 'e } -> Result 'a 'e
+2	fold	{ result: Result 'a 'e, on_err: { error: 'e } -> 'b <...>, on_ok: { val: 'a } -> 'b <...> } -> 'b <...>
+3	from_option	{ opt: Option 'a, error: 'e } -> Result 'a 'e
+4	get_or	{ result: Result 'a 'e, def: 'a } -> 'a
+5	is_err	{ result: Result 'a 'e } -> Bool
+6	is_ok	{ result: Result 'a 'e } -> Bool
+7	map	{ result: Result 'a 'e, f: { val: 'a } -> 'b <...> } -> Result 'b 'e <...>
+8	map2	{ result_a: Result 'a 'e, result_b: Result 'b 'e, f: { a: 'a, b: 'b } -> 'c <...> } -> Result 'c 'e <...>
+9	map_err	{ result: Result 'a 'e, f: { error: 'e } -> 'f <...> } -> Result 'a 'f <...>
+10	to_list	{ result: Result 'a 'e } -> ['a]
+11	to_option	{ result: Result 'a 'e } -> Option 'a
+12	zip	{ a: Result 'a 'e, b: Result 'b 'e } -> Result { fst: 'a, snd: 'b } 'e
