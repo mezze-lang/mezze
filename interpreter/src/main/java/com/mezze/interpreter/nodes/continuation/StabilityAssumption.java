@@ -28,6 +28,26 @@ final class StabilityAssumption {
     /** Hand-out-then-invalidate cycles tolerated before giving up for good. */
     static final int CHURN_LIMIT = 8;
 
+    /**
+     * How many times a given-up effect may be FORGIVEN ({@link #recover}) before it stays on
+     * the churned tier for good.
+     *
+     * <p>WHY A CAP. Forgiveness after a quiet run assumes the churn is over. An effect whose
+     * handler is installed once per BATCH of operations — `perform SeededRandom in` around
+     * 20 000 draws, a handler per request in a server — runs quiet long enough to be forgiven
+     * (`RECOVERY_HITS`), then the next install churns it straight back: invalidate, deopt,
+     * recompile, every few batches, forever. MEASURED 2026-12-20 on a draw loop under a
+     * per-pass perform: 98 ns a draw, against 5.2 under one outer perform — 30 invalidations
+     * of `effect-stable-…` in 300 passes. An effect that re-churned after being forgiven this
+     * many times has shown it oscillates; it keeps the churned tier, which has no deopts.
+     *
+     * <p>Read from {@code -Dmezze.effectRecoveries} (default 3) so an A/B needs no rebuild.
+     */
+    static final int MAX_RECOVERIES = Integer.getInteger("mezze.effectRecoveries", 3);
+
+    /** Times this effect has been forgiven; survives {@link #recover}, cleared by {@link #reset}. */
+    private int recoveries;
+
     private final CyclicAssumption cyclic;
 
     /**
@@ -138,9 +158,22 @@ final class StabilityAssumption {
         }
     }
 
+    /**
+     * Forgive a given-up effect after a quiet run — unless it has already been forgiven
+     * {@link #MAX_RECOVERIES} times and churned back each time, in which case it stays on the
+     * churned tier (see {@link #MAX_RECOVERIES}).
+     */
+    synchronized void recover() {
+        if (!unstable || recoveries >= MAX_RECOVERIES) return;
+        int forgiven = recoveries + 1;
+        reset();
+        recoveries = forgiven;
+    }
+
     /** Start over, as if never churned. Invalidates first, so nothing still
      *  holding the current assumption can keep using it. */
     synchronized void reset() {
+        recoveries = 0;
         cyclic.invalidate();
         // Drop the churned tier, so the DSL re-specializes and re-asks get().
         recoveryGate.invalidate();

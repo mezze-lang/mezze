@@ -1,0 +1,7 @@
+1	acos	{ n: Float } -> Float
+2	asin	{ n: Float } -> Float
+3	atan	{ n: Float } -> Float
+4	atan2	{ y: Float, x: Float } -> Float
+5	cos	{ n: Float } -> Float
+6	sin	{ n: Float } -> Float
+7	tan	{ n: Float } -> Float

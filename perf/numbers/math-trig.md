@@ -4,25 +4,35 @@
 
 # trig
 
-`std::math::trig` · 14 operations · 0 with a bench row · 0 with a number
+`std::math::trig` · 14 operations · 7 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `acos` | **UNMEASURED** | | | | |
-| `asin` | **UNMEASURED** | | | | |
-| `atan` | **UNMEASURED** | | | | |
-| `atan2` | **UNMEASURED** | | | | |
-| `cos` | **UNMEASURED** | | | | |
+| `acos` | 1 524 | 20000 | 0 | — | trigops:1 |
+| `asin` | 1 517 | 20000 | 0 | — | trigops:2 |
+| `atan` | 4 294 | 20000 | 0 | — | trigops:3 |
+| `atan2` | 5 410 | 20000 | 0 | — | trigops:4 |
+| `cos` | 6 289 | 20000 | 0 | — | trigops:5 |
 | `cosh` | **UNMEASURED** | | | | |
 | `degrees_to_radians` | **UNMEASURED** | | | | |
 | `e` | **UNMEASURED** | | | | |
 | `pi` | **UNMEASURED** | | | | |
 | `radians_to_degrees` | **UNMEASURED** | | | | |
-| `sin` | **UNMEASURED** | | | | |
+| `sin` | 6 356 | 20000 | 0 | — | trigops:6 |
 | `sinh` | **UNMEASURED** | | | | |
-| `tan` | **UNMEASURED** | | | | |
+| `tan` | 13 930 | 20000 | 0 | — | trigops:7 |
 | `tanh` | **UNMEASURED** | | | | |
 
-## Unmeasured (14 of 14)
+## Unmeasured (7 of 14)
 
-`acos`, `asin`, `atan`, `atan2`, `cos`, `cosh`, `degrees_to_radians`, `e`, `pi`, `radians_to_degrees`, `sin`, `sinh`, `tan`, `tanh`
+`cosh`, `degrees_to_radians`, `e`, `pi`, `radians_to_degrees`, `sinh`, `tanh`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `trig::walk_floor_fold` | 56 | trigops:0 |

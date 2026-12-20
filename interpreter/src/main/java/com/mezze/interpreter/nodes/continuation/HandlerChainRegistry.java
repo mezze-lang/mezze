@@ -408,7 +408,7 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     private static void noteStableRun(com.mezze.language.typedast.Hash effectHash) {
         StabilityAssumption ea = EFFECT_ASSUMPTIONS.get(effectHash);
-        if (ea != null && ea.hasGivenUp()) ea.reset();
+        if (ea != null && ea.hasGivenUp()) ea.recover();
     }
 
     /** Whether this effect has churned past its limit. Tests only. */

@@ -1,0 +1,17 @@
+1	ceil	{ n: Float } -> Float
+2	exp	{ n: Float } -> Float
+3	floor	{ n: Float } -> Float
+4	is_finite	{ n: Float } -> Bool
+5	is_infinite	{ n: Float } -> Bool
+6	is_nan	{ n: Float } -> Bool
+7	ln	{ n: Float } -> Float
+8	log10	{ n: Float } -> Float
+9	max	{ l: 'a, r: 'a } with Ord 'a -> 'a
+10	min	{ l: 'a, r: 'a } with Ord 'a -> 'a
+11	pow	{ base: Float, exp: Float } -> Float
+12	pow_int	{ base: Int, exp: Int } -> Int
+13	pow_nat	{ base: Nat, exp: Nat } -> Nat
+14	round	{ n: Float } -> Float
+15	sign	{ n: Float } -> Float
+16	sign_int	{ n: Int } -> Int
+17	sqrt	{ n: Float } -> Float

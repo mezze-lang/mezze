@@ -4,33 +4,33 @@
 
 # core
 
-`std::math::core` · 19 operations · 0 with a bench row · 0 with a number
+`std::math::core` · 19 operations · 17 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `ceil` | **UNMEASURED** | | | | |
+| `ceil` | — | | | | called in coreops, no number |
 | `e` | **UNMEASURED** | | | | |
-| `exp` | **UNMEASURED** | | | | |
-| `floor` | **UNMEASURED** | | | | |
-| `is_finite` | **UNMEASURED** | | | | |
-| `is_infinite` | **UNMEASURED** | | | | |
-| `is_nan` | **UNMEASURED** | | | | |
-| `ln` | **UNMEASURED** | | | | |
-| `log10` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
+| `exp` | — | | | | called in coreops, no number |
+| `floor` | — | | | | called in coreops, no number |
+| `is_finite` | — | | | | called in coreops, no number |
+| `is_infinite` | — | | | | called in coreops, no number |
+| `is_nan` | — | | | | called in coreops, no number |
+| `ln` | — | | | | called in coreops, no number |
+| `log10` | — | | | | called in coreops, no number |
+| `max` | — | | | | called in coreops, no number |
+| `min` | — | | | | called in coreops, no number |
 | `pi` | **UNMEASURED** | | | | |
-| `pow` | **UNMEASURED** | | | | |
-| `pow_int` | **UNMEASURED** | | | | |
-| `pow_nat` | **UNMEASURED** | | | | |
-| `round` | **UNMEASURED** | | | | |
-| `sign` | **UNMEASURED** | | | | |
-| `sign_int` | **UNMEASURED** | | | | |
-| `sqrt` | **UNMEASURED** | | | | |
+| `pow` | — | | | | called in coreops, no number |
+| `pow_int` | — | | | | called in coreops, no number |
+| `pow_nat` | — | | | | called in coreops, no number |
+| `round` | — | | | | called in coreops, no number |
+| `sign` | — | | | | called in coreops, no number |
+| `sign_int` | — | | | | called in coreops, no number |
+| `sqrt` | — | | | | called in coreops, no number |
 
-## Unmeasured (19 of 19)
+## Unmeasured (2 of 19)
 
-`ceil`, `e`, `exp`, `floor`, `is_finite`, `is_infinite`, `is_nan`, `ln`, `log10`, `max`, `min`, `pi`, `pow`, `pow_int`, `pow_nat`, `round`, `sign`, `sign_int`, `sqrt`
+`e`, `pi`
 
 ## Rows that bind to no declared op (1)
 

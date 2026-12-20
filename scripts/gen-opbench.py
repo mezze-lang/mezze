@@ -160,6 +160,8 @@ PERFORMERS = {
     'semaphore': ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
     'waitgroup': ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
     'latch':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    # a fixed seed: every pass draws the same sequence
+    'random':    ('SeededRandom { seed = 42 }', 'use std::effects::random::{ SeededRandom }\n'),
 }
 CELLS_USED = set()
 

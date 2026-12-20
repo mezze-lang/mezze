@@ -4,34 +4,34 @@
 
 # random
 
-`std::effects::random` · 18 operations · 0 with a bench row · 2 with a number
+`std::effects::random` · 18 operations · 18 with a bench row · 18 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `bernoulli` | **UNMEASURED** | | | | |
-| `box_muller` | **UNMEASURED** | | | | |
-| `exponential` | **UNMEASURED** | | | | |
-| `exponential_cdf` | **UNMEASURED** | | | | |
-| `exponential_inverse` | **UNMEASURED** | | | | |
-| `exponential_pdf` | **UNMEASURED** | | | | |
-| `normal` | **UNMEASURED** | | | | |
-| `normal_cdf_approx` | **UNMEASURED** | | | | |
-| `normal_pdf` | **UNMEASURED** | | | | |
-| `random_boolean` | **UNMEASURED** | | | | |
-| `random_element` | **UNMEASURED** | | | | |
-| `random_float` | 3 664 |  |  | — | random_cost:4 |
-| `random_int` | 9 542 |  |  | — | random_cost:2 |
-| `random_nat` | **UNMEASURED** | | | | |
-| `random_range` | **UNMEASURED** | | | | |
-| `seed_random` | **UNMEASURED** | | | | |
-| `uniform` | **UNMEASURED** | | | | |
-| `uniform_transform` | **UNMEASURED** | | | | |
+| `bernoulli` | 121 347 | 20000 | 6 | — | randomops:1 |
+| `box_muller` | 6 883 | 20000 | 0 | — | randomops:2 |
+| `exponential` | 144 608 | 20000 | 7 | — | randomops:3 |
+| `exponential_cdf` | 5 839 | 20000 | 0 | — | randomops:4 |
+| `exponential_inverse` | 5 312 | 20000 | 0 | — | randomops:5 |
+| `exponential_pdf` | 6 738 | 20000 | 0 | — | randomops:6 |
+| `normal` | 299 469 | 20000 | 14 | — | randomops:7 |
+| `normal_cdf_approx` | 13 455 | 20000 | 0 | — | randomops:8 |
+| `normal_pdf` | 7 800 | 20000 | 0 | — | randomops:9 |
+| `random_boolean` | 92 935 | 20000 | 4 | — | randomops:10 |
+| `random_element` | 180 989 | 20000 | 9 | — | randomops:11 |
+| `random_float` | 123 439 | 20000 | 6 | — | randomops:12 |
+| `random_int` | 82 483 | 20000 | 4 | — | randomops:13 |
+| `random_nat` | 115 085 | 20000 | 5 | — | randomops:14 |
+| `random_range` | 113 667 | 20000 | 5 | — | randomops:15 |
+| `seed_random` | 129 531 | 20000 | 6 | — | randomops:16 |
+| `uniform` | 118 958 | 20000 | 5 | — | randomops:17 |
+| `uniform_transform` | 549 | 20000 | 0 | — | randomops:18 |
 
-## Unmeasured (18 of 18)
+## Unmeasured (0 of 18)
 
-`bernoulli`, `box_muller`, `exponential`, `exponential_cdf`, `exponential_inverse`, `exponential_pdf`, `normal`, `normal_cdf_approx`, `normal_pdf`, `random_boolean`, `random_element`, `random_float`, `random_int`, `random_nat`, `random_range`, `seed_random`, `uniform`, `uniform_transform`
+none
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (3)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -40,6 +40,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `random::random_int_1to1_no_draw` | 2 354 | random_cost:2 |
+| `random::random_int_capped_recovery` | 39 494 | randomops:13 |
 | `random::random_int_wide` | 4 463 | random_cost:3 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather

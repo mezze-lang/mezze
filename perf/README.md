@@ -45,13 +45,13 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [int](numbers/int.md) | 19 | 18 | 17 | 95% |
-| [core](numbers/math-core.md) | 19 | 0 | 0 | 0% |
+| [core](numbers/math-core.md) | 19 | 17 | 0 | 89% |
 | [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
-| [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
+| [trig](numbers/math-trig.md) | 14 | 7 | 7 | 50% |
 | [float](numbers/float.md) | 13 | 12 | 12 | 92% |
 | [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
 | [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
-| **subtotal** | **102** | **66** | **65** | **65%** |
+| **subtotal** | **102** | **90** | **72** | **88%** |
 
 ## Effects
 
@@ -64,7 +64,7 @@ was reverted.
 | [filesystem](effects/effects-filesystem.md) | 19 | 0 | 0 | 0% |
 | [parallel](effects/effects-parallel.md) | 19 | 9 | 0 | 47% |
 | [atom](effects/effects-async-atom.md) | 18 | 8 | 8 | 44% |
-| [random](effects/effects-random.md) | 18 | 0 | 2 | 0% |
+| [random](effects/effects-random.md) | 18 | 18 | 18 | 100% |
 | [net](effects/effects-net.md) | 15 | 0 | 0 | 0% |
 | [time](effects/effects-time.md) | 12 | 0 | 0 | 0% |
 | [semaphore](effects/effects-async-semaphore.md) | 11 | 8 | 5 | 73% |
@@ -89,7 +89,7 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **183** | **148** | **32%** |
+| **subtotal** | **566** | **201** | **164** | **36%** |
 
 ## Codecs
 
@@ -146,12 +146,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 593 | 493 | 94% |
-| Effects | 566 | 183 | 148 | 32% |
-| Numbers and math | 102 | 66 | 65 | 65% |
+| Effects | 566 | 201 | 164 | 36% |
+| Numbers and math | 102 | 90 | 72 | 88% |
 | Core types | 98 | 84 | 77 | 86% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **930** | **787** | **63%** |
+| **TOTAL** | **1474** | **972** | **810** | **66%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

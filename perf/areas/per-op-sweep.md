@@ -317,3 +317,16 @@ blocking ones still park through `TaskMachine.waitOnQueue` exactly as before. mu
 11.7 -> 3.8, channel try_send 23.1 -> 11.0, is_closed 9.7 -> 2.4 — now under Java's
 uncontended ReentrantLock (~15-20 ns lock+unlock).
 
+
+## math trig / core, random — and the effect churn oscillation — 2026-12-20
+
+trig and math core are at Java Math cost (sin/cos 6.3 ns, sqrt 1.8, floor 0.8, pow 9.3) with
+nothing on a generic call. random drew 82-300 ns a call — against 3.6-4.4 in
+`bench/cases/random_cost`. The difference is the shape: one `perform SeededRandom` per pass of
+20 000 draws instead of one around the whole program (same loop: 98 ns against 5.2). The trace
+showed `effect-stable-…` invalidated every few passes: an effect that churned past
+`CHURN_LIMIT` is FORGIVEN after 65 536 quiet lookups and the next per-batch install churns it
+straight back — invalidate, deopt, recompile, forever. `StabilityAssumption.MAX_RECOVERIES` (3)
+stops forgiving an effect that keeps doing that: 98 -> 40 ns. The remaining 40 is the churned
+dispatch tier itself, 8x the stable one — the next lever (a handler installed per request in a
+server is this shape).
