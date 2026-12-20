@@ -162,7 +162,18 @@ Int and Float arithmetic, comparisons and Bool operations are free; `int::to_str
 
 **`frac` is the outlier: 33-88 ns a call.** `frac::from_int` — one long in, one record out — is
 19 ns. Every `Frac` is a `{numerator, denominator}` record with BOXED fields (a record, an
-`Object[]` and two `Long`s per fraction), made behind `@TruffleBoundary` in `FracNatives`, so
-it can never be scalar-replaced. The lever, measured but not built: a long-storage shape for
-`Frac` and the small fraction natives without a boundary. Also open: `float::to_int` ~10 ns
+`Object[]` and two `Long`s per fraction), made behind `@TruffleBoundary` in `FracNatives`.
+
+**Fixed 2026-12-20 — the cost was the CALL, not the boundary.** Taking `@TruffleBoundary` off
+the small `FracNatives` measured no gain (`from_int` 18.5 -> 52 ns; reverted). A JFR profile
+plus `MEZZE_TRACE_INLINING=1` showed the loop fully inlined and the time in
+`CallNativeScalar.doInvoke`: every scalar-ABI native WITHOUT a `TypedNativeHandlers` shape is a
+boundary over a `@Variadic Object[]` plus a `PositionalArgs`, with every argument boxed. New
+shapes `LO`, `LLO`, `OOO` and all 17 frac ops registered (to boundaried entry points):
+add 88 -> 44 ns, equals 74 -> 37, numerator 33 -> 15, to_float 33 -> 16, from_int 19 -> 11,
+make 51 -> 38. Java: add 21 ns, from_int 0.05 ns — the rest is the boundary call and the
+record allocated inside it.
+
+**The general lever:** 182 of 362 scalar-ABI natives have no typed shape (by declaration;
+inline bypasses and wrappers that never reach the native make the live number smaller). Also open: `float::to_int` ~10 ns
 and `float::clamp` ~8 ns for what should be a cast and two compares.

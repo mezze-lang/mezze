@@ -2940,3 +2940,10 @@ bool	implies_200	1349	360000	200	boolops:3	2026-12-20
 bool	not_200	687	2160000	200	boolops:4	2026-12-20
 bool	or_200	1251	360000	200	boolops:5	2026-12-20
 bool	xor_200	1370	360000	200	boolops:7	2026-12-20
+frac	add_typed	43674	40	20000	fracops:2	2026-12-20
+frac	from_int_typed	10877	40	20000	fracops:7	2026-12-20
+frac	make_typed	37568	40	20000	fracops:10	2026-12-20
+frac	numerator_typed	15013	40	20000	fracops:13	2026-12-20
+frac	to_float_typed	15478	40	20000	fracops:16	2026-12-20
+frac	equals_typed	36619	40	20000	fracops:5	2026-12-20
+# frac typed rows: same-build A/B (MEZZE_NO_TYPED_FRAC=1) add 61 810, from_int 41 945, make 42 926, numerator 24 738, to_float 32 377, equals 39 574. Java bench/java Baseline k34 frac add 21 211, k35 from_int 50.

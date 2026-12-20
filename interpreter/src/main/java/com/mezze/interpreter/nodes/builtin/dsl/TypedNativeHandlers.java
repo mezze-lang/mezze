@@ -120,6 +120,24 @@ public final class TypedNativeHandlers {
         boolean invoke(Object a, Object b);
     }
 
+    /** (long) -> Object. A value built from one Int (`frac::from_int`). See {@link OL} for why a shape and not a flag. */
+    @FunctionalInterface
+    public interface LO {
+        Object invoke(long a);
+    }
+
+    /** (long, long) -> Object. A value built from two Ints (`frac::make`). See {@link OL}. */
+    @FunctionalInterface
+    public interface LLO {
+        Object invoke(long a, long b);
+    }
+
+    /** (Object, Object) -> Object. Binary ops on boxed values (`frac::add`). See {@link OL}. */
+    @FunctionalInterface
+    public interface OOO {
+        Object invoke(Object a, Object b);
+    }
+
     /** (long, long) -> long. */
     @FunctionalInterface
     public interface LLL {
@@ -205,6 +223,9 @@ public final class TypedNativeHandlers {
     private static final java.util.concurrent.ConcurrentHashMap<String, ODO> odo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, OBO> obo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, OOB> oob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LO> lo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LLO> llo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOO> ooo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LLL> lll = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LLLL> llll = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LL> ll = new java.util.concurrent.ConcurrentHashMap<>();
@@ -226,6 +247,9 @@ public final class TypedNativeHandlers {
     public static void registerODO(String name, ODO fn) { odo.put(name, fn); }
     public static void registerOBO(String name, OBO fn) { obo.put(name, fn); }
     public static void registerOOB(String name, OOB fn) { oob.put(name, fn); }
+    public static void registerLO(String name, LO fn) { lo.put(name, fn); }
+    public static void registerLLO(String name, LLO fn) { llo.put(name, fn); }
+    public static void registerOOO(String name, OOO fn) { ooo.put(name, fn); }
     public static void registerLLL(String name, LLL fn) { lll.put(name, fn); }
     public static void registerLLLL(String name, LLLL fn) { llll.put(name, fn); }
     public static void registerLL(String name, LL fn) { ll.put(name, fn); }
@@ -247,6 +271,9 @@ public final class TypedNativeHandlers {
     public static ODO lookupODO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return odo.get(name); }
     public static OBO lookupOBO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return obo.get(name); }
     public static OOB lookupOOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oob.get(name); }
+    public static LO lookupLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lo.get(name); }
+    public static LLO lookupLLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return llo.get(name); }
+    public static OOO lookupOOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ooo.get(name); }
     public static LLL lookupLLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lll.get(name); }
     public static LLLL lookupLLLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return llll.get(name); }
     public static LL lookupLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ll.get(name); }

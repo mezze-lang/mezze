@@ -264,4 +264,19 @@ class ObjectReceiverTypedShapeTest {
             ),
         )
     }
+
+    /** Every `Frac` op: off CallNativeScalar's boxed Object[] onto a typed shape (2026-12-20). */
+    @Test
+    fun `the frac family is on its typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupLLO("__native_make_frac"))
+        for (n in listOf("__native_int_to_frac", "__native_nat_to_frac")) assertNotNull(TypedNativeHandlers.lookupLO(n), n)
+        for (n in listOf("__native_frac_numerator", "__native_frac_denominator")) assertNotNull(TypedNativeHandlers.lookupOL(n), n)
+        for (n in listOf("__native_frac_add", "__native_frac_subtract", "__native_frac_multiply", "__native_frac_divide"))
+            assertNotNull(TypedNativeHandlers.lookupOOO(n), n)
+        for (n in listOf("__native_negate_frac", "__native_abs_frac", "__native_reduce_frac", "__native_frac_to_str"))
+            assertNotNull(TypedNativeHandlers.lookupOO(n), n)
+        for (n in listOf("__native_frac_equals", "__native_frac_less_than", "__native_frac_greater_than"))
+            assertNotNull(TypedNativeHandlers.lookupOOB(n), n)
+        assertNotNull(TypedNativeHandlers.lookupOD("__native_frac_to_float"))
+    }
 }

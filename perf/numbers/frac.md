@@ -31,7 +31,7 @@
 
 `from_nat`
 
-## Rows that bind to no declared op (20)
+## Rows that bind to no declared op (26)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -42,20 +42,26 @@ real; the name needs a home.
 | `frac::abs_200` | 47 442 | fracops:1 |
 | `frac::add_200` | 85 482 | fracops:2 |
 | `frac::add_record_abi` | 35 494 | surface:40 |
+| `frac::add_typed` | 43 674 | fracops:2 |
 | `frac::denominator_200` | 32 156 | fracops:3 |
 | `frac::divide_200` | 76 877 | fracops:4 |
 | `frac::equals_200` | 77 156 | fracops:5 |
+| `frac::equals_typed` | 36 619 | fracops:5 |
 | `frac::from_float_200` | 13 136 | fracops:6 |
 | `frac::from_int_200` | 18 476 | fracops:7 |
+| `frac::from_int_typed` | 10 877 | fracops:7 |
 | `frac::greater_than_200` | 67 890 | fracops:8 |
 | `frac::less_than_200` | 54 430 | fracops:9 |
 | `frac::make_200` | 35 041 | fracops:10 |
+| `frac::make_typed` | 37 568 | fracops:10 |
 | `frac::multiply_200` | 76 856 | fracops:11 |
 | `frac::negate_200` | 54 790 | fracops:12 |
 | `frac::numerator_200` | 29 608 | fracops:13 |
 | `frac::numerator_record_abi` | 8 746 | surface:39 |
+| `frac::numerator_typed` | 15 013 | fracops:13 |
 | `frac::reduce_200` | 46 929 | fracops:14 |
 | `frac::subtract_200` | 84 741 | fracops:15 |
 | `frac::to_float_200` | 33 026 | fracops:16 |
+| `frac::to_float_typed` | 15 478 | fracops:16 |
 | `frac::to_str_200` | 38 410 | fracops:17 |
 | `frac::walk_floor_fold` | 57 | fracops:0 |

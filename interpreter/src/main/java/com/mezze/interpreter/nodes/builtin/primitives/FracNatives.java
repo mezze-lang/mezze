@@ -217,6 +217,33 @@ public final class FracNatives {
         return n + "/" + d;
     }
 
+    // ==================== Typed-handler entry points ====================
+    // Registered by FracOps into TypedNativeHandlers (LO / LLO / OL / OO / OOO / OOB / OD), so a
+    // call is CallNativeXX -> one boundary call here, instead of CallNativeScalar packing a
+    // boxed Object[] and a PositionalArgs behind its own boundary. EACH stays a
+    // @TruffleBoundary: the typed ops are runtime-compiled, and the bodies (guest-error
+    // factories, String building) must stay out of the native-image blocklist closure.
+    // Measured 2026-12-20, `bench/cases/fracops` k7 (from_int then numerator): 18 891 ps a call
+    // where Java (bench/java Baseline k35) is 50; a boundary removal alone measured no gain.
+
+    @TruffleBoundary public static Object makeT(long n, long d) { return make(n, d); }
+    @TruffleBoundary public static Object fromIntT(long n) { return fromInt(n); }
+    @TruffleBoundary public static Object fromNatT(long n) { return fromNat(n); }
+    @TruffleBoundary public static long numeratorT(Object f) { return numerator((MezzeRecord) f); }
+    @TruffleBoundary public static long denominatorT(Object f) { return denominator((MezzeRecord) f); }
+    @TruffleBoundary public static Object addT(Object l, Object r) { return add((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static Object subtractT(Object l, Object r) { return subtract((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static Object multiplyT(Object l, Object r) { return multiply((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static Object divideT(Object l, Object r) { return divide((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static Object negateT(Object f) { return negate((MezzeRecord) f); }
+    @TruffleBoundary public static Object absT(Object f) { return abs((MezzeRecord) f); }
+    @TruffleBoundary public static Object reduceT(Object f) { return reduce((MezzeRecord) f); }
+    @TruffleBoundary public static boolean equalsT(Object l, Object r) { return equals((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static boolean lessThanT(Object l, Object r) { return lessThan((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static boolean greaterThanT(Object l, Object r) { return greaterThan((MezzeRecord) l, (MezzeRecord) r); }
+    @TruffleBoundary public static double toFloatT(Object f) { return toFloat((MezzeRecord) f); }
+    @TruffleBoundary public static Object toStrT(Object f) { return fracToString((MezzeRecord) f); }
+
     // ==================== Helper ====================
 
     private static long gcd(long a, long b) {

@@ -436,6 +436,30 @@ public final class Baseline {
         return t;
     }
 
+    // Frac, as FracNatives does it: sign-normalised, reduced by a long gcd on every make.
+    record Frac(long num, long den) {}
+    static long fgcd(long a, long b) { while (b != 0) { long t = b; b = a % b; a = t; } return a; }
+    static Frac fmake(long n, long d) {
+        if (d < 0) { n = -n; d = -d; }
+        long g = fgcd(Math.abs(n), d);
+        return new Frac(n / g, d / g);
+    }
+    static Frac fadd(Frac l, Frac r) { return fmake(l.num * r.den + r.num * l.den, l.den * r.den); }
+
+    /** fracops k2: numerator (add (make (x+1) 7) (make 3 5)), one per element. */
+    static long fracAdd(long n) {
+        long t = 0;
+        for (long x = 0; x < n; x++) t += fadd(fmake(x + 1, 7), fmake(3, 5)).num;
+        return t;
+    }
+
+    /** fracops k7: numerator (from_int x) — no gcd, a record in and out. */
+    static long fracFromInt(long n) {
+        long t = 0;
+        for (long x = 0; x < n; x++) t += new Frac(x, 1).num;
+        return t;
+    }
+
     public static void main(String[] args) {
         int k = args.length > 0 ? Integer.parseInt(args[0]) : 1;
         long n = args.length > 1 ? Long.parseLong(args[1]) : 200_000_000L;
@@ -476,7 +500,9 @@ public final class Baseline {
             case 31 -> { label = "31 par any (none) "; f = Baseline::parAny; }
             case 32 -> { label = "32 par reduce     "; f = Baseline::parReduce; }
             case 33 -> { label = "33 par join (2)   "; f = Baseline::parJoin; }
-            default -> { System.out.println("usage: Baseline <1-33> <n> [recDepth]"); return; }
+            case 34 -> { label = "34 frac add       "; f = Baseline::fracAdd; }
+            case 35 -> { label = "35 frac from_int  "; f = Baseline::fracFromInt; }
+            default -> { System.out.println("usage: Baseline <1-35> <n> [recDepth]"); return; }
         }
         long checksum = 0;
         for (int w = 0; w < 3; w++) checksum = f.applyAsLong(n);

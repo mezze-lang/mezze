@@ -3958,6 +3958,36 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * measurement, and no {@code @ForceQuickening} for the reason
      * given there.
      */
+    /** Typed fast path, (long) -> Object: `frac::from_int`. Same reasoning as {@link CallNativeOO}. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.LO.class)
+    public static final class CallNativeLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.LO handler, long a) {
+            return handler.invoke(a);
+        }
+    }
+
+    /** Typed fast path, (long, long) -> Object: `frac::make`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.LLO.class)
+    public static final class CallNativeLLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.LLO handler, long a, long b) {
+            return handler.invoke(a, b);
+        }
+    }
+
+    /** Typed fast path, (Object, Object) -> Object: `frac::add` and its siblings. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOO.class)
+    public static final class CallNativeOOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OOO handler, Object a, Object b) {
+            return handler.invoke(a, b);
+        }
+    }
+
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.OO.class)
     public static final class CallNativeOO {
