@@ -23,8 +23,8 @@
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | — | | | | called in collfold, fuseall, no number |
 | `from_iter` | — | | | | called in collfold, dequeops, listops, mapops, seqops, sorted_mapops, no number |
-| `from_keys` | 135 035 | 20000 | 6 | — | mapops:13 |
-| `from_list` | 108 497 | 20000 | 5 | — | mapops:14 |
+| `from_keys` | 80 021 | 20000 | 4 | — | mapops:13 |
+| `from_list` | 52 388 | 20000 | 2 | — | mapops:14 |
 | `get` | 34 | 20000 | 0 | — | mapops:15 |
 | `get_or` | 7 544 |  |  | 18.2x | mapsurface:16 |
 | `group_by_value` | 78 631 | 20000 | 3 | — | mapops:17 |
@@ -46,13 +46,13 @@
 | `of` | 55 922 | 20000 | 2 | — | mapops:33 |
 | `partition` | **UNMEASURED** | | | | |
 | `reduce` | **UNMEASURED** | | | | |
-| `reject_keys` | 105 617 | 20000 | 5 | — | mapops:34 |
+| `reject_keys` | 28 409 | 20000 | 1 | — | mapops:34 |
 | `remove` | 63 996 |  |  | 154.2x | mapsurface:15 |
 | `remove_all` | — | | | | called in mapops, no number |
 | `select_keys` | 74 071 | 20000 | 3 | — | mapops:37 |
 | `singleton` | — | | | | called in mapops, no number |
 | `size` | 415 |  |  | 1.0x | mapsurface:5 |
-| `sum_values` | 1 706 | 20000 | 0 | — | mapops:40 |
+| `sum_values` | 936 | 20000 | 0 | — | mapops:40 |
 | `symmetric_diff_maps` | 33 909 | 20000 | 1 | — | mapops:41 |
 | `to_list` | 15 024 | 20000 | 0 | — | mapops:42 |
 | `to_seq` | 10 456 | 20000 | 0 | — | mapops:43 |

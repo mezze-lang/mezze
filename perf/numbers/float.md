@@ -9,7 +9,7 @@
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `abs` | 887 | 20000 | 0 | — | floatops:1 |
-| `clamp` | 7 927 | 20000 | 0 | — | floatops:2 |
+| `clamp` | 553 | 20000 | 0 | — | floatops:2 |
 | `from_int` | 841 | 20000 | 0 | — | floatops:3 |
 | `from_nat` | **UNMEASURED** | | | | |
 | `from_str` | 41 802 | 20000 | 2 | — | floatops:4 |

@@ -8,24 +8,24 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `abs` | 47 061 | 20000 | 2 | — | fracops:1 |
-| `add` | 88 437 | 20000 | 4 | — | fracops:2 |
-| `denominator` | 33 674 | 20000 | 1 | — | fracops:3 |
-| `divide` | 82 030 | 20000 | 4 | — | fracops:4 |
-| `equals` | 74 013 | 20000 | 3 | — | fracops:5 |
-| `from_float` | 14 234 | 20000 | 0 | — | fracops:6 |
-| `from_int` | 18 891 | 20000 | 0 | — | fracops:7 |
+| `abs` | 23 403 | 20000 | 1 | — | fracops:1 |
+| `add` | 43 107 | 20000 | 2 | — | fracops:2 |
+| `denominator` | 15 302 | 20000 | 0 | — | fracops:3 |
+| `divide` | 39 332 | 20000 | 1 | — | fracops:4 |
+| `equals` | 29 027 | 20000 | 1 | — | fracops:5 |
+| `from_float` | 7 433 | 20000 | 0 | — | fracops:6 |
+| `from_int` | 8 099 | 20000 | 0 | — | fracops:7 |
 | `from_nat` | **UNMEASURED** | | | | |
-| `greater_than` | 70 162 | 20000 | 3 | — | fracops:8 |
-| `less_than` | 59 327 | 20000 | 2 | — | fracops:9 |
-| `make` | 50 722 | 20000 | 2 | — | fracops:10 |
-| `multiply` | 80 245 | 20000 | 4 | — | fracops:11 |
-| `negate` | 46 379 | 20000 | 2 | — | fracops:12 |
-| `numerator` | 33 343 | 20000 | 1 | — | fracops:13 |
-| `reduce` | 48 597 | 20000 | 2 | — | fracops:14 |
-| `subtract` | 82 662 | 20000 | 4 | — | fracops:15 |
-| `to_float` | 33 427 | 20000 | 1 | — | fracops:16 |
-| `to_str` | 40 088 | 20000 | 2 | — | fracops:17 |
+| `greater_than` | 29 958 | 20000 | 1 | — | fracops:8 |
+| `less_than` | 30 465 | 20000 | 1 | — | fracops:9 |
+| `make` | 30 634 | 20000 | 1 | — | fracops:10 |
+| `multiply` | 41 522 | 20000 | 2 | — | fracops:11 |
+| `negate` | 24 629 | 20000 | 1 | — | fracops:12 |
+| `numerator` | 12 032 | 20000 | 0 | — | fracops:13 |
+| `reduce` | 26 458 | 20000 | 1 | — | fracops:14 |
+| `subtract` | 41 909 | 20000 | 2 | — | fracops:15 |
+| `to_float` | 13 682 | 20000 | 0 | — | fracops:16 |
+| `to_str` | 24 192 | 20000 | 1 | — | fracops:17 |
 
 ## Unmeasured (1 of 18)
 

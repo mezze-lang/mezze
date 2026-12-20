@@ -41,7 +41,7 @@
 | `is_empty` | 788 |  |  | 1.8x | dequeabi:2 |
 | `last` | — | | | | called in dequeops, no number |
 | `map` | 1 491 | 20000 | 0 | — | dequeops:31 |
-| `max` | 10 272 | 20000 | 0 | — | dequeops:32 |
+| `max` | 7 819 | 20000 | 0 | — | dequeops:32 |
 | `max_by` | 17 612 | 20000 | 0 | — | dequeops:33 |
 | `min` | 7 026 | 20000 | 0 | — | dequeops:34 |
 | `min_by` | 16 339 | 20000 | 0 | — | dequeops:35 |
@@ -75,9 +75,9 @@
 | `to_list` | 4 735 | 20000 | 0 | — | dequeops:60 |
 | `to_map` | 54 341 | 20000 | 2 | — | dequeops:61 |
 | `to_seq` | 1 446 | 20000 | 0 | — | dequeops:62 |
-| `to_set` | 73 760 | 20000 | 3 | — | dequeops:63 |
+| `to_set` | 28 951 | 20000 | 1 | — | dequeops:63 |
 | `to_sorted_map` | 59 240 | 20000 | 2 | — | dequeops:64 |
-| `to_sorted_set` | 19 595 | 20000 | 0 | — | dequeops:65 |
+| `to_sorted_set` | 3 351 | 20000 | 0 | — | dequeops:65 |
 | `unique` | 20 283 | 20000 | 1 | — | dequeops:66 |
 | `zip` | 11 460 | 20000 | 0 | — | dequeops:67 |
 | `zip_with_index` | 16 383 | 20000 | 0 | — | dequeops:68 |

@@ -233,3 +233,14 @@ natops / charops finds NO native left on the generic call, harness included.
 through the generic `CallNativeScalar`.** The datetime re-sweep after its typed core moved 29 rows
 1.3-2.8x (e.g. add_seconds 31.5 -> 13.0 ns, abs_duration 23.6 -> 8.5). The last six (date/time
 encode/decode, zone_of) gained little (<= 10%): their own work dominates.
+
+## Re-sweep of the 15 older cases — 2026-12-20
+
+After B-23 and the typed batches: 452 converged rows, 43 moved > 1.3x faster (fracops 17;
+sorted_set symmetric_difference 54x, list is_sorted 20x, sorted_map map_values 15x, float clamp
+14x …), **no regression**. The ten apparently-slower rows were: REGIME (sub-µs rows committed
+at 43 200 reps against the re-sweep's 7 200 — a kernel's ps falls as reps rise), noise, or
+BIMODAL JIT outcomes — `deque::index_of` reads 2.5k or 4.8k per run, and a build of cd297a136
+(where the row was recorded) does the same (7/10 runs slow vs 9/10 now). The committed 2 575
+was a fast-mode run. OPEN: why native-HOF callback kernels (deque for_each / index_of,
+str to_camel_case) settle in one of two modes 1.5-1.9x apart.

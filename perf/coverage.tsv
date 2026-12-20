@@ -3206,3 +3206,34 @@ datetime	sub_duration	14344	200	20000	datetimeops:51	2026-12-20
 datetime	sub_duration_from_instant	14985	200	20000	datetimeops:52	2026-12-20
 datetime	year	24097	200	20000	datetimeops:54	2026-12-20
 # datetime codec typed (OO, MEZZE_NO_TYPED_DT A/B min of 3): duration_encode 39 072 -> 35 097, instant_encode 80 053 -> 76 592, duration_decode / zone_of (invalid input, ~2.6-2.9 us) within noise — the work dominates. After this the census over all 23 swept cases finds NO native called per element through CallNativeScalar.
+# RE-SWEEP 2026-12-20 of the 15 older cases (n=20000, run-opbench) after B-23 + the typed batches: rows that moved > 1.3x FASTER vs the committed RESULTS. No regression: the 10 apparently-slower rows were regime (committed at 43 200 reps vs 7 200), noise, or BIMODAL JIT outcomes present in the OLD build too (deque index_of 2.5k/4.8k: old cd297a136 7/10 runs slow, new 9/10).
+deque	max	7819	1200	20000	dequeops:32	2026-12-20
+deque	to_set	28951	200	20000	dequeops:63	2026-12-20
+deque	to_sorted_set	3351	1200	20000	dequeops:65	2026-12-20
+float	clamp	553	7200	20000	floatops:2	2026-12-20
+frac	abs	23403	200	20000	fracops:1	2026-12-20
+frac	add	43107	200	20000	fracops:2	2026-12-20
+frac	denominator	15302	200	20000	fracops:3	2026-12-20
+frac	divide	39332	200	20000	fracops:4	2026-12-20
+frac	equals	29027	200	20000	fracops:5	2026-12-20
+frac	from_float	7433	1200	20000	fracops:6	2026-12-20
+frac	from_int	8099	1200	20000	fracops:7	2026-12-20
+frac	greater_than	29958	200	20000	fracops:8	2026-12-20
+frac	less_than	30465	200	20000	fracops:9	2026-12-20
+frac	make	30634	200	20000	fracops:10	2026-12-20
+frac	multiply	41522	200	20000	fracops:11	2026-12-20
+frac	negate	24629	200	20000	fracops:12	2026-12-20
+frac	numerator	12032	1200	20000	fracops:13	2026-12-20
+frac	reduce	26458	200	20000	fracops:14	2026-12-20
+frac	subtract	41909	200	20000	fracops:15	2026-12-20
+frac	to_float	13682	1200	20000	fracops:16	2026-12-20
+frac	to_str	24192	200	20000	fracops:17	2026-12-20
+int	to_nat	7081	1200	20000	intops:17	2026-12-20
+list	is_sorted	13315	200	20000	listops:47	2026-12-20
+list	is_sorted_by	12732	1200	20000	listops:48	2026-12-20
+list	repeat	2361	1200	20000	listops:68	2026-12-20
+list	take_while	9	43200	20000	listops:85	2026-12-20
+map	from_keys	80021	200	20000	mapops:13	2026-12-20
+map	from_list	52388	200	20000	mapops:14	2026-12-20
+map	reject_keys	28409	200	20000	mapops:34	2026-12-20
+map	sum_values	936	7200	20000	mapops:40	2026-12-20

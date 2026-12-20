@@ -56,8 +56,8 @@
 | `init` | 7 593 | 20000 | 0 | — | listops:44 |
 | `intersperse` | 14 260 | 20000 | 0 | — | listops:45 |
 | `is_empty` | 470 |  |  | — | surface:31 |
-| `is_sorted` | 262 435 | 20000 | 13 | — | listops:47 |
-| `is_sorted_by` | 260 150 | 20000 | 13 | — | listops:48 |
+| `is_sorted` | 13 315 | 20000 | 0 | — | listops:47 |
+| `is_sorted_by` | 12 732 | 20000 | 0 | — | listops:48 |
 | `is_sorted_descending` | — | | | | called in listops, no number |
 | `last` | 1 151 | 20000 | 0 | — | listops:50 |
 | `last_index_of` | 6 113 | 20000 | 0 | — | listops:51 |
@@ -78,7 +78,7 @@
 | `push` | 1 183 | 20000 | 0 | — | listops:65 |
 | `range` | 3 415 | 20000 | 0 | — | listops:66 |
 | `reduce` | 1 225 | 20000 | 0 | — | listops:67 |
-| `repeat` | 3 574 | 20000 | 0 | — | listops:68 |
+| `repeat` | 2 361 | 20000 | 0 | — | listops:68 |
 | `reverse` | 7 604 | 20000 | 0 | — | listops:69 |
 | `rotate_left` | 9 435 | 20000 | 0 | — | listops:70 |
 | `rotate_right` | 9 143 | 20000 | 0 | — | listops:71 |
@@ -97,7 +97,7 @@
 | `sum_float` | 1 225 | 20000 | 0 | — | listops:82 |
 | `tail` | — | | | | called in listops, no number |
 | `take` | 578 | 20000 | 0 | — | listops:84 |
-| `take_while` | 27 | 20000 | 0 | — | listops:85 |
+| `take_while` | 9 | 20000 | 0 | — | listops:85 |
 | `to_deque` | 8 933 | 20000 | 0 | — | listops:86 |
 | `to_map` | 56 493 | 20000 | 2 | — | listops:87 |
 | `to_seq` | 7 112 | 20000 | 0 | — | listops:88 |

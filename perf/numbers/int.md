@@ -25,7 +25,7 @@
 | `pow` | — | | | | called in intops, no number |
 | `sign` | 760 | 20000 | 0 | — | intops:15 |
 | `subtract` | 762 | 20000 | 0 | — | intops:16 |
-| `to_nat` | 9 942 | 20000 | 0 | — | intops:17 |
+| `to_nat` | 7 081 | 20000 | 0 | — | intops:17 |
 | `to_str` | 7 671 | 20000 | 0 | — | intops:18 |
 
 ## Unmeasured (1 of 19)
