@@ -80,7 +80,9 @@ let hand_decode: { t: Json } -> Int = { t } -> match t is
     xs = xs,
     init = 0,
     f = { acc, x } -> match x is
-      JObject { fields = fs } -> acc + field_int { fields = fs, k = "id" }
+      JObject { fields = fs } -> match field_int { fields = fs, k = "id" } is
+        Ok { val } -> acc + val
+        Err { error } -> acc
       _ -> acc,
   }
   _ -> -1
