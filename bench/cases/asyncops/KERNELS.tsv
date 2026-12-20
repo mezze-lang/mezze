@@ -1,0 +1,11 @@
+1	await	{ p: Promise 'a } -> Result 'a AsyncError <Async>
+2	is_cancelled	{ p: Promise 'a } -> Bool
+3	is_done	{ p: Promise 'a } -> Bool
+4	is_failed	{ p: Promise 'a } -> Bool
+5	is_pending	{ p: Promise 'a } -> Bool
+6	promise_eq	{ l: Promise 'a, r: Promise 'a } -> Bool
+7	promise_neq	{ l: Promise 'a, r: Promise 'a } -> Bool
+8	promise_of	{ val: 'a } -> Promise 'a
+9	settled_result	{ p: Promise 'a } -> Result 'a AsyncError
+10	try_await	{ p: Promise 'a } -> Option 'a <Async>
+11	yield_now	{} -> {} <Async>

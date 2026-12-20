@@ -363,3 +363,12 @@ lookup per request.
 20 rows) and decode (`codec-decode`) now run at parity with the hand-written versions, same
 output asserted — the 15.5% W-P1 measured on encode is gone. `codec-decode` had bit-rotted on
 the `LocalDisk -> LocalFileSystem` rename and is fixed.
+
+## async core — 2026-12-20
+
+Generated with a SETTLED promise cell under LoomAsync: 11 of 78 ops (41 have an open effect row —
+spawn / run / scope, covered by the dedicated cases — and 10 need a CancellationToken). Every
+promise native was record-ABI; batch 6 (`ConcurrencyOps`, `AsyncNatives.*T`) typed them:
+promise_eq 14.4 -> 0.58 ns (identity compare, inline), await on a settled promise 15.8 -> 8.8,
+try_await 17.7 -> 9.3, is_* ~16 -> ~8, promise_of 16.7 -> 10.4. `yield_now` reads 559 ns —
+`Async.park` on Loom, the suspend area, parked by decision.

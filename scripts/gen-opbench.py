@@ -132,6 +132,8 @@ MUTCELLS = {
     'Semaphore': ('msem', None,      "semaphore::semaphore { permits = 1000000000 }"),
     'WaitGroup': ('mwg', None,       "waitgroup::wait_group {}"),
     'Latch':     ('mlatch', None,    "latch::latch { count = 1000000000 }"),
+    # a SETTLED promise: await / try_await / inspect return at once
+    'Promise':   ('mprom', None,     "async::promise_of { val = 7 }"),
 }
 
 # Ops that BLOCK (retry) on the state a per-element loop drives them into — an empty TMVar or
@@ -146,7 +148,9 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             # done below zero raises
             'waitgroup': {'done', 'wait_async'},
             # every await blocks while the count is above zero (and `ms = x` would sleep x ms)
-            'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'}}
+            'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'},
+            # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
+            'async': {'sleep', 'cancel'}}
 
 # Modules whose ops need a performer: every kernel's pass runs inside `perform <P> in`, with its
 # cells built there. module -> (performer, extra import)
@@ -162,6 +166,7 @@ PERFORMERS = {
     'latch':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
     # a fixed seed: every pass draws the same sequence
     'random':    ('SeededRandom { seed = 42 }', 'use std::effects::random::{ SeededRandom }\n'),
+    'async':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
 }
 CELLS_USED = set()
 

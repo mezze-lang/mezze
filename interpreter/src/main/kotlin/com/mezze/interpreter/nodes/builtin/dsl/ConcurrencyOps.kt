@@ -113,8 +113,29 @@ object ConcurrencyOps {
         listOf(Param("latch", SlotKind.OBJECT)), SlotKind.LONG,
     ) { a -> ConcurrencyNatives.latchGetCountT(a.obj(0)) }
 
+
+    // ── Batch 6 of the record-ABI census (2026-12-20): promises, and reference equality ──────
+    private val PROMISE_INSPECT = NativeOp("__native_promise_inspect", listOf(Param("p", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.promiseInspectT(a.obj(0)) }
+    private val PROMISE_AWAIT_RESULT = NativeOp("__native_promise_await_result", listOf(Param("p", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.promiseAwaitResultT(a.obj(0)) }
+    private val PROMISE_SUCCEED = NativeOp("__native_promise_succeed", listOf(Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.promiseSucceedT(a.obj(0)) }
+    private val REF_EQ = NativeOp("__native_ref_eq", listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { a -> a.obj(0) === a.obj(1) }
+    private val REF_NEQ = NativeOp("__native_ref_neq", listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { a -> a.obj(0) !== a.obj(1) }
+    // Reference identity: plain compares, no boundary.
+    private fun refEqT(l: Any, r: Any): Boolean = l === r
+    private fun refNeqT(l: Any, r: Any): Boolean = l !== r
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_CONC") == null) {
+        TypedNativeHandlers.registerOO("__native_promise_inspect", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseInspectT)
+        TypedNativeHandlers.registerOO("__native_promise_await_result", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseAwaitResultT)
+        TypedNativeHandlers.registerOO("__native_promise_succeed", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseSucceedT)
+        TypedNativeHandlers.registerOOB("__native_ref_eq", ::refEqT)
+        TypedNativeHandlers.registerOOB("__native_ref_neq", ::refNeqT)
         TypedNativeHandlers.registerZ("__native_channel_make", ConcurrencyNatives::channelMakeT)
         TypedNativeHandlers.registerLO("__native_channel_make_buffered", ConcurrencyNatives::channelMakeBufferedT)
         TypedNativeHandlers.registerOB("__native_channel_is_closed", ConcurrencyNatives::channelIsClosedT)

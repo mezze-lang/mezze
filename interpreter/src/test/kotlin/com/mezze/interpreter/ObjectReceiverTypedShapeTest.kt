@@ -419,4 +419,13 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOO("__native_latch_count_down"), "latch_count_down")
         assertNotNull(TypedNativeHandlers.lookupOL("__native_latch_get_count"), "latch_get_count")
     }
+
+    /** Batch 6 of the record-ABI census: promises and reference equality (2026-12-20). */
+    @Test
+    fun `the promise natives are on typed shapes`() {
+        for (n in listOf("promise_inspect", "promise_await_result", "promise_succeed"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_ref_eq"))
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_ref_neq"))
+    }
 }

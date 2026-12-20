@@ -1522,7 +1522,13 @@ public final class AsyncNatives {
      *  PromiseState 'a ADT value. Used by `Promise.inspect`. */
     @TruffleBoundary
     public static MezzeVariant promiseInspect(MezzeRecord args) {
-        MezzePromise p = getPromise(args, "p");
+        return promiseInspectT(getPromise(args, "p"));
+    }
+
+    /** promiseInspect with the promise passed directly (ConcurrencyOps typed shape; record-ABI census batch 6). */
+    @TruffleBoundary
+    public static MezzeVariant promiseInspectT(Object pObj) {
+        MezzePromise p = (MezzePromise) pObj;
         int state = p.snapshotState();
         // A task that ran into an op NOBODY has handled yet is marked COMPLETED
         // carrying the op, because that is how the effect reaches the awaiter:
@@ -1567,6 +1573,14 @@ public final class AsyncNatives {
     }
 
     /** Construct an already-Completed Promise. */
+    /** promiseSucceed with the value passed directly (record-ABI census batch 6). */
+    @TruffleBoundary
+    public static Object promiseSucceedT(Object val) {
+        MezzePromise p = new MezzePromise(null, null);
+        p.complete(val);
+        return p;
+    }
+
     @TruffleBoundary
     public static MezzePromise promiseSucceed(MezzeRecord args) {
         Object val = getFieldValue(args, "val");
@@ -1593,7 +1607,12 @@ public final class AsyncNatives {
      *  Saves ~150-300ns per completed-promise await vs the old path that
      *  crossed two boundaries and threw+caught for FAILED/CANCELLED. */
     public static Object promiseAwaitResult(MezzeRecord args) {
-        MezzePromise p = getPromise(args, "p");
+        return promiseAwaitResultT(getPromise(args, "p"));
+    }
+
+    /** promiseAwaitResult with the promise passed directly (ConcurrencyOps typed shape; record-ABI census batch 6). */
+    public static Object promiseAwaitResultT(Object pObj) {
+        MezzePromise p = (MezzePromise) pObj;
         if (p.isDone()) {
             return promiseAwaitResultDone(p);
         }

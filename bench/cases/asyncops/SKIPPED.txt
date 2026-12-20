@@ -1,0 +1,67 @@
+all	argument ps: [Promise 'a]
+and_then	open effect row
+cancel	blocks, retries or raises in a per-element loop
+cancel_default	argument token: CancellationToken
+cancel_token	argument token: CancellationToken
+check_cancelled	argument token: CancellationToken
+create_child	argument token: CancellationToken
+fold_concurrent_ordered	open effect row
+for_each_concurrent	open effect row
+get_reason	argument token: CancellationToken
+go	open effect row
+inspect	result PromiseState 'a
+is_token_cancelled	argument token: CancellationToken
+join	open effect row
+join3	open effect row
+join_on_failure	open effect row
+join_on_first	open effect row
+join_on_success	open effect row
+map_concurrent	open effect row
+map_ok	open effect row
+new	result CancellationToken
+on_cancel	argument token: CancellationToken
+on_cancellation	argument token: CancellationToken
+on_complete	open effect row
+par_filter	open effect row
+par_for_each	open effect row
+par_map	open effect row
+park	open effect row
+park_any	open effect row
+park_until	open effect row
+promise_failed	argument err: AsyncError
+promise_from	open effect row
+promise_id	result PromiseId
+race	open effect row
+recover	open effect row
+remove_callback	argument token: CancellationToken
+run	open effect row
+runq_at	argument q: RunQueue
+runq_first	argument q: RunQueue
+runq_last	argument q: RunQueue
+runq_len	argument q: RunQueue
+scope_cancel_all	open effect row
+scope_eq	argument l: Scope 'a
+scope_get_token	open effect row
+scope_is_cancelled	open effect row
+scope_join_until	open effect row
+scope_neq	argument l: Scope 'a
+scope_spawn	open effect row
+scoped	open effect row
+scoped_with	open effect row
+select	open effect row
+settle	open effect row
+sleep	blocks, retries or raises in a per-element loop
+spawn_task	open effect row
+task_id	argument t: Task
+throw_if_cancelled	argument token: CancellationToken
+token	result CancellationToken
+try_all	open effect row
+try_any	open effect row
+try_join	open effect row
+try_join3	open effect row
+try_par_filter	open effect row
+try_par_for_each	open effect row
+try_par_map	open effect row
+wait_on	callback {} -> Bool
+with_cancellation	open effect row
+with_timeout	open effect row
