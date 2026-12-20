@@ -4598,6 +4598,13 @@ public final class BytecodeCompiler {
                     b.endCallNativeOLOO();
                     return;
                 }
+                var typedOOOB = TypedNativeHandlers.lookupOOOB(name);
+                if (typedOOOB != null) {
+                    b.beginCallNativeOOOB(typedOOOB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOOB();
+                    return;
+                }
                 var typedDDDD = TypedNativeHandlers.lookupDDDD(name);
                 if (typedDDDD != null) {
                     b.beginCallNativeDDDD(typedDDDD);
@@ -4642,6 +4649,13 @@ public final class BytecodeCompiler {
                     b.beginCallNativeOOB(typedOOB);
                     for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
                     b.endCallNativeOOB();
+                    return;
+                }
+                var typedOLB = TypedNativeHandlers.lookupOLB(name);
+                if (typedOLB != null) {
+                    b.beginCallNativeOLB(typedOLB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLB();
                     return;
                 }
                 var typedOOL = TypedNativeHandlers.lookupOOL(name);

@@ -372,3 +372,10 @@ promise native was record-ABI; batch 6 (`ConcurrencyOps`, `AsyncNatives.*T`) typ
 promise_eq 14.4 -> 0.58 ns (identity compare, inline), await on a settled promise 15.8 -> 8.8,
 try_await 17.7 -> 9.3, is_* ~16 -> ~8, promise_of 16.7 -> 10.4. `yield_now` reads 559 ns —
 `Async.park` on Loom, the suspend area, parked by decision.
+
+**OOOB / OLB (2026-12-20).** Two more shapes for two census leftovers: atom compare_and_set
+20.3 -> 4.8 ns (lock-free retry loops), waitgroup wait_timeout 16.8 -> 3.9. Left on a generic
+path on purpose: collection Mut conversions (O(n) copy), bool_to_mut, atom reset / swap /
+swap_with (guest watchers need a call node), new_validated, remove_watch, mut_seq_sort_by,
+list_empty (fusion-guard name).
+

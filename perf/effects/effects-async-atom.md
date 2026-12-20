@@ -31,7 +31,7 @@
 
 `add_watch`, `add_watch_validated`, `compare_and_set_validated`, `deref_validated`, `get_and_swap`, `get_and_swap_validated`, `remove_watch_validated`, `reset_validated`, `swap_validated`, `swap_with_validated`
 
-## Rows that bind to no declared op (2)
+## Rows that bind to no declared op (3)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -40,6 +40,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `atom::atom_typed` | 7 770 | atomops:1 |
+| `atom::compare_and_set_typed` | 4 763 | atomops:3 |
 | `atom::deref_typed` | 2 832 | atomops:4 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather

@@ -3560,3 +3560,6 @@ async	promise_of_typed	10401	1200	20000	asyncops:8	2026-12-20
 async	settled_result_typed	12420	1200	20000	asyncops:9	2026-12-20
 async	try_await_typed	9267	1200	20000	asyncops:10	2026-12-20
 # async batch 6 (promise natives + ref_eq/neq scalar-ABI typed): promise_eq 14 367 -> 577, await 15 822 -> 8 837, try_await 17 691 -> 9 267, is_* ~15-16k -> ~7.8-8.4k, promise_of 16 650 -> 10 401, settled_result 19 559 -> 12 420.
+atom	compare_and_set_typed	4763	1200	20000	atomops:3	2026-12-20
+waitgroup	wait_timeout_typed	3904	1200	20000	waitgroupops:5	2026-12-20
+# new typed shapes OOOB / OLB: atom compare_and_set 20 271 -> 4 763, waitgroup wait_timeout 16 754 -> 3 904 (record path -> typed, min of 3).

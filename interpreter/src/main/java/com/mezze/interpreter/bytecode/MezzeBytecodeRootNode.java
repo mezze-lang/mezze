@@ -4095,6 +4095,26 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /** Typed fast path, (Object, Object, Object) -> boolean: `atom::compare_and_set`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOOB.class)
+    public static final class CallNativeOOOB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OOOB handler, Object a, Object b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, (Object, long) -> boolean: `waitgroup::wait_timeout`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLB.class)
+    public static final class CallNativeOLB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLB handler, Object a, long b) {
+            return handler.invoke(a, b);
+        }
+    }
+
     /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.DO.class)

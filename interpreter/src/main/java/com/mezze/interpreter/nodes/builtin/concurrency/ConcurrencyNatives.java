@@ -1805,10 +1805,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean atomCas(MezzeRecord args) {
-        MezzeAtom atom = getAtom(args, "atom");
-        Object expected = getField(args, "expected");
-        Object newVal = getField(args, "new");
-        return atom.compareAndSet(expected, newVal);
+        return atomCasT(getAtom(args, "atom"), getField(args, "expected"), getField(args, "new"));
+    }
+
+    /** atomCas with its operands passed directly (typed OOOB shape). */
+    @TruffleBoundary
+    public static boolean atomCasT(Object atom, Object expected, Object newVal) {
+        return ((MezzeAtom) atom).compareAndSet(expected, newVal);
     }
 
     @TruffleBoundary
@@ -1934,8 +1937,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean waitgroupWaitTimeout(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
-        long ms = getLong(args, "ms");
+        return waitgroupWaitTimeoutT(getWaitGroup(args, "wg"), getLong(args, "ms"));
+    }
+
+    /** waitgroupWaitTimeout with its operands passed directly (typed OLB shape). */
+    @TruffleBoundary
+    public static boolean waitgroupWaitTimeoutT(Object wgObj, long ms) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) return com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(wg.waitQueue, () -> wg.getCount() == 0, System.nanoTime() + Math.max(0L, ms) * 1_000_000L);
         // If count is already 0, return immediately without waiting
         if (wg.getCount() == 0) {

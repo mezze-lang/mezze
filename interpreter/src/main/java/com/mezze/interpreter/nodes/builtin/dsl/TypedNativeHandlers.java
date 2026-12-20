@@ -186,6 +186,18 @@ public final class TypedNativeHandlers {
         long invoke(Object a, Object b);
     }
 
+    /** (Object, Object, Object) -> boolean: `atom::compare_and_set`. See {@link OL}. */
+    @FunctionalInterface
+    public interface OOOB {
+        boolean invoke(Object a, Object b, Object c);
+    }
+
+    /** (Object, long) -> boolean: `waitgroup::wait_timeout`. See {@link OL}. */
+    @FunctionalInterface
+    public interface OLB {
+        boolean invoke(Object a, long b);
+    }
+
     /** (long, long) -> long. */
     @FunctionalInterface
     public interface LLL {
@@ -284,6 +296,8 @@ public final class TypedNativeHandlers {
     private static final java.util.concurrent.ConcurrentHashMap<String, OLOO> oloo_ = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, Z> z0 = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, OOL> ool = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOOB> ooob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLB> olb = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LO> lo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, DO> dob = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, DDDD> dddd = new java.util.concurrent.ConcurrentHashMap<>();
@@ -317,6 +331,8 @@ public final class TypedNativeHandlers {
     public static void registerOLOO(String name, OLOO fn) { oloo_.put(name, fn); }
     public static void registerZ(String name, Z fn) { z0.put(name, fn); }
     public static void registerOOL(String name, OOL fn) { ool.put(name, fn); }
+    public static void registerOOOB(String name, OOOB fn) { ooob.put(name, fn); }
+    public static void registerOLB(String name, OLB fn) { olb.put(name, fn); }
     public static void registerLO(String name, LO fn) { lo.put(name, fn); }
     public static void registerDO(String name, DO fn) { dob.put(name, fn); }
     public static void registerDDDD(String name, DDDD fn) { dddd.put(name, fn); }
@@ -350,6 +366,8 @@ public final class TypedNativeHandlers {
     public static OLOO lookupOLOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oloo_.get(name); }
     public static Z lookupZ(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return z0.get(name); }
     public static OOL lookupOOL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ool.get(name); }
+    public static OOOB lookupOOOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ooob.get(name); }
+    public static OLB lookupOLB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return olb.get(name); }
     public static LO lookupLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lo.get(name); }
     public static DO lookupDO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dob.get(name); }
     public static DDDD lookupDDDD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dddd.get(name); }

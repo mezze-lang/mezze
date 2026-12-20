@@ -129,8 +129,18 @@ object ConcurrencyOps {
     private fun refEqT(l: Any, r: Any): Boolean = l === r
     private fun refNeqT(l: Any, r: Any): Boolean = l !== r
 
+    // atom_cas (3 objects -> Bool) and waitgroup_wait_timeout ((O, L) -> Bool), with their shapes.
+    private val ATOM_CAS = NativeOp("__native_atom_cas",
+        listOf(Param("atom", SlotKind.OBJECT), Param("expected", SlotKind.OBJECT), Param("new", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.atomCasT(a.obj(0), a.obj(1), a.obj(2)) }
+    private val WAITGROUP_WAIT_TIMEOUT = NativeOp("__native_waitgroup_wait_timeout",
+        listOf(Param("wg", SlotKind.OBJECT), Param("ms", SlotKind.LONG)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.waitgroupWaitTimeoutT(a.obj(0), a.long(1)) }
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_CONC") == null) {
+        TypedNativeHandlers.registerOOOB("__native_atom_cas", ConcurrencyNatives::atomCasT)
+        TypedNativeHandlers.registerOLB("__native_waitgroup_wait_timeout", ConcurrencyNatives::waitgroupWaitTimeoutT)
         TypedNativeHandlers.registerOO("__native_promise_inspect", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseInspectT)
         TypedNativeHandlers.registerOO("__native_promise_await_result", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseAwaitResultT)
         TypedNativeHandlers.registerOO("__native_promise_succeed", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseSucceedT)
