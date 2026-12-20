@@ -122,6 +122,8 @@ def scalar_of(t, first):
                             else 'frac::make { numerator = 3, denominator = 5 }')
     if t == "'e": return '"e"'
     if is_tvar(t): return 'x' if first else '3'
+    if t == 'Nat': return ('option::get_or { opt = nat::from_int { n = x }, def = 0n }' if first else '3n')
+    if t == 'Char': return 'mkchar { code = 97 + x % 26 }' if first else 'mkchar { code = 98 }'
     if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
     if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
     if t == 'Zone': return 'datetime::utc {}'
@@ -199,6 +201,8 @@ def consume(ret):
     if m: return 'seq::size { xs = r.%s }' % m.group(1)
     if ret.startswith('Option'): return 'if option::is_some { opt = r } then 1 else 0'
     if ret.startswith('Result'): return 'if result::is_ok { result = r } then 1 else 0'
+    if ret == 'Nat': return 'nat::to_int { n = r }'
+    if ret == 'Char': return 'char::to_int { c = r }'
     if ret == 'Instant': return 'datetime::instant_to_millis { i = r }'
     if ret == 'Duration': return 'datetime::duration_to_nanos { d = r }'
     if ret == 'Zone': return '0'
@@ -262,6 +266,8 @@ use std::str
 use std::float
 use std::frac
 use std::option
+use std::nat
+use std::char
 use std::result
 use std::datetime
 
@@ -287,6 +293,11 @@ let thrice = { f } -> do
 
 let repeat = { f, k, acc } ->
   if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
 
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}

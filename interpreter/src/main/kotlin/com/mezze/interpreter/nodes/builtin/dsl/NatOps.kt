@@ -149,4 +149,15 @@ object NatOps {
         // (long) -> long: nat_to_int (nats stored as longs).
         TypedNativeHandlers.registerLL("__native_nat_to_int", NatNatives::toInt)
     }
+
+    // MEZZE_LOG_SCALAR_NATIVE census over `bench/cases/natops` (2026-12-20): the one Nat native
+    // still called per element through CallNativeScalar. MEZZE_NO_TYPED_NC=1 = the A side.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromIntT(n: Long): Any = NatNatives.fromInt(n)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
+        TypedNativeHandlers.registerLO("__native_nat_from_int", ::fromIntT)
+      }
+    }
 }

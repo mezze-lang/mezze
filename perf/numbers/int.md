@@ -32,7 +32,7 @@
 
 `from_nat`
 
-## Rows that bind to no declared op (20)
+## Rows that bind to no declared op (21)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -41,6 +41,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `int::abs_200` | 759 | intops:1 |
+| `int::abs_of_get_or` | 1 173 | natprobe:91 (scratchpad) |
 | `int::add_200` | 771 | intops:2 |
 | `int::clamp_200` | 683 | intops:3 |
 | `int::divide_200` | 975 | intops:4 |

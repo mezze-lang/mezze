@@ -27,9 +27,9 @@ was reverted.
 | [iter](datastructures/collections-iter.md) | 31 | 28 | 21 | 90% |
 | [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 28 | 18 | 97% |
 | [bytes](datastructures/collections-bytes.md) | 26 | 24 | 18 | 92% |
-| [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
+| [char](datastructures/char.md) | 14 | 14 | 14 | 100% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **582** | **480** | **92%** |
+| **subtotal** | **631** | **593** | **493** | **94%** |
 
 ## Core types
 
@@ -49,9 +49,9 @@ was reverted.
 | [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
 | [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
 | [float](numbers/float.md) | 13 | 12 | 12 | 92% |
-| [nat](numbers/nat.md) | 12 | 1 | 1 | 8% |
+| [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
 | [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
-| **subtotal** | **102** | **55** | **54** | **54%** |
+| **subtotal** | **102** | **66** | **65** | **65%** |
 
 ## Effects
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 582 | 480 | 92% |
+| Data structures | 631 | 593 | 493 | 94% |
 | Effects | 566 | 9 | 8 | 2% |
-| Numbers and math | 102 | 55 | 54 | 54% |
+| Numbers and math | 102 | 66 | 65 | 65% |
 | Core types | 98 | 84 | 77 | 86% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **734** | **623** | **50%** |
+| **TOTAL** | **1474** | **756** | **647** | **51%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

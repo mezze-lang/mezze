@@ -218,3 +218,13 @@ the same unboxed form forever. Each such op now has a replacing `doBoxed(Object�
 `int::abs(option::get_or …)` 249 -> 1.2 ns, a `match` payload into `nat::to_int` 422 -> 15 ns.
 `ForceQuickenedNativeOpsSettleTest` guards it. Lesson: a per-op row far above its neighbours
 with the same body is a mechanism failure — trace it before optimising the op.
+
+## nat, char — 2026-12-20
+
+There is no Char literal, so the generator emits a top-level `mkchar { code }`
+(`char::from_int`, its `None` arm never taken); a Nat is `option::get_or (nat::from_int x) 0n`.
+Before B-23 every op taking a `Nat` read 160-250 ns (the deopt cycle); after it ~30; with
+`nat_from_int` / `char_from_int` typed (`LO`, the only two hot generic natives the census found
+there) nat ops are 6.9-7.6 ns and char predicates 7.5-8 ns — most of which is building the
+argument (nat from_int alone 6.8 ns, char from_int 8.7). After this batch the census over
+natops / charops finds NO native left on the generic call, harness included.

@@ -3121,3 +3121,57 @@ datetime	instant_to_millis_typed	9343	40	20000	datetimeops:41	2026-12-20
 int	abs_of_get_or	1173	40	20000	natprobe:91 (scratchpad)	2026-12-20
 nat	to_int_of_match_payload	15414	40	20000	natprobe:93 (scratchpad)	2026-12-20
 # B-23 deopt cycle (boxed operand into a force-quickened typed native), before the fix: abs_of_get_or 249 355, to_int_of_match_payload 422 071, natops to_int 224 106 / is_zero 242 096 / clamp 194 861 -> after 31 765 / 34 286 / 36 044.
+# NAT / CHAR SWEEPS 2026-12-20 (generated, scalar mode; AFTER B-23 and typed nat/char from_int. Rows include ~600-700 ps harness AND the argument construction: a Nat is option::get_or (nat::from_int x) 0n, a Char is mkchar (char::from_int, no Char literal) — nat from_int alone 6 811, char from_int 8 675.)
+nat	clamp	7196	1200	20000	natops:1	2026-12-20
+nat	from_float	16576	200	20000	natops:2	2026-12-20
+nat	from_int	6811	1200	20000	natops:3	2026-12-20
+nat	from_str	24764	200	20000	natops:4	2026-12-20
+nat	is_even	7579	1200	20000	natops:5	2026-12-20
+nat	is_odd	7154	1200	20000	natops:6	2026-12-20
+nat	is_zero	7424	1200	20000	natops:7	2026-12-20
+nat	max	7580	1200	20000	natops:8	2026-12-20
+nat	min	6938	1200	20000	natops:9	2026-12-20
+nat	subtract_to_int	7005	1200	20000	natops:10	2026-12-20
+nat	to_int	7384	1200	20000	natops:11	2026-12-20
+nat	to_str	13919	200	20000	natops:12	2026-12-20
+nat	clamp_200	6953	360000	200	natops:1	2026-12-20
+nat	from_float_200	14238	60000	200	natops:2	2026-12-20
+nat	from_int_200	6634	360000	200	natops:3	2026-12-20
+nat	from_str_200	21703	60000	200	natops:4	2026-12-20
+nat	is_even_200	6966	360000	200	natops:5	2026-12-20
+nat	is_odd_200	6717	360000	200	natops:6	2026-12-20
+nat	is_zero_200	6642	360000	200	natops:7	2026-12-20
+nat	max_200	6698	360000	200	natops:8	2026-12-20
+nat	min_200	6609	360000	200	natops:9	2026-12-20
+nat	subtract_to_int_200	6565	360000	200	natops:10	2026-12-20
+nat	to_int_200	6800	360000	200	natops:11	2026-12-20
+nat	to_str_200	13015	60000	200	natops:12	2026-12-20
+char	walk_floor_fold	56	43200	20000	charops:0	2026-12-20
+char	digit_to_int	16486	200	20000	charops:1	2026-12-20
+char	eq	12194	1200	20000	charops:2	2026-12-20
+char	from_int	8675	1200	20000	charops:3	2026-12-20
+char	from_str	14326	200	20000	charops:4	2026-12-20
+char	is_alpha_numeric	7695	1200	20000	charops:5	2026-12-20
+char	is_digit	7538	1200	20000	charops:6	2026-12-20
+char	is_letter	7968	1200	20000	charops:7	2026-12-20
+char	is_lower	7620	1200	20000	charops:8	2026-12-20
+char	is_upper	7655	1200	20000	charops:9	2026-12-20
+char	is_whitespace	7534	1200	20000	charops:10	2026-12-20
+char	to_int	7398	1200	20000	charops:11	2026-12-20
+char	to_lower	9427	1200	20000	charops:12	2026-12-20
+char	to_str	6488	1200	20000	charops:13	2026-12-20
+char	to_upper	14143	1200	20000	charops:14	2026-12-20
+char	digit_to_int_200	9482	60000	200	charops:1	2026-12-20
+char	eq_200	25453	10000	200	charops:2	2026-12-20
+char	from_int_200	6571	360000	200	charops:3	2026-12-20
+char	from_str_200	13856	60000	200	charops:4	2026-12-20
+char	is_alpha_numeric_200	7746	60000	200	charops:5	2026-12-20
+char	is_digit_200	7635	60000	200	charops:6	2026-12-20
+char	is_letter_200	8660	60000	200	charops:7	2026-12-20
+char	is_lower_200	7677	60000	200	charops:8	2026-12-20
+char	is_upper_200	7658	60000	200	charops:9	2026-12-20
+char	is_whitespace_200	7650	60000	200	charops:10	2026-12-20
+char	to_int_200	7697	60000	200	charops:11	2026-12-20
+char	to_lower_200	10949	60000	200	charops:12	2026-12-20
+char	to_str_200	6570	60000	200	charops:13	2026-12-20
+char	to_upper_200	14714	60000	200	charops:14	2026-12-20

@@ -4,28 +4,28 @@
 
 # nat
 
-`std::nat` · 12 operations · 1 with a bench row · 1 with a number
+`std::nat` · 12 operations · 12 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `clamp` | **UNMEASURED** | | | | |
-| `from_float` | **UNMEASURED** | | | | |
-| `from_int` | 9 500 |  |  | — | surface:42 |
-| `from_str` | **UNMEASURED** | | | | |
-| `is_even` | **UNMEASURED** | | | | |
-| `is_odd` | **UNMEASURED** | | | | |
-| `is_zero` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
-| `subtract_to_int` | **UNMEASURED** | | | | |
-| `to_int` | **UNMEASURED** | | | | |
-| `to_str` | **UNMEASURED** | | | | |
+| `clamp` | 7 196 | 20000 | 0 | — | natops:1 |
+| `from_float` | 16 576 | 20000 | 0 | — | natops:2 |
+| `from_int` | 6 811 | 20000 | 0 | — | natops:3 |
+| `from_str` | 24 764 | 20000 | 1 | — | natops:4 |
+| `is_even` | 7 579 | 20000 | 0 | — | natops:5 |
+| `is_odd` | 7 154 | 20000 | 0 | — | natops:6 |
+| `is_zero` | 7 424 | 20000 | 0 | — | natops:7 |
+| `max` | 7 580 | 20000 | 0 | — | natops:8 |
+| `min` | 6 938 | 20000 | 0 | — | natops:9 |
+| `subtract_to_int` | 7 005 | 20000 | 0 | — | natops:10 |
+| `to_int` | 7 384 | 20000 | 0 | — | natops:11 |
+| `to_str` | 13 919 | 20000 | 0 | — | natops:12 |
 
-## Unmeasured (11 of 12)
+## Unmeasured (0 of 12)
 
-`clamp`, `from_float`, `from_str`, `is_even`, `is_odd`, `is_zero`, `max`, `min`, `subtract_to_int`, `to_int`, `to_str`
+none
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (14)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -33,4 +33,17 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `nat::clamp_200` | 6 953 | natops:1 |
+| `nat::from_float_200` | 14 238 | natops:2 |
+| `nat::from_int_200` | 6 634 | natops:3 |
 | `nat::from_int_record_abi` | 11 293 | surface:42 |
+| `nat::from_str_200` | 21 703 | natops:4 |
+| `nat::is_even_200` | 6 966 | natops:5 |
+| `nat::is_odd_200` | 6 717 | natops:6 |
+| `nat::is_zero_200` | 6 642 | natops:7 |
+| `nat::max_200` | 6 698 | natops:8 |
+| `nat::min_200` | 6 609 | natops:9 |
+| `nat::subtract_to_int_200` | 6 565 | natops:10 |
+| `nat::to_int_200` | 6 800 | natops:11 |
+| `nat::to_int_of_match_payload` | 15 414 | natprobe:93 (scratchpad) |
+| `nat::to_str_200` | 13 015 | natops:12 |

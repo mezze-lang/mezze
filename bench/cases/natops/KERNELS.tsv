@@ -1,0 +1,12 @@
+1	clamp	{ n: Nat, min: Nat, max: Nat } -> Nat
+2	from_float	{ n: Float } -> Option Nat
+3	from_int	{ n: Int } -> Option Nat
+4	from_str	{ s: Str } -> Option Nat
+5	is_even	{ n: Nat } -> Bool
+6	is_odd	{ n: Nat } -> Bool
+7	is_zero	{ n: Nat } -> Bool
+8	max	{ l: Nat, r: Nat } -> Nat
+9	min	{ l: Nat, r: Nat } -> Nat
+10	subtract_to_int	{ l: Nat, r: Nat } -> Int
+11	to_int	{ n: Nat } -> Int
+12	to_str	{ n: Nat } -> Str

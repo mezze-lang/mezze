@@ -319,4 +319,10 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_add"), "duration_add")
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_sub"), "duration_sub")
     }
+
+    @Test
+    fun `nat and char from_int are on the LO shape`() {
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_nat_from_int"))
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_char_from_int"))
+    }
 }

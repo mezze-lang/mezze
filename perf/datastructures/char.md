@@ -4,30 +4,30 @@
 
 # char
 
-`std::char` · 14 operations · 3 with a bench row · 1 with a number
+`std::char` · 14 operations · 14 with a bench row · 14 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `digit_to_int` | **UNMEASURED** | | | | |
-| `eq` | **UNMEASURED** | | | | |
-| `from_int` | **UNMEASURED** | | | | |
-| `from_str` | **UNMEASURED** | | | | |
-| `is_alpha_numeric` | **UNMEASURED** | | | | |
-| `is_digit` | 2 359 |  |  | — | surface:27 |
-| `is_letter` | **UNMEASURED** | | | | |
-| `is_lower` | **UNMEASURED** | | | | |
-| `is_upper` | **UNMEASURED** | | | | |
-| `is_whitespace` | **UNMEASURED** | | | | |
-| `to_int` | — | | | | called in surface, no number |
-| `to_lower` | **UNMEASURED** | | | | |
-| `to_str` | **UNMEASURED** | | | | |
-| `to_upper` | — | | | | called in surface, no number |
+| `digit_to_int` | 16 486 | 20000 | 0 | — | charops:1 |
+| `eq` | 12 194 | 20000 | 0 | — | charops:2 |
+| `from_int` | 8 675 | 20000 | 0 | — | charops:3 |
+| `from_str` | 14 326 | 20000 | 0 | — | charops:4 |
+| `is_alpha_numeric` | 7 695 | 20000 | 0 | — | charops:5 |
+| `is_digit` | 7 538 | 20000 | 0 | — | charops:6 |
+| `is_letter` | 7 968 | 20000 | 0 | — | charops:7 |
+| `is_lower` | 7 620 | 20000 | 0 | — | charops:8 |
+| `is_upper` | 7 655 | 20000 | 0 | — | charops:9 |
+| `is_whitespace` | 7 534 | 20000 | 0 | — | charops:10 |
+| `to_int` | 7 398 | 20000 | 0 | — | charops:11 |
+| `to_lower` | 9 427 | 20000 | 0 | — | charops:12 |
+| `to_str` | 6 488 | 20000 | 0 | — | charops:13 |
+| `to_upper` | 14 143 | 20000 | 0 | — | charops:14 |
 
-## Unmeasured (11 of 14)
+## Unmeasured (0 of 14)
 
-`digit_to_int`, `eq`, `from_int`, `from_str`, `is_alpha_numeric`, `is_letter`, `is_lower`, `is_upper`, `is_whitespace`, `to_lower`, `to_str`
+none
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (16)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -35,4 +35,19 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `char::digit_to_int_200` | 9 482 | charops:1 |
+| `char::eq_200` | 25 453 | charops:2 |
+| `char::from_int_200` | 6 571 | charops:3 |
+| `char::from_str_200` | 13 856 | charops:4 |
+| `char::is_alpha_numeric_200` | 7 746 | charops:5 |
+| `char::is_digit_200` | 7 635 | charops:6 |
+| `char::is_letter_200` | 8 660 | charops:7 |
+| `char::is_lower_200` | 7 677 | charops:8 |
+| `char::is_upper_200` | 7 658 | charops:9 |
+| `char::is_whitespace_200` | 7 650 | charops:10 |
+| `char::to_int_200` | 7 697 | charops:11 |
+| `char::to_lower_200` | 10 949 | charops:12 |
+| `char::to_str_200` | 6 570 | charops:13 |
 | `char::to_upper+to_int` | 7 279 | surface:28 |
+| `char::to_upper_200` | 14 714 | charops:14 |
+| `char::walk_floor_fold` | 56 | charops:0 |
