@@ -3237,3 +3237,16 @@ map	from_keys	80021	200	20000	mapops:13	2026-12-20
 map	from_list	52388	200	20000	mapops:14	2026-12-20
 map	reject_keys	28409	200	20000	mapops:34	2026-12-20
 map	sum_values	936	7200	20000	mapops:40	2026-12-20
+set	remove_all	36966	200	20000	setops:35	2026-12-20
+sorted_map	equals	28803	200	20000	sorted_mapops:6	2026-12-20
+sorted_map	filter_keys	13254	200	20000	sorted_mapops:8	2026-12-20
+sorted_map	filter_values	17190	200	20000	sorted_mapops:9	2026-12-20
+sorted_map	from_list	58710	200	20000	sorted_mapops:11	2026-12-20
+sorted_map	insert	217	43200	20000	sorted_mapops:15	2026-12-20
+sorted_map	invert	43757	200	20000	sorted_mapops:16	2026-12-20
+sorted_map	map_keys	57666	200	20000	sorted_mapops:19	2026-12-20
+sorted_map	map_values	17669	200	20000	sorted_mapops:20	2026-12-20
+sorted_map	to_map	38719	200	20000	sorted_mapops:34	2026-12-20
+sorted_set	for_each	4432	1200	20000	sorted_setops:13	2026-12-20
+sorted_set	min_by	11837	1200	20000	sorted_setops:24	2026-12-20
+sorted_set	symmetric_difference	1035	7200	20000	sorted_setops:35	2026-12-20

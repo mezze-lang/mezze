@@ -49,7 +49,7 @@
 | `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
 | `reduce` | 16 303 | 20000 | 0 | — | setops:33 |
 | `remove` | — | | | | called in setops, no number |
-| `remove_all` | 91 681 | 20000 | 4 | — | setops:35 |
+| `remove_all` | 36 966 | 20000 | 1 | — | setops:35 |
 | `remove_with_evidence` | 58 690 | 20000 | 2 | — | setops:36 |
 | `singleton` | — | | | | called in setops, no number |
 | `size` | — | | | | called in dequeops, listops, mapsurface, seq_reconstruct, seqops, setops, sorted_setops, no number |

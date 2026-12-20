@@ -23,7 +23,7 @@
 | `filter_map` | **UNMEASURED** | | | | |
 | `find` | 24 389 |  |  | — | setprobe:6 |
 | `fold` | 3 722 | 20000 | 0 | — | sorted_setops:12 |
-| `for_each` | 9 134 | 20000 | 0 | — | sorted_setops:13 |
+| `for_each` | 4 432 | 20000 | 0 | — | sorted_setops:13 |
 | `from_iter` | **UNMEASURED** | | | | |
 | `from_list` | 5 734 | 20000 | 0 | — | sorted_setops:14 |
 | `from_seq` | 5 378 | 20000 | 0 | — | sorted_setops:15 |
@@ -35,7 +35,7 @@
 | `max` | — | | | | called in sorted_setops, no number |
 | `max_by` | 12 741 | 20000 | 0 | — | sorted_setops:22 |
 | `min` | — | | | | called in sorted_setops, no number |
-| `min_by` | 16 790 | 20000 | 0 | — | sorted_setops:24 |
+| `min_by` | 11 837 | 20000 | 0 | — | sorted_setops:24 |
 | `none` | — | | | | called in sorted_setops, no number |
 | `partition` | **UNMEASURED** | | | | |
 | `product` | 637 | 20000 | 0 | — | sorted_setops:26 |
@@ -47,7 +47,7 @@
 | `size` | — | | | | called in dequeops, dsmore, listops, seq_reconstruct, seqops, setops, sorted_setops, no number |
 | `sum` | 477 | 20000 | 0 | — | sorted_setops:33 |
 | `sum_float` | 657 | 20000 | 0 | — | sorted_setops:34 |
-| `symmetric_difference` | 56 244 | 20000 | 2 | — | sorted_setops:35 |
+| `symmetric_difference` | 1 035 | 20000 | 0 | — | sorted_setops:35 |
 | `tail_set` | — | | | | called in sorted_setops, no number |
 | `take` | 101 | 20000 | 0 | — | sorted_setops:37 |
 | `to_list` | 7 518 | 20000 | 0 | — | sorted_setops:38 |

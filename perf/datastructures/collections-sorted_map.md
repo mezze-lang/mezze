@@ -13,23 +13,23 @@
 | `drop` | 205 | 20000 | 0 | — | sorted_mapops:3 |
 | `empty` | 5 232 |  |  | 12.5x | surface:41 |
 | `entries` | 11 156 | 20000 | 0 | — | sorted_mapops:5 |
-| `equals` | 265 695 | 20000 | 13 | — | sorted_mapops:6 |
+| `equals` | 28 803 | 20000 | 1 | — | sorted_mapops:6 |
 | `filter` | 11 886 | 20000 | 0 | — | sorted_mapops:7 |
-| `filter_keys` | 83 211 | 20000 | 4 | — | sorted_mapops:8 |
-| `filter_values` | 86 853 | 20000 | 4 | — | sorted_mapops:9 |
+| `filter_keys` | 13 254 | 20000 | 0 | — | sorted_mapops:8 |
+| `filter_values` | 17 190 | 20000 | 0 | — | sorted_mapops:9 |
 | `floor_key` | — | | | | called in dsmore, sorted_mapops, no number |
 | `fold` | — | | | | called in collfold, no number |
 | `from_iter` | — | | | | called in collfold, dequeops, listops, seqops, sorted_mapops, no number |
-| `from_list` | 284 280 | 20000 | 14 | — | sorted_mapops:11 |
+| `from_list` | 58 710 | 20000 | 2 | — | sorted_mapops:11 |
 | `from_map` | 458 102 | 20000 | 22 | — | sorted_mapops:12 |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |
 | `head_map` | 216 | 20000 | 0 | — | sorted_mapops:14 |
-| `insert` | 398 | 20000 | 0 | — | sorted_mapops:15 |
-| `invert` | 232 509 | 20000 | 11 | — | sorted_mapops:16 |
+| `insert` | 217 | 20000 | 0 | — | sorted_mapops:15 |
+| `invert` | 43 757 | 20000 | 2 | — | sorted_mapops:16 |
 | `is_empty` | — | | | | called in sorted_mapops, no number |
 | `keys` | 5 179 | 20000 | 0 | — | sorted_mapops:18 |
-| `map_keys` | 284 380 | 20000 | 14 | — | sorted_mapops:19 |
-| `map_values` | 274 335 | 20000 | 13 | — | sorted_mapops:20 |
+| `map_keys` | 57 666 | 20000 | 2 | — | sorted_mapops:19 |
+| `map_values` | 17 669 | 20000 | 0 | — | sorted_mapops:20 |
 | `max_entry` | — | | | | called in sorted_mapops, no number |
 | `max_key` | — | | | | called in sorted_mapops, no number |
 | `min_entry` | — | | | | called in sorted_mapops, no number |
@@ -44,7 +44,7 @@
 | `tail_map` | 217 | 20000 | 0 | — | sorted_mapops:31 |
 | `take` | 212 | 20000 | 0 | — | sorted_mapops:32 |
 | `to_list` | 9 206 | 20000 | 0 | — | sorted_mapops:33 |
-| `to_map` | 97 995 | 20000 | 4 | — | sorted_mapops:34 |
+| `to_map` | 38 719 | 20000 | 1 | — | sorted_mapops:34 |
 | `values` | 5 455 | 20000 | 0 | — | sorted_mapops:35 |
 
 ## Unmeasured (1 of 38)
