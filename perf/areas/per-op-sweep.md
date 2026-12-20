@@ -252,6 +252,8 @@ one `perform LocalMut` per pass with its cells built inside it (the hermetic rul
 its perform). 117 kernels, 93 converged. Int / Float / Bool cells: 0.52-0.66 ns a call (read,
 write, incr) — at the floor. The census found 31 natives on the generic call per element; with
 five new three-operand shapes (OLLB OLOB OOOO OLLO OLOO) all are typed: swap 7.3 -> 3.7 ns,
-set 7.3 -> 5.0, push 7.3 -> 5.7, map_get 52 -> 42, map_put 46 -> 38. OPEN: MutMap / MutSet
-still 35-42 ns (the map itself — key hashing?), `fill` 110 ns an element, `seq_with_capacity`
-1.5 ms a call.
+set 7.3 -> 5.0, push 7.3 -> 5.7, map_get 52 -> 42, map_put 46 -> 38. Reading the rest:
+collection-cell rows INCLUDE the per-pass copy that builds the cell (`map_size`, O(1), reads
+24 ns and `set_size` 22 — that is the copy), so `map_get` is ~18 ns of its 42. `fill` 2.2 µs and
+`seq_with_capacity` 1.5 µs a call are O(n) over 20 000 slots — 0.11 ns a slot, bandwidth.
+(A first reading of those two as "ms" and "110 ns an element" mistook ps for ns.)
