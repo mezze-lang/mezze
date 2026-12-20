@@ -351,4 +351,12 @@ class ObjectReceiverTypedShapeTest {
             assertNotNull(found, "$op not on $shape")
         }
     }
+
+    /** TVar / STM / Atom natives the record-ABI census found per element (2026-12-20). */
+    @Test
+    fun `the concurrency natives are on typed shapes`() {
+        for (n in listOf("tvar_new", "tvar_deref", "stm_read", "atom_new", "atom_deref"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_stm_write"))
+    }
 }

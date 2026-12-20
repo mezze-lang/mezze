@@ -1,6 +1,5 @@
 package com.mezze.interpreter.bytecode;
 
-import com.mezze.interpreter.nodes.builtin.dsl.NativeHandler;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 import java.util.Map;
@@ -12,6 +11,11 @@ import java.util.concurrent.atomic.LongAdder;
  * ({@link MezzeBytecodeRootNode.CallNativeScalar}: a boundary over a boxed {@code Object[]}, ~5-30 ns
  * a call — perf/areas/per-op-sweep.md "frac") and prints them, busiest first, at exit.
  *
+ * <p>Also the RECORD-ABI natives ({@link MezzeBytecodeRootNode.CallNativeRecord}, named
+ * {@code rec:<name>}): a boundary that builds a {@code MezzeRecord} for the arguments on every
+ * call. The first census counted only the scalar call and so could not see them at all —
+ * `atom::deref`, 7.7 ns a call, was one.
+ *
  * <p>WHY CALLS AND NOT EMISSIONS: a stdlib module is lowered whole when it is imported, so logging
  * at emission names every native of every imported module for every program — it cannot tell a
  * hot native from one that is never called. The counter sits INSIDE the existing boundary, so
@@ -22,7 +26,7 @@ public final class NativeCallCensus {
     private NativeCallCensus() {}
 
     static final boolean ON = System.getenv("MEZZE_LOG_SCALAR_NATIVE") != null;
-    private static final Map<NativeHandler, String> NAMES = new ConcurrentHashMap<>();
+    private static final Map<Object, String> NAMES = new ConcurrentHashMap<>();
     private static final Map<String, LongAdder> COUNTS = new ConcurrentHashMap<>();
 
     static {
@@ -32,12 +36,12 @@ public final class NativeCallCensus {
     }
 
     /** Called at emission, so a call can be named by its handler. */
-    static void name(NativeHandler handler, String name) {
+    static void name(Object handler, String name) {
         NAMES.putIfAbsent(handler, name);
     }
 
     @TruffleBoundary
-    static void hit(NativeHandler handler) {
+    static void hit(Object handler) {
         COUNTS.computeIfAbsent(NAMES.getOrDefault(handler, "?" + handler), k -> new LongAdder()).increment();
     }
 

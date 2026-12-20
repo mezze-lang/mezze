@@ -123,6 +123,19 @@ public final class ConcurrencyNatives {
         stmRetryReadSet.remove();
     }
 
+    // ── Typed entry points (ConcurrencyOps): the operands arrive directly, so a call is one
+    // boundary and no argument record. The 2026-12-20 record-ABI census found these called per
+    // element through CallNativeRecord. Same behaviour as the record forms below.
+    @TruffleBoundary public static Object tvarNewT(Object init) { return new MezzeTVar(init); }
+    @TruffleBoundary public static Object tvarDerefT(Object var) { return ((MezzeTVar) var).read(); }
+    @TruffleBoundary public static Object stmReadT(Object var) { return getOrCreateTransaction().read((MezzeTVar) var); }
+    @TruffleBoundary public static Object stmWriteT(Object var, Object val) {
+        getOrCreateTransaction().write((MezzeTVar) var, val);
+        return MezzeRecord.empty();
+    }
+    @TruffleBoundary public static Object atomNewT(Object val) { return new MezzeAtom(val); }
+    @TruffleBoundary public static Object atomDerefT(Object atom) { return ((MezzeAtom) atom).deref(); }
+
     @TruffleBoundary
     public static MezzeTVar tvarNew(MezzeRecord args) {
         Object init = getField(args, "init");

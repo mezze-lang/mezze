@@ -4,32 +4,43 @@
 
 # atom
 
-`std::effects::async::atom` · 18 operations · 0 with a bench row · 0 with a number
+`std::effects::async::atom` · 18 operations · 8 with a bench row · 8 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add_watch` | **UNMEASURED** | | | | |
 | `add_watch_validated` | **UNMEASURED** | | | | |
-| `atom` | **UNMEASURED** | | | | |
-| `atom_validated` | **UNMEASURED** | | | | |
-| `compare_and_set` | **UNMEASURED** | | | | |
+| `atom` | 13 916 | 20000 | 0 | — | atomops:1 |
+| `atom_validated` | 60 174 | 20000 | 3 | — | atomops:2 |
+| `compare_and_set` | 20 271 | 20000 | 1 | — | atomops:3 |
 | `compare_and_set_validated` | **UNMEASURED** | | | | |
-| `deref` | **UNMEASURED** | | | | |
+| `deref` | 7 699 | 20000 | 0 | — | atomops:4 |
 | `deref_validated` | **UNMEASURED** | | | | |
 | `get_and_swap` | **UNMEASURED** | | | | |
 | `get_and_swap_validated` | **UNMEASURED** | | | | |
-| `remove_watch` | **UNMEASURED** | | | | |
+| `remove_watch` | 23 417 | 20000 | 1 | — | atomops:5 |
 | `remove_watch_validated` | **UNMEASURED** | | | | |
-| `reset` | **UNMEASURED** | | | | |
+| `reset` | 17 905 | 20000 | 0 | — | atomops:6 |
 | `reset_validated` | **UNMEASURED** | | | | |
-| `swap` | **UNMEASURED** | | | | |
+| `swap` | 38 636 | 20000 | 1 | — | atomops:7 |
 | `swap_validated` | **UNMEASURED** | | | | |
-| `swap_with` | **UNMEASURED** | | | | |
+| `swap_with` | 48 570 | 20000 | 2 | — | atomops:8 |
 | `swap_with_validated` | **UNMEASURED** | | | | |
 
-## Unmeasured (18 of 18)
+## Unmeasured (10 of 18)
 
-`add_watch`, `add_watch_validated`, `atom`, `atom_validated`, `compare_and_set`, `compare_and_set_validated`, `deref`, `deref_validated`, `get_and_swap`, `get_and_swap_validated`, `remove_watch`, `remove_watch_validated`, `reset`, `reset_validated`, `swap`, `swap_validated`, `swap_with`, `swap_with_validated`
+`add_watch`, `add_watch_validated`, `compare_and_set_validated`, `deref_validated`, `get_and_swap`, `get_and_swap_validated`, `remove_watch_validated`, `reset_validated`, `swap_validated`, `swap_with_validated`
+
+## Rows that bind to no declared op (2)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `atom::atom_typed` | 7 770 | atomops:1 |
+| `atom::deref_typed` | 2 832 | atomops:4 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `atom::set`) are NOT counted here — the scan looks for

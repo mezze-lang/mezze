@@ -1,0 +1,8 @@
+1	atom	{ val: 'a } -> Atom 'a <Async>
+2	atom_validated	{ val: 'a, validator: { val: 'a } -> Bool } -> Result (ValidatedAtom 'a) (AtomError 'a) <Async>
+3	compare_and_set	{ atom: Atom 'a, expected: 'a, new: 'a } -> Bool <Async>
+4	deref	{ atom: Atom 'a } -> 'a <Async>
+5	remove_watch	{ atom: Atom 'a, key: Str } -> {} <Async>
+6	reset	{ atom: Atom 'a, val: 'a } -> 'a <Async>
+7	swap	{ atom: Atom 'a, f: { current: 'a } -> 'a } -> 'a <Async>
+8	swap_with	{ atom: Atom 'a, f: { current: 'a, arg: 'b } -> 'a, arg: 'b } -> 'a <Async>

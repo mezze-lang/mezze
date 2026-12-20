@@ -1,0 +1,10 @@
+atomically	callback {} -> 'a
+peek_tbqueue	blocks (retries) in a per-element loop
+peek_tqueue	blocks (retries) in a per-element loop
+put_tmvar	blocks (retries) in a per-element loop
+read_all	argument vars: [TVar 'a]
+read_tbqueue	blocks (retries) in a per-element loop
+read_tmvar	blocks (retries) in a per-element loop
+read_tqueue	blocks (retries) in a per-element loop
+take_tmvar	blocks (retries) in a per-element loop
+write_all	argument pairs: [{ var: TVar 'a, val: 'a }]

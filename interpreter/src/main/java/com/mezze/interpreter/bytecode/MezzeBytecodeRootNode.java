@@ -3844,6 +3844,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 Object arg,
                 @Cached(value = "createIndirect()", allowUncached = true)
                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+            if (NativeCallCensus.ON) NativeCallCensus.hit(handler);
             if (!(arg instanceof com.mezze.interpreter.values.MezzeRecord record)) {
                 com.oracle.truffle.api.CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw new RuntimeException("native handler expects record argument, got: "

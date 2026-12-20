@@ -122,6 +122,25 @@ MUTCELLS = {
     'MutBool':   ('mbool', None,     "mutation::bool_to_mut { b = False }"),
     'MutString': ('mstr', None,      'mutation::string_to_mut { s = "ab" }'),
     'MutChar':   ('mchar', None,     "mutation::char_to_mut { c = mkchar { code = 97 } }"),
+    'Atom':      ('matom', None,     "atom::atom { val = 0 }"),
+    'TVar':      ('mtvar', None,     "stm::tvar { init = 0 }"),
+    'TMVar':     ('mtmvar', None,    "stm::tmvar { init = 0 }"),
+    'TQueue':    ('mtq', 'lbase',    "stm::tqueue_from_list { items = lbase }"),
+    'TBQueue':   ('mtbq', None,      "stm::tbqueue { capacity = 1000000 }"),
+}
+
+# Ops that BLOCK (retry) on the state a per-element loop drives them into — an empty TMVar or
+# queue, a false `check`, a full bounded queue — would hang the kernel: not generated.
+BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 'read_tbqueue',
+                    'peek_tqueue', 'peek_tbqueue', 'read_tmvar'}}
+
+# Modules whose ops need a performer: every kernel's pass runs inside `perform <P> in`, with its
+# cells built there. module -> (performer, extra import)
+PERFORMERS = {
+    'mutation': ('LocalMut', 'use std::effects::mutation::{ LocalMut }\n'),
+    'atom':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    # one pass = one transaction (initialize_scope / finalize_scope bracket the perform)
+    'stm':      ('OptimisticSTM', 'use std::effects::stm::{ OptimisticSTM }\n'),
 }
 CELLS_USED = set()
 
@@ -346,15 +365,17 @@ def main():
     in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', path + '.mz'))
     src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', path + '.mz')).read()
     sigs = parse_signatures(src)
-    mut = module == 'mutation'
+    mut = module in PERFORMERS
     out = HEADER % {'module': module}
     use = 'use std::' + path.replace('/', '::') + '\n'
-    if mut: use += 'use std::effects::mutation::{ LocalMut }\n'
+    if mut: use += PERFORMERS[module][1]
     if not in_collections and use not in out:
         out = out.replace('use std::int\n', 'use std::int\n' + use, 1)
     kernels, skipped, k = [], [], 0
     for name in sorted(sigs):
         if only and name not in only: continue
+        if name in BLOCKING.get(module, ()):
+            skipped.append((name, 'blocks (retries) in a per-element loop')); continue
         sig = sigs[name]
         try:
             fn = split_fn(sig)
@@ -395,7 +416,7 @@ def main():
                 pv = MUTCELLS[cell][1]
                 if pv: out += PREP[pv] if pv not in prep else ''
             body = f'        {call}\n        0\n' if use == '0' else f'        let r = {call}\n        {use}\n'
-            out += '    let f = {} -> perform LocalMut in do\n'
+            out += '    let f = {} -> perform ' + PERFORMERS[module][0] + ' in do\n'
             for cell in sorted(CELLS_USED):
                 out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
             out += f'      let one = {{ x }} -> do\n{body}'

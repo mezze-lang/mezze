@@ -257,3 +257,19 @@ collection-cell rows INCLUDE the per-pass copy that builds the cell (`map_size`,
 24 ns and `set_size` 22 — that is the copy), so `map_get` is ~18 ns of its 42. `fill` 2.2 µs and
 `seq_with_capacity` 1.5 µs a call are O(n) over 20 000 slots — 0.11 ns a slot, bandwidth.
 (A first reading of those two as "ms" and "110 ns an element" mistook ps for ns.)
+
+## atom, stm — and the record-ABI blind spot — 2026-12-20
+
+The generator's PERFORMERS table runs every pass of a module that needs one inside it:
+`LocalMut` (mutation), `LoomAsync` (atom), `OptimisticSTM` (stm — a pass is ONE transaction);
+cells (Atom, TVar, TMVar, TQueue, TBQueue) are built inside. STM ops that retry in a per-element
+loop (take from an empty TMVar, read an empty queue, a false `check`, …) are not generated.
+
+**The first census could not see record-ABI natives.** It counted `CallNativeScalar` only;
+`atom::deref` (7.7 ns) went through `CallNativeRecord` — a boundary that builds a `MezzeRecord`
+of the arguments per call. `NativeCallCensus` now counts both (`rec:<name>`). Over every case:
+53 natives per element on a generic path, 52 record-ABI — datetime getters / zone_utc / format,
+stm_read / stm_write / tvar_new / tvar_deref, the atom ops, 20 mutation conversions, parsers.
+Batch 1 (`ConcurrencyOps.kt`: TVar / STM / Atom to scalar ABI + typed): atom deref 7.7 -> 2.8 ns,
+stm deref 10.2 -> 3.3, tvar 17.5 -> 9.0, write_tqueue 66.6 -> 42.4, try_read_tqueue 86 -> 56.
+Remaining: datetime getters, mutation conversions, parsers, atom reset/swap (need a call node).

@@ -1,0 +1,24 @@
+1	capacity_tbqueue	{ q: TBQueue 'a } -> Int <STM>
+2	deref	{ var: TVar 'a } -> 'a
+3	is_empty_tbqueue	{ q: TBQueue 'a } -> Bool <STM>
+4	is_empty_tmvar	{ var: TMVar 'a } -> Bool <STM>
+5	is_empty_tqueue	{ q: TQueue 'a } -> Bool <STM>
+6	is_full_tbqueue	{ q: TBQueue 'a } -> Bool <STM>
+7	size_tbqueue	{ q: TBQueue 'a } -> Int <STM>
+8	size_tqueue	{ q: TQueue 'a } -> Int <STM>
+9	swap_tmvar	{ var: TMVar 'a, val: 'a } -> 'a <STM>
+10	tbqueue	{ capacity: Int } -> TBQueue 'a
+11	tmvar	{ init: 'a } -> TMVar 'a
+12	tmvar_empty	{} -> TMVar 'a
+13	tqueue	{} -> TQueue 'a
+14	tqueue_from_list	{ items: List 'a } -> TQueue 'a
+15	transfer	{ from: TVar Int, to: TVar Int, amount: Int } -> Bool <STM>
+16	transfer_or_wait	{ from: TVar Int, to: TVar Int, amount: Int } -> {} <STM>
+17	try_put_tmvar	{ var: TMVar 'a, val: 'a } -> Bool <STM>
+18	try_read_tbqueue	{ q: TBQueue 'a } -> Option 'a <STM>
+19	try_read_tqueue	{ q: TQueue 'a } -> Option 'a <STM>
+20	try_take_tmvar	{ var: TMVar 'a } -> Option 'a <STM>
+21	try_write_tbqueue	{ q: TBQueue 'a, val: 'a } -> Bool <STM>
+22	tvar	{ init: 'a } -> TVar 'a
+23	write_tbqueue	{ q: TBQueue 'a, val: 'a } -> {} <STM>
+24	write_tqueue	{ q: TQueue 'a, val: 'a } -> {} <STM>

@@ -3353,3 +3353,43 @@ mutation	set_add_typed	35258	1200	20000	mutationops:82	2026-12-20
 mutation	string_append_typed	13177	1200	20000	mutationops:97	2026-12-20
 mutation	swap_typed	3681	1200	20000	mutationops:111	2026-12-20
 # mutation typed batch (31 natives, new shapes OLLB OLOB OOOO OLLO OLOO), interleaved A/B min of 3 (MEZZE_NO_TYPED_MUT2=1): deque_push_back 11 431, map_get 52 307, map_put 46 076, push 7 297, set 7 256, set_add 36 976, string_append 14 897, swap 7 317.
+# ATOM / STM SWEEPS 2026-12-20 (generated: one perform per pass — LoomAsync for atom, OptimisticSTM for stm, i.e. one TRANSACTION per pass; one call per element incl. ~600 ps harness; STM ops that retry in a per-element loop are not generated). Rows are the RECORD-ABI path, before ConcurrencyOps.
+atom	atom	13916	200	20000	atomops:1	2026-12-20
+atom	atom_validated	60174	200	20000	atomops:2	2026-12-20
+atom	compare_and_set	20271	200	20000	atomops:3	2026-12-20
+atom	deref	7699	1200	20000	atomops:4	2026-12-20
+atom	remove_watch	23417	200	20000	atomops:5	2026-12-20
+atom	reset	17905	200	20000	atomops:6	2026-12-20
+atom	swap	38636	200	20000	atomops:7	2026-12-20
+atom	swap_with	48570	200	20000	atomops:8	2026-12-20
+stm	capacity_tbqueue	25381	200	20000	stmops:1	2026-12-20
+stm	deref	10215	1200	20000	stmops:2	2026-12-20
+stm	is_empty_tbqueue	23253	200	20000	stmops:3	2026-12-20
+stm	is_empty_tmvar	22512	200	20000	stmops:4	2026-12-20
+stm	is_empty_tqueue	28399	200	20000	stmops:5	2026-12-20
+stm	is_full_tbqueue	24738	200	20000	stmops:6	2026-12-20
+stm	size_tbqueue	23286	200	20000	stmops:7	2026-12-20
+stm	size_tqueue	30770	200	20000	stmops:8	2026-12-20
+stm	swap_tmvar	124372	200	20000	stmops:9	2026-12-20
+stm	tbqueue	26591	200	20000	stmops:10	2026-12-20
+stm	tmvar	19457	200	20000	stmops:11	2026-12-20
+stm	tmvar_empty	15237	200	20000	stmops:12	2026-12-20
+stm	tqueue	21669	200	20000	stmops:13	2026-12-20
+stm	tqueue_from_list	23231	200	20000	stmops:14	2026-12-20
+stm	transfer	25084	200	20000	stmops:15	2026-12-20
+stm	try_put_tmvar	21439	200	20000	stmops:17	2026-12-20
+stm	try_read_tbqueue	39328	200	20000	stmops:18	2026-12-20
+stm	try_read_tqueue	86052	200	20000	stmops:19	2026-12-20
+stm	try_take_tmvar	24400	200	20000	stmops:20	2026-12-20
+stm	try_write_tbqueue	70690	200	20000	stmops:21	2026-12-20
+stm	tvar	17494	200	20000	stmops:22	2026-12-20
+stm	write_tbqueue	71346	200	20000	stmops:23	2026-12-20
+stm	write_tqueue	66575	200	20000	stmops:24	2026-12-20
+atom	atom_typed	7770	1200	20000	atomops:1	2026-12-20
+atom	deref_typed	2832	1200	20000	atomops:4	2026-12-20
+stm	deref_typed	3301	1200	20000	stmops:2	2026-12-20
+stm	is_empty_tmvar_typed	13490	1200	20000	stmops:4	2026-12-20
+stm	try_read_tqueue_typed	55986	1200	20000	stmops:19	2026-12-20
+stm	tvar_typed	8984	1200	20000	stmops:22	2026-12-20
+stm	write_tqueue_typed	42394	1200	20000	stmops:24	2026-12-20
+# atom/stm typed (ConcurrencyOps, scalar ABI + OO/OOO), min of 3: A = MEZZE_NO_TYPED_CONC (generic scalar call) atom 9 711, deref 4 247, stm deref 4 718, is_empty_tmvar 15 685, try_read_tqueue 65 570, tvar 10 576, write_tqueue 52 738; the record-path rows above are the starting point.

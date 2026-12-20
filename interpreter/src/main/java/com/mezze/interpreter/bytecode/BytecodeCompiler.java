@@ -4378,6 +4378,7 @@ public final class BytecodeCompiler {
                 var plain = com.mezze.interpreter.nodes.builtin.NativeDispatch
                         .recordHandlerOf(recName);
                 if (plain != null) {
+                    if (NativeCallCensus.ON) NativeCallCensus.name(plain, "rec:" + recName);
                     b.beginCallNativeRecord(plain);
                     emitNode(cn.getArg(), b, argCount, localMap);
                     b.endCallNativeRecord();
