@@ -339,3 +339,10 @@ the op's CallTarget and reads the closure values (the seed) from the handler thi
 40 -> 16 ns. `PerformerConfigPerBatchTest` alternates two seeds over 40 per-batch installs and
 fails if any batch answers from another batch's config (verified with a planted stale read).
 Left: 16 vs 5.2 — the boundaried `resolveHandler` per call.
+
+**Negative, 2026-12-20: inlining the churned tier's memo hit.** A boundary-free
+`peekMemoFast` (volatile owner pair + `Thread.currentThread()` + the four-field memo compare)
+in front of the boundaried `resolveHandler` measured 16.2 -> 15.5 ns on the per-batch draw loop
+and nothing on `random_int` (14.4 -> 14.8). The boundary is not the 16-vs-5 gap; reverted. What
+the stable tier has and this one lacks is constant closure values (the handler's record is a
+compilation constant there) — not pursued further for now.
