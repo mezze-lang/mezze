@@ -184,7 +184,16 @@ public final class BigInts {
         return n;
     }
 
-    public static boolean eq(Object a, Object b) { return a.equals(b); }   // canonical: Long iff it fits
+    /** Canonical form (a Long iff it fits) makes equality plain; the virtual `equals` stays behind a boundary. */
+    public static boolean eq(Object a, Object b) {
+        if (a instanceof Long x && b instanceof Long y) return x.longValue() == y.longValue();
+        return eqBig(a, b);
+    }
+
+    @TruffleBoundary
+    private static boolean eqBig(Object a, Object b) {
+        return a.equals(b);
+    }
 
     @TruffleBoundary
     public static boolean isEven(Object a) {
