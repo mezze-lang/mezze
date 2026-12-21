@@ -451,3 +451,35 @@ runtime call anyway, so `IndirectCallNode.getUncached()` serves. Same build, A/B
 deref control 2.87 / 2.83. (The 17.9 / 38.6 in the first atom sweep were an older build.) A new
 AtomModuleTest checks a watcher actually runs on both paths — the old watch test's watcher was a
 no-op and could not tell.
+
+## The bimodal native-HOF callback kernels are a PROCESS-LAYOUT effect (2026-12-21)
+
+`deque::index_of` (dequeops k27) reads ~2.5k or ~4.8k ps/elem per run, `str::to_camel_case` (strops
+k20) 2.2k or 3.6k; `deque::for_each` (k19) is steady. Probed with interleaved runs of one binary:
+
+- Compile policy is NOT it. Truffle's default tier thresholds (400 / 10 000) or LastTier 1 000 instead
+  of the app's 16 / 100: still bimodal. `MEZZE_ENGINE_OPTS="engine.MultiTier=false"`: still slow.
+- What flips it is the process ENVIRONMENT. Any `MEZZE_JAVA_OPTS` — `-Dpolyglot.engine.MultiTier=false`,
+  `-Dmezze.noop=1`, or set but EMPTY (identical java command line) — ran fast 16/16 in interleaved
+  batches where the bare launcher was slow 4-6 of 6-8. Nothing reads that variable (it appears only in
+  error text). Unrelated variables of 8-40-char names stay bimodal; `MEZZE_JAVA_OPTZ=` 4/5 fast,
+  `MEZZE_A=` 3/5, `JAVA_OPTS=` 0/5. Traced runs (`-Dpolyglot.engine.Trace*`) were all fast for the same
+  reason — tracing could not observe the slow mode.
+- So it is layout (environment bytes move the initial stack and everything placed relative to it), the
+  "wrong data without doing anything obviously wrong" effect — not a Mezze compile or profile decision.
+  No `perf` on this host to name the micro-architectural cause; not pursued further.
+
+CONSEQUENCE FOR MEASURING: min-of-N picks the fast mode, which is why the ledger's min rows are mostly
+the 2.5k; a single-run A/B on one of these kernels can read 1.9x either way. Hold the environment fixed
+across an A/B and take the min, or interleave.
+
+## Closed with a reason, 2026-12-21
+
+- **Churned effect tier, 16 vs 5.2 ns.** The stable tier folds the handler record's closure values as
+  compilation constants; a per-batch performer's config cannot be one. Inlining the memo hit measured
+  ~4% (reverted earlier). Inherent to the shape.
+- **HttpServer / Ws per-request `fromFields`.** One cached shape lookup (a 2-6-name list hash) per
+  record, ~20 ns, three records a request: ~60 ns of a multi-µs request. Below 1%; left.
+- **Records steps 2-3** (a wrapper for a non-generic top-level loop also taken as a value; per-shape
+  copies for call sites passing different field sets). Real compiler work for shapes no measured case
+  has needed yet; step 1 (the common shape, 3 280 -> 426 ps) stays the landed part.
