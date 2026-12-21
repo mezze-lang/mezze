@@ -3979,8 +3979,15 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.OL.class)
     public static final class CallNativeOL {
-        @Specialization
+        /** The long fast path. A GROWING handler throws ArithmeticException when its answer left 64 bits. */
+        @Specialization(rewriteOn = ArithmeticException.class)
         public static long doInvoke(TypedNativeHandlers.OL handler, Object a) {
+            return handler.invoke(a);
+        }
+
+        @Specialization(replaces = "doInvoke")
+        public static Object doGrow(TypedNativeHandlers.OL handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowOL g) return g.big(a);
             return handler.invoke(a);
         }
     }
@@ -4046,6 +4053,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.OLLB handler, Object a, long b, long c) {
             return handler.invoke(a, b, c);
         }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLLB handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
+        }
     }
 
     /** Typed fast path, OLOB: three-operand mutation ops (receiver first). */
@@ -4055,6 +4068,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static boolean doInvoke(TypedNativeHandlers.OLOB handler, Object a, long b, Object c) {
             return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLOB handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), c);
         }
     }
 
@@ -4076,6 +4095,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static Object doInvoke(TypedNativeHandlers.OLLO handler, Object a, long b, long c) {
             return handler.invoke(a, b, c);
         }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLLO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
+        }
     }
 
     /** Typed fast path, OLOO: three-operand mutation ops (receiver first). */
@@ -4085,6 +4110,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.OLOO handler, Object a, long b, Object c) {
             return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLOO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), c);
         }
     }
 
@@ -4126,6 +4157,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.OLB handler, Object a, long b) {
             return handler.invoke(a, b);
         }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLB handler, Object a, Object b) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b));
+        }
     }
 
     /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
@@ -4156,6 +4193,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
         @Specialization(replaces = "doInvoke")
         public static Object doBoxed(TypedNativeHandlers.LLO handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLO g) return g.big(a, b);   // a grown Int argument
             return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
@@ -4191,6 +4229,13 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.OLO handler, Object a, long b) {
             return handler.invoke(a, b);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat), a growing handler takes it exactly. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLO handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowOLO g) return g.big(a, b);   // a grown Int argument
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 

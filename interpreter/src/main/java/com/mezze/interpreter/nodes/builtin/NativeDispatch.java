@@ -2330,15 +2330,15 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerFracHandlers() {
         reg("__native_make_frac", (r, c) ->
-            FracNatives.make(getLong(r, "numerator"), getLong(r, "denominator")));
+            FracNatives.make(getField(r, "numerator"), getField(r, "denominator")));
         reg("__native_int_to_frac", (r, c) ->
-            FracNatives.fromInt(getLong(r, "n")));
+            FracNatives.fromInt(getField(r, "n")));
         reg("__native_nat_to_frac", (r, c) ->
-            FracNatives.fromNat(getLong(r, "n")));
+            FracNatives.fromInt(getField(r, "n")));
         reg("__native_frac_numerator", (r, c) ->
-            FracNatives.numerator(getRecord(r, "n")));
+            FracNatives.num(getRecord(r, "n")));
         reg("__native_frac_denominator", (r, c) ->
-            FracNatives.denominator(getRecord(r, "n")));
+            FracNatives.den(getRecord(r, "n")));
         reg("__native_frac_add", (r, c) ->
             FracNatives.add(getRecord(r, "l"), getRecord(r, "r")));
         reg("__native_frac_subtract", (r, c) ->
@@ -3748,8 +3748,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // Primitive conversions
         reg("__native_int_to_mut", (r, c) -> {
-            long n = getLong(r, "n");
-            return new MutableInt(n);
+            return new MutableInt(getField(r, "n"));   // an Int in either form
         });
 
         reg("__native_int_to_immut", (r, c) -> {
@@ -3757,7 +3756,7 @@ public final class NativeDispatch extends MezzeNode {
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_int_to_immut expects MutableInt");
             }
-            return mutInt.get();
+            return mutInt.getValue();
         });
 
         reg("__native_float_to_mut", (r, c) -> {
@@ -4114,77 +4113,77 @@ public final class NativeDispatch extends MezzeNode {
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_read expects MutableInt");
             }
-            return mutInt.get();
+            return mutInt.getValue();
         });
 
         reg("__native_mut_int_write", (r, c) -> {
             Object nObj = getField(r, "n");
-            long v = getLong(r, "v");
+            Object v = getField(r, "v");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_write expects MutableInt");
             }
-            mutInt.set(v);
+            mutInt.updateBig(5, v);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_incr", (r, c) -> {
             Object nObj = getField(r, "n");
-            long delta = getLong(r, "delta");
+            Object delta = getField(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_incr expects MutableInt");
             }
-            mutInt.add(delta);
+            mutInt.updateBig(0, delta);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_decr", (r, c) -> {
             Object nObj = getField(r, "n");
-            long delta = getLong(r, "delta");
+            Object delta = getField(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_decr expects MutableInt");
             }
-            mutInt.subtract(delta);
+            mutInt.updateBig(1, delta);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_mul", (r, c) -> {
             Object nObj = getField(r, "n");
-            long factor = getLong(r, "factor");
+            Object factor = getField(r, "factor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_mul expects MutableInt");
             }
-            mutInt.multiply(factor);
+            mutInt.updateBig(2, factor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_div", (r, c) -> {
             Object nObj = getField(r, "n");
-            long divisor = getLong(r, "divisor");
+            Object divisor = getField(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_div expects MutableInt");
             }
-            mutInt.divide(divisor);
+            mutInt.updateBig(3, divisor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_mod", (r, c) -> {
             Object nObj = getField(r, "n");
-            long divisor = getLong(r, "divisor");
+            Object divisor = getField(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_mod expects MutableInt");
             }
-            mutInt.mod(divisor);
+            mutInt.updateBig(4, divisor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_cas", (r, c) -> {
             Object nObj = getField(r, "n");
-            long expected = getLong(r, "expected");
-            long newValue = getLong(r, "new_val");
+            Object expected = getField(r, "expected");
+            Object newValue = getField(r, "new_val");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_cas expects MutableInt");
             }
-            return mutInt.compareAndSwap(expected, newValue);
+            return mutInt.compareAndSwapValue(expected, newValue);
         });
 
         // MutFloat extended operations

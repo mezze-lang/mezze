@@ -41,11 +41,11 @@ object FracOps {
     // ==================== Frac -> scalar (TOTAL, so pure) ====================
     private val NUMERATOR = NativeOp("__native_frac_numerator",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
-    ) { a -> FracNatives.numerator(frac(a, 0, "n")) }
+    ) { a -> FracNatives.num(frac(a, 0, "n")) }
 
     private val DENOMINATOR = NativeOp("__native_frac_denominator",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
-    ) { a -> FracNatives.denominator(frac(a, 0, "n")) }
+    ) { a -> FracNatives.den(frac(a, 0, "n")) }
 
     private val LESS_THAN = NativeOp("__native_frac_less_than",
         listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)),
@@ -93,11 +93,11 @@ object FracOps {
 
     private val FROM_INT = NativeOp("__native_int_to_frac",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> FracNatives.fromInt(a.long(0)) }
+    ) { a -> FracNatives.fromInt(a.obj(0)) }
 
     private val FROM_NAT = NativeOp("__native_nat_to_frac",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> FracNatives.fromNat(a.long(0)) }
+    ) { a -> FracNatives.fromInt(a.obj(0)) }
 
     private val FROM_FLOAT = NativeOp("__native_float_to_frac",
         listOf(Param("f", SlotKind.DOUBLE)), SlotKind.OBJECT,
@@ -107,7 +107,7 @@ object FracOps {
     // `make` THROWS (zero denominator), so it is not pure; equals / greater_than are total.
     private val MAKE = NativeOp("__native_make_frac",
         listOf(Param("numerator", SlotKind.LONG), Param("denominator", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> FracNatives.make(a.long(0), a.long(1)) }
+    ) { a -> FracNatives.make(a.obj(0), a.obj(1)) }
 
     private val EQUALS = NativeOp("__native_frac_equals",
         listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
@@ -122,11 +122,11 @@ object FracOps {
     // for why never through a Kotlin function type). MEZZE_NO_TYPED_FRAC=1 at run time = the A side.
     init {
       if (System.getenv("MEZZE_NO_TYPED_FRAC") == null) {
-        TypedNativeHandlers.registerLLO("__native_make_frac", FracNatives::makeT)
-        TypedNativeHandlers.registerLO("__native_int_to_frac", FracNatives::fromIntT)
-        TypedNativeHandlers.registerLO("__native_nat_to_frac", FracNatives::fromNatT)
-        TypedNativeHandlers.registerOL("__native_frac_numerator", FracNatives::numeratorT)
-        TypedNativeHandlers.registerOL("__native_frac_denominator", FracNatives::denominatorT)
+        TypedNativeHandlers.registerGrowLLO("__native_make_frac", FracNatives::makeT, FracNatives::makeBig)
+        TypedNativeHandlers.registerGrowLO("__native_int_to_frac", FracNatives::fromIntT, FracNatives::fromIntBig)
+        TypedNativeHandlers.registerGrowLO("__native_nat_to_frac", FracNatives::fromNatT, FracNatives::fromIntBig)
+        TypedNativeHandlers.registerGrowOL("__native_frac_numerator", FracNatives::numeratorT, FracNatives::numBig)
+        TypedNativeHandlers.registerGrowOL("__native_frac_denominator", FracNatives::denominatorT, FracNatives::denBig)
         TypedNativeHandlers.registerOOO("__native_frac_add", FracNatives::addT)
         TypedNativeHandlers.registerOOO("__native_frac_subtract", FracNatives::subtractT)
         TypedNativeHandlers.registerOOO("__native_frac_multiply", FracNatives::multiplyT)

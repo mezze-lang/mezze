@@ -285,7 +285,7 @@ object MutOps {
 
     private val INT_READ = NativeOp("__native_mut_int_read",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG,
-    ) { a -> intRead(a.obj(0)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_read").getValue() }
 
     /**
      * The typed registrations, by METHOD REFERENCE.
@@ -300,7 +300,7 @@ object MutOps {
      * to build here.
      */
     init {
-        TypedNativeHandlers.registerOL("__native_mut_int_read", ::intRead)
+        TypedNativeHandlers.registerGrowOL("__native_mut_int_read", ::intRead) { o -> mi(o, "__native_mut_int_read").getValue() }
         TypedNativeHandlers.registerOL("__native_mut_seq_len", ::seqLen)
         TypedNativeHandlers.registerOB("__native_mut_bool_read", ::boolRead)
         TypedNativeHandlers.registerOO("__native_mut_bool_set_false", ::boolSetFalse)
@@ -316,12 +316,12 @@ object MutOps {
         TypedNativeHandlers.registerOD("__native_mut_float_read", ::floatRead)
         TypedNativeHandlers.registerODO("__native_mut_float_sub", ::floatSub)
         TypedNativeHandlers.registerODO("__native_mut_float_write", ::floatWrite)
-        TypedNativeHandlers.registerOLO("__native_mut_int_decr", ::intDecr)
-        TypedNativeHandlers.registerOLO("__native_mut_int_div", ::intDiv)
-        TypedNativeHandlers.registerOLO("__native_mut_int_incr", ::intIncr)
-        TypedNativeHandlers.registerOLO("__native_mut_int_mod", ::intMod)
-        TypedNativeHandlers.registerOLO("__native_mut_int_mul", ::intMul)
-        TypedNativeHandlers.registerOLO("__native_mut_int_write", ::intWrite)
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_decr", ::intDecr) { o, v -> mi(o, "__native_mut_int_decr").updateBig(1, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_div", ::intDiv) { o, v -> mi(o, "__native_mut_int_div").updateBig(3, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_incr", ::intIncr) { o, v -> mi(o, "__native_mut_int_incr").updateBig(0, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_mod", ::intMod) { o, v -> mi(o, "__native_mut_int_mod").updateBig(4, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_mul", ::intMul) { o, v -> mi(o, "__native_mut_int_mul").updateBig(2, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_write", ::intWrite) { o, v -> mi(o, "__native_mut_int_write").updateBig(5, v); UNIT }
         TypedNativeHandlers.registerOOB("__native_mut_map_contains", ::mapContains)
         TypedNativeHandlers.registerOL("__native_mut_map_size", ::mapSize)
         TypedNativeHandlers.registerOLO("__native_mut_seq_get", ::seqGet)
@@ -334,27 +334,27 @@ object MutOps {
     private fun intWrite(o: Any, v: Long): Any { mi(o, "__native_mut_int_write").set(v); return UNIT }
     private val INT_WRITE = NativeOp("__native_mut_int_write",
         listOf(Param("n", SlotKind.OBJECT), Param("v", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intWrite(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_write").updateBig(5, a.obj(1)); UNIT }
     private fun intIncr(o: Any, v: Long): Any { mi(o, "__native_mut_int_incr").add(v); return UNIT }
     private val INT_INCR = NativeOp("__native_mut_int_incr",
         listOf(Param("n", SlotKind.OBJECT), Param("delta", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intIncr(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_incr").updateBig(0, a.obj(1)); UNIT }
     private fun intDecr(o: Any, v: Long): Any { mi(o, "__native_mut_int_decr").subtract(v); return UNIT }
     private val INT_DECR = NativeOp("__native_mut_int_decr",
         listOf(Param("n", SlotKind.OBJECT), Param("delta", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intDecr(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_decr").updateBig(1, a.obj(1)); UNIT }
     private fun intMul(o: Any, v: Long): Any { mi(o, "__native_mut_int_mul").multiply(v); return UNIT }
     private val INT_MUL = NativeOp("__native_mut_int_mul",
         listOf(Param("n", SlotKind.OBJECT), Param("factor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intMul(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_mul").updateBig(2, a.obj(1)); UNIT }
     private fun intDiv(o: Any, v: Long): Any { mi(o, "__native_mut_int_div").divide(v); return UNIT }
     private val INT_DIV = NativeOp("__native_mut_int_div",
         listOf(Param("n", SlotKind.OBJECT), Param("divisor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intDiv(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_div").updateBig(3, a.obj(1)); UNIT }
     private fun intMod(o: Any, v: Long): Any { mi(o, "__native_mut_int_mod").mod(v); return UNIT }
     private val INT_MOD = NativeOp("__native_mut_int_mod",
         listOf(Param("n", SlotKind.OBJECT), Param("divisor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intMod(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_mod").updateBig(4, a.obj(1)); UNIT }
     /** `expected` BEFORE `new_val` — reversing them swaps the test with the
      *  value written, which still type-checks and still returns a Bool. */
     private val INT_CAS = NativeOp("__native_mut_int_cas",
@@ -954,9 +954,9 @@ object MutOps {
     // the cheap cell ops above. Same mismatch errors as the record forms. Not here: the
     // collection conversions (an O(n) copy dominates), bool_to_mut (no B->O shape).
     private val INT_TO_MUT = NativeOp("__native_int_to_mut", listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> MutableInt(a.long(0)) }
+    ) { a -> MutableInt(a.obj(0)) }
     private val INT_TO_IMMUT = NativeOp("__native_int_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG,
-    ) { a -> tIntToImmut(a.obj(0)) }
+    ) { a -> (a.obj(0) as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).getValue() }
     private val FLOAT_TO_MUT = NativeOp("__native_float_to_mut", listOf(Param("n", SlotKind.DOUBLE)), SlotKind.OBJECT,
     ) { a -> MutableFloat(a.double(0)) }
     private val FLOAT_TO_IMMUT = NativeOp("__native_float_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.DOUBLE,
@@ -998,8 +998,8 @@ object MutOps {
 
     init {
       if (System.getenv("MEZZE_NO_TYPED_MUT3") == null) {
-        TypedNativeHandlers.registerLO("__native_int_to_mut", ::tIntToMut)
-        TypedNativeHandlers.registerOL("__native_int_to_immut", ::tIntToImmut)
+        TypedNativeHandlers.registerGrowLO("__native_int_to_mut", ::tIntToMut) { n -> MutableInt(n) }
+        TypedNativeHandlers.registerGrowOL("__native_int_to_immut", ::tIntToImmut) { x -> (x as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).getValue() }
         TypedNativeHandlers.registerDO("__native_float_to_mut", ::tFloatToMut)
         TypedNativeHandlers.registerOD("__native_float_to_immut", ::tFloatToImmut)
         TypedNativeHandlers.registerOB("__native_bool_to_immut", ::tBoolToImmut)

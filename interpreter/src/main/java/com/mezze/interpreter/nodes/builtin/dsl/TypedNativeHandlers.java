@@ -294,6 +294,45 @@ public final class TypedNativeHandlers {
         });
     }
 
+    /** (long, long) -> Object whose arguments may have GROWN past 64 bits: `frac::make`. */
+    public interface GrowLLO extends LLO {
+        Object big(Object a, Object b);
+    }
+
+    public static void registerGrowLLO(String name, LLO fast, BigBin big) {
+        llo.put(name, new GrowLLO() {
+            @Override public Object invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    /**
+     * (Object) -> long whose result may have GROWN past 64 bits (`frac::numerator`, `mut_int_read`): the
+     * long form throws ArithmeticException when the answer does not fit, and the call site moves to [big].
+     */
+    public interface GrowOL extends OL {
+        Object big(Object a);
+    }
+
+    /** (Object, long) -> Object whose long argument may have GROWN: the mutable Int cell's updates. */
+    public interface GrowOLO extends OLO {
+        Object big(Object a, Object b);
+    }
+
+    public static void registerGrowOLO(String name, OLO fast, BigBin big) {
+        olo.put(name, new GrowOLO() {
+            @Override public Object invoke(Object a, long b) { return fast.invoke(a, b); }
+            @Override public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    public static void registerGrowOL(String name, OL fast, BigUn big) {
+        ol.put(name, new GrowOL() {
+            @Override public long invoke(Object a) { return fast.invoke(a); }
+            @Override public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
     public static void registerGrowLLB(String name, LLB fast, BigPred big) {
         llb.put(name, new GrowLLB() {
             @Override public boolean invoke(long a, long b) { return fast.invoke(a, b); }
