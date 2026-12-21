@@ -73,7 +73,7 @@ public final class NatNatives {
                 if (e > 0) b = Math.multiplyExact(b, b);
             }
         } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Power", base, exp);
+            throw overflow;   // the growing Int: the typed site moves to BigInts.pow
         }
         return result;
     }

@@ -540,8 +540,8 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
 
     private fun printExpr(expr: ParsedExpr) {
         when (expr) {
-            is ParsedIntLit -> append(expr.value.toString())
-            is ParsedNatLit -> append("${expr.value}n")
+            is ParsedIntLit -> append(expr.digits())
+            is ParsedNatLit -> append("${expr.digits()}n")
             is ParsedFloatLit -> append(formatFloat(expr.value))
             is ParsedFracLit -> append("${expr.numerator}//${expr.denominator}")
             is ParsedStringLit -> printStringLit(expr)
@@ -1398,8 +1398,8 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
     }
 
     private fun estimateExprWidth(expr: ParsedExpr): Int = when (expr) {
-        is ParsedIntLit -> expr.value.toString().length
-        is ParsedNatLit -> expr.value.toString().length + 1
+        is ParsedIntLit -> expr.digits().length
+        is ParsedNatLit -> expr.digits().length + 1
         is ParsedFloatLit -> expr.value.toString().length
         is ParsedFracLit -> expr.numerator.toString().length + expr.denominator.toString().length + 2
         is ParsedStringLit -> expr.parts.sumOf { when (it) { is ParsedStringPart.Literal -> it.value.length; is ParsedStringPart.Interpolation -> 4 } } + 2

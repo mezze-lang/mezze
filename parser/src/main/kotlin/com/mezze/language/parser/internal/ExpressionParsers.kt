@@ -2747,7 +2747,8 @@ internal val ParseSession.unaryExpression: Parser<ParsedExpr>
             // so members attach: `-5.abs {}`, `-5.to_float {}`, etc. (B9).
             when (literalToken?.type) {
                 TokenType.INTEGER -> continuePostfix(ParseResult.Success(
-                    ParsedIntLit(-literalToken.text.toLong(), opLoc),
+                    ("-" + literalToken.text).toLongOrNull()?.let { ParsedIntLit(it, opLoc) }
+                        ?: ParsedIntLit(0L, opLoc, big = "-" + literalToken.text),
                     streamAfterMinus.advance()
                 ))
                 TokenType.FLOAT -> continuePostfix(ParseResult.Success(
@@ -3407,35 +3408,18 @@ internal val ParseSession.literalExpression: Parser<ParsedExpr>
         when (token?.type) {
             TokenType.INTEGER -> {
                 val loc = tokenLoc(token, file)
+                // THE GROWING Int: a literal past 64 bits is its exact value (it was error P0125).
                 val value = token.text.toLongOrNull()
-                if (value == null) {
-                    // Fatal: the token IS an integer, it's just out of range — no
-                    // other alternative would parse it, so short-circuit the
-                    // alternation with this targeted message instead of letting a
-                    // shallower "Expected an expression" win.
-                    ParseResult.Failure(
-                        "Integer literal '${token.text}' is out of range for a 64-bit integer (max 9223372036854775807).",
-                        stream.getSourcePosition(), stream.getSourceLine(), stream.getSourceColumn(),
-                        isFatal = true,
-                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0125_INTEGER_LITERAL_OUT_OF_RANGE,
-                    )
-                } else {
-                    ParseResult.Success(ParsedIntLit(value, loc), stream.advance())
-                }
+                ParseResult.Success(
+                    if (value != null) ParsedIntLit(value, loc) else ParsedIntLit(0L, loc, big = token.text),
+                    stream.advance())
             }
             TokenType.NAT -> {
                 val loc = tokenLoc(token, file)
                 val value = token.text.toLongOrNull()
-                if (value == null) {
-                    ParseResult.Failure(
-                        "Natural-number literal '${token.text}n' is out of range for a 64-bit integer (max 9223372036854775807).",
-                        stream.getSourcePosition(), stream.getSourceLine(), stream.getSourceColumn(),
-                        isFatal = true,
-                        code = com.mezze.language.parsedast.diagnostics.ErrorCode.P0125_INTEGER_LITERAL_OUT_OF_RANGE,
-                    )
-                } else {
-                    ParseResult.Success(ParsedNatLit(value, loc), stream.advance())
-                }
+                ParseResult.Success(
+                    if (value != null) ParsedNatLit(value, loc) else ParsedNatLit(0L, loc, big = token.text),
+                    stream.advance())
             }
             TokenType.FLOAT -> {
                 val loc = tokenLoc(token, file)

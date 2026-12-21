@@ -44,68 +44,68 @@ object NatOps {
 
     private val ADD = NativeOp("__native_nat_add",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> PrimitiveNatives.natAdd(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.add(args.obj(0), args.obj(1)) }
 
     private val MULTIPLY = NativeOp("__native_nat_multiply",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> PrimitiveNatives.natMultiply(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.multiply(args.obj(0), args.obj(1)) }
 
     private val DIVIDE = NativeOp("__native_nat_divide",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> PrimitiveNatives.natDivide(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.divide(args.obj(0), args.obj(1)) }
 
     private val MODULO = NativeOp("__native_nat_modulo",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> PrimitiveNatives.natModulo(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.remainder(args.obj(0), args.obj(1)) }
 
     private val MIN = NativeOp("__native_nat_min",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.min(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.min(args.obj(0), args.obj(1)) }
 
     private val MAX = NativeOp("__native_nat_max",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.max(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.max(args.obj(0), args.obj(1)) }
 
     private val POW = NativeOp("__native_nat_pow",
         listOf(Param("base", SlotKind.LONG), Param("exp", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.pow(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.pow(args.obj(0), args.obj(1)) }
 
     // subtract_to_int: saturating subtraction returning Int (can go
     // negative). Result is LONG (Mezze's Int kind).
     private val SUBTRACT_TO_INT = NativeOp("__native_nat_subtract_to_int",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.subtractToInt(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.subtract(args.obj(0), args.obj(1)) }
 
     // ==================== ternary clamp ====================
     private val CLAMP = NativeOp("__native_nat_clamp",
         listOf(Param("n", SlotKind.LONG), Param("min", SlotKind.LONG), Param("max", SlotKind.LONG)),
         SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.clamp(args.long(0), args.long(1), args.long(2)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.clamp(args.obj(0), args.obj(1), args.obj(2)) }
 
     // ==================== Nat, Nat -> Bool comparisons ====================
     private val EQ = NativeOp("__native_nat_eq",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natEq(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.eq(args.obj(0), args.obj(1)) }
 
     private val NEQ = NativeOp("__native_nat_neq",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natNeq(args.long(0), args.long(1)) }
+    ) { args -> !com.mezze.interpreter.values.BigInts.eq(args.obj(0), args.obj(1)) }
 
     private val LT = NativeOp("__native_nat_lt",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natLt(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.compare(args.obj(0), args.obj(1)) < 0 }
 
     private val LE = NativeOp("__native_nat_le",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natLte(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.compare(args.obj(0), args.obj(1)) <= 0 }
 
     private val GT = NativeOp("__native_nat_gt",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natGt(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.compare(args.obj(0), args.obj(1)) > 0 }
 
     private val GE = NativeOp("__native_nat_ge",
         listOf(Param("l", SlotKind.LONG), Param("r", SlotKind.LONG)), SlotKind.BOOLEAN, pure = true,
-    ) { args -> PrimitiveNatives.natGte(args.long(0), args.long(1)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.compare(args.obj(0), args.obj(1)) >= 0 }
 
     // ==================== conversions ====================
     /**
@@ -116,38 +116,38 @@ object NatOps {
      */
     private val FROM_INT = NativeOp("__native_nat_from_int",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
-    ) { args -> NatNatives.fromInt(args.long(0)) }
+    ) { args -> (if (com.mezze.interpreter.values.BigInts.sign(args.obj(0)) as Long >= 0L) com.mezze.interpreter.values.MezzeVariant.some(args.obj(0)) else com.mezze.interpreter.values.MezzeVariant.none()) }
 
     private val TO_INT = NativeOp("__native_nat_to_int",
         listOf(Param("n", SlotKind.LONG)), SlotKind.LONG, pure = true,
-    ) { args -> NatNatives.toInt(args.long(0)) }
+    ) { args -> args.obj(0) }
 
     private val TO_STR = NativeOp("__native_nat_to_str",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
-    ) { args -> NatNatives.toString(args.long(0)) }
+    ) { args -> com.mezze.interpreter.values.BigInts.toString(args.obj(0)) }
 
     // ==================== typed registrations for BDSL ====================
     init {
         // (long, long) -> long: nat arith (nats are stored as longs).
-        TypedNativeHandlers.registerLLL("__native_nat_add", PrimitiveNatives::natAdd)
-        TypedNativeHandlers.registerLLL("__native_nat_multiply", PrimitiveNatives::natMultiply)
-        TypedNativeHandlers.registerLLL("__native_nat_divide", PrimitiveNatives::natDivide)
-        TypedNativeHandlers.registerLLL("__native_nat_modulo", PrimitiveNatives::natModulo)
-        TypedNativeHandlers.registerLLL("__native_nat_min", NatNatives::min)
-        TypedNativeHandlers.registerLLL("__native_nat_max", NatNatives::max)
-        TypedNativeHandlers.registerLLL("__native_nat_pow", NatNatives::pow)
-        TypedNativeHandlers.registerLLL("__native_nat_subtract_to_int", NatNatives::subtractToInt)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_add", PrimitiveNatives::natAdd, com.mezze.interpreter.values.BigInts::add)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_multiply", PrimitiveNatives::natMultiply, com.mezze.interpreter.values.BigInts::multiply)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_divide", PrimitiveNatives::natDivide, com.mezze.interpreter.values.BigInts::divide)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_modulo", PrimitiveNatives::natModulo, com.mezze.interpreter.values.BigInts::remainder)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_min", NatNatives::min, com.mezze.interpreter.values.BigInts::min)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_max", NatNatives::max, com.mezze.interpreter.values.BigInts::max)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_pow", NatNatives::pow, com.mezze.interpreter.values.BigInts::pow)
+        TypedNativeHandlers.registerGrowLLL("__native_nat_subtract_to_int", NatNatives::subtractToInt, com.mezze.interpreter.values.BigInts::subtract)
 
         // (long, long) -> boolean: nat comparisons.
-        TypedNativeHandlers.registerLLB("__native_nat_eq", PrimitiveNatives::natEq)
-        TypedNativeHandlers.registerLLB("__native_nat_neq", PrimitiveNatives::natNeq)
-        TypedNativeHandlers.registerLLB("__native_nat_lt", PrimitiveNatives::natLt)
-        TypedNativeHandlers.registerLLB("__native_nat_le", PrimitiveNatives::natLte)
-        TypedNativeHandlers.registerLLB("__native_nat_gt", PrimitiveNatives::natGt)
-        TypedNativeHandlers.registerLLB("__native_nat_ge", PrimitiveNatives::natGte)
+        TypedNativeHandlers.registerGrowLLB("__native_nat_eq", PrimitiveNatives::natEq, com.mezze.interpreter.values.BigInts::eq)
+        TypedNativeHandlers.registerGrowLLB("__native_nat_neq", PrimitiveNatives::natNeq) { a, b -> !com.mezze.interpreter.values.BigInts.eq(a, b) }
+        TypedNativeHandlers.registerGrowLLB("__native_nat_lt", PrimitiveNatives::natLt) { a, b -> com.mezze.interpreter.values.BigInts.compare(a, b) < 0 }
+        TypedNativeHandlers.registerGrowLLB("__native_nat_le", PrimitiveNatives::natLte) { a, b -> com.mezze.interpreter.values.BigInts.compare(a, b) <= 0 }
+        TypedNativeHandlers.registerGrowLLB("__native_nat_gt", PrimitiveNatives::natGt) { a, b -> com.mezze.interpreter.values.BigInts.compare(a, b) > 0 }
+        TypedNativeHandlers.registerGrowLLB("__native_nat_ge", PrimitiveNatives::natGte) { a, b -> com.mezze.interpreter.values.BigInts.compare(a, b) >= 0 }
 
         // (long) -> long: nat_to_int (nats stored as longs).
-        TypedNativeHandlers.registerLL("__native_nat_to_int", NatNatives::toInt)
+        TypedNativeHandlers.registerGrowLL("__native_nat_to_int", NatNatives::toInt) { a -> a }
     }
 
     // MEZZE_LOG_SCALAR_NATIVE census over `bench/cases/natops` (2026-12-20): the one Nat native

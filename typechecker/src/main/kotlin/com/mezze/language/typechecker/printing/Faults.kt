@@ -482,7 +482,7 @@ internal object Faults {
     fun operationThroughPerformer(access: ParsedMemberAccess, performer: String, effect: String, args: ParsedExpr?): TypeCheckError {
         fun shown(e: ParsedExpr?): String = when (e) {
             is ParsedStringLit -> if (e.parts.all { it is ParsedStringPart.Literal }) "\"" + e.parts.joinToString("") { (it as ParsedStringPart.Literal).value } + "\"" else "…"
-            is ParsedIntLit -> e.value.toString()
+            is ParsedIntLit -> e.digits()
             is ParsedIdentifier -> if (e.qualifier == null) e.localName else "…"
             else -> "…"
         }

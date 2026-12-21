@@ -16,19 +16,29 @@ sealed interface ParsedExpr {
 }
 
 
-/** Integer literal: `42` */
+/**
+ * Integer literal: `42`. THE GROWING Int (2026-12-21): a literal past 64 bits carries its decimal digits in
+ * [big] (and `value` is meaningless); the typechecker expands it into exact arithmetic on 64-bit pieces
+ * (BigLiteralDesugaring), so no later stage needs a second literal form. Read it as text with [digits].
+ */
 @Serializable
 data class ParsedIntLit(
     val value: Long,
-    override val loc: Loc
-) : ParsedExpr
+    override val loc: Loc,
+    val big: String? = null,
+) : ParsedExpr {
+    fun digits(): String = big ?: value.toString()
+}
 
-/** Natural number literal: `42n` */
+/** Natural number literal: `42n` — past 64 bits, as [ParsedIntLit]. */
 @Serializable
 data class ParsedNatLit(
     val value: Long,
-    override val loc: Loc
-) : ParsedExpr
+    override val loc: Loc,
+    val big: String? = null,
+) : ParsedExpr {
+    fun digits(): String = big ?: value.toString()
+}
 
 /** Float literal: `3.14` */
 @Serializable

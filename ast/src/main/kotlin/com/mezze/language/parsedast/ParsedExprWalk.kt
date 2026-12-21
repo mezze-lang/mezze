@@ -166,8 +166,8 @@ fun ParsedExpr.syntaxKind(): String = when (this) {
  * nothing of its own (a call, a record, a block…), which is found by its kind.
  */
 fun ParsedExpr.syntaxSymbols(): List<String> = when (this) {
-    is ParsedIntLit -> listOf(value.toString())
-    is ParsedNatLit -> listOf("${value}n")
+    is ParsedIntLit -> listOf(digits())
+    is ParsedNatLit -> listOf("${digits()}n")
     is ParsedIdentifier -> listOf(qualifier?.let { "$it$MODULE_PATH_SEPARATOR$localName" } ?: localName)
     is ParsedBinaryOp -> listOf(op.symbol)
     is ParsedMemberAccess -> listOf(member)

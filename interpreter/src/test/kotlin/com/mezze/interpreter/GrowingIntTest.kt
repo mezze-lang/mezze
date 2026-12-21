@@ -78,4 +78,17 @@ class GrowingIntTest {
 
     @Test fun `a big Int is a Nat`() =
         assertEquals(true, eval("match int::to_nat { n = int_max + 1 } is\n  Some { ... } -> True\n  None -> False"))
+
+    // ── literals: an Int literal past 64 bits is its exact value ──
+
+    @Test fun `an Int literal past 64 bits`() =
+        assertEquals("100000000000000000000", eval("int::to_str { n = 100000000000000000000 }"))
+
+    @Test fun `a negative Int literal past 64 bits`() {
+        assertEquals("-100000000000000000000", eval("int::to_str { n = 0 - 100000000000000000000 }"))
+        assertEquals("-100000000000000000000", eval("int::to_str { n = -100000000000000000000 }"))
+    }
+
+    @Test fun `a long literal is exact digit for digit`() =
+        assertEquals("123456789012345678901234567890123456789", eval("int::to_str { n = 123456789012345678901234567890123456789 }"))
 }

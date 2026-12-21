@@ -189,8 +189,9 @@ class SyntaxEncoder(private val facts: (Loc) -> HostValue) {
         Variant(e.syntaxKind(), HostValue.Record(fields.toList() + listOf("span" to span(e.loc), "facts" to facts(e.loc))))
 
     fun expr(e: ParsedExpr): HostValue = when (e) {
-        is ParsedIntLit -> node(e, "value" to IntV(e.value))
-        is ParsedNatLit -> node(e, "value" to IntV(e.value))
+        // A literal past 64 bits is quoted as the exact arithmetic it means (the growing Int).
+        is ParsedIntLit -> e.big?.let { expr(bigLiteralExpansion(it, nat = false, loc = e.loc)) } ?: node(e, "value" to IntV(e.value))
+        is ParsedNatLit -> e.big?.let { expr(bigLiteralExpansion(it, nat = true, loc = e.loc)) } ?: node(e, "value" to IntV(e.value))
         is ParsedFloatLit -> node(e, "value" to FloatV(e.value))
         is ParsedFracLit -> node(e, "num" to IntV(e.numerator), "den" to IntV(e.denominator))
         is ParsedStringLit -> node(e, "parts" to Seq(e.parts.map { p ->

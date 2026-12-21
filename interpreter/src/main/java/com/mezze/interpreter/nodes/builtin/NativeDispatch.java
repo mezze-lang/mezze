@@ -2248,47 +2248,47 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerNatHandlers() {
         reg("__native_nat_from_int", (r, c) ->
-            NatNatives.fromInt(getLong(r, "n")));
+            (BigInts.sign(getField(r, "n")).equals(-1L) ? MezzeVariant.none() : MezzeVariant.some(getField(r, "n"))));
         reg("__native_nat_from_string", (r, c) ->
             NatNatives.fromString(getString(r, "s")));
         reg("__native_nat_from_float", (r, c) ->
             NatNatives.fromFloat(getDouble(r, "n")));
         reg("__native_nat_to_int", (r, c) ->
-            NatNatives.toInt(getLong(r, "n")));
+            getField(r, "n"));
         reg("__native_nat_to_str", (r, c) ->
-            NatNatives.toString(getLong(r, "n")));
+            BigInts.toString(getField(r, "n")));
         reg("__native_nat_subtract_to_int", (r, c) ->
-            NatNatives.subtractToInt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.subtract(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_pow", (r, c) ->
-            NatNatives.pow(getLong(r, "base"), getLong(r, "exp")));
+            BigInts.pow(getField(r, "base"), getField(r, "exp")));
         reg("__native_nat_min", (r, c) ->
-            NatNatives.min(getLong(r, "l"), getLong(r, "r")));
+            BigInts.min(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_max", (r, c) ->
-            NatNatives.max(getLong(r, "l"), getLong(r, "r")));
+            BigInts.max(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_clamp", (r, c) ->
-            NatNatives.clamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
+            BigInts.clamp(getField(r, "n"), getField(r, "min"), getField(r, "max")));
         // Nat arithmetic
         reg("__native_nat_add", (r, c) ->
-            PrimitiveNatives.natAdd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.add(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_multiply", (r, c) ->
-            PrimitiveNatives.natMultiply(getLong(r, "l"), getLong(r, "r")));
+            BigInts.multiply(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_divide", (r, c) ->
-            PrimitiveNatives.natDivide(getLong(r, "l"), getLong(r, "r")));
+            BigInts.divide(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_modulo", (r, c) ->
-            PrimitiveNatives.natModulo(getLong(r, "l"), getLong(r, "r")));
+            BigInts.remainder(getField(r, "l"), getField(r, "r")));
         // Nat comparisons
         reg("__native_nat_eq", (r, c) ->
-            PrimitiveNatives.natEq(getLong(r, "l"), getLong(r, "r")));
+            BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_neq", (r, c) ->
-            PrimitiveNatives.natNeq(getLong(r, "l"), getLong(r, "r")));
+            !BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_lt", (r, c) ->
-            PrimitiveNatives.natLt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) < 0);
         reg("__native_nat_le", (r, c) ->
-            PrimitiveNatives.natLte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) <= 0);
         reg("__native_nat_gt", (r, c) ->
-            PrimitiveNatives.natGt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) > 0);
         reg("__native_nat_ge", (r, c) ->
-            PrimitiveNatives.natGte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) >= 0);
     }
 
     // ==================== Char ====================

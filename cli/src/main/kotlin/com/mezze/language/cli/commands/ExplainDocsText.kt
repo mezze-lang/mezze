@@ -736,25 +736,12 @@ Call the method on the value itself:
 let n = "hello".size {}
 ```
 """,
-    "P0125" to """# P0125: Integer literal too large
+    "P0125" to """# P0125: Integer literal too large (retired)
 
-An `Int` is a 64-bit signed integer, so it holds values from -9223372036854775808 to 9223372036854775807. A literal outside that range cannot be represented.
-
-If you need bigger numbers, use a type that can hold them (for example a `Float`, accepting its rounding), or keep the value within range.
-
-## Example
+This error is no longer reported. An `Int` grows past 64 bits, like Haskell's `Integer` or Python's `int`, so a literal of any size is its exact value:
 
 ```mezze
-let big = 9223372036854775808
-#         ^^^^^^^^^^^^^^^^^^^ one more than the largest Int
-```
-
-## How to fix
-
-Use a value that fits in 64 bits:
-
-```mezze
-let big = 9223372036854775807
+let big = 100000000000000000000
 ```
 """,
     "P0126" to """# P0126: A declaration's name goes on the same line as its keyword

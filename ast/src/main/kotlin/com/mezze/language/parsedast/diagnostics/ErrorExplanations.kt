@@ -82,8 +82,7 @@ fun ErrorCode.explain(): String = when (this) {
         "function that takes the value."
 
     ErrorCode.P0125_INTEGER_LITERAL_OUT_OF_RANGE ->
-        "An integer literal is larger than a 64-bit integer can hold " +
-        "(max 9223372036854775807, min -9223372036854775808)."
+        "RETIRED (2026-12-21): an integer literal of any size is its exact value — Int grows past 64 bits."
 
     ErrorCode.P0126_DECL_NAME_ON_NEW_LINE ->
         "A declaration's name must be on the same line as its keyword " +

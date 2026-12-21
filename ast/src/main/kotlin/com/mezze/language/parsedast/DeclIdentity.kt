@@ -688,8 +688,9 @@ private class Walker(
 
     private fun expr(expr: ParsedExpr, bound: Set<String>) {
         when (expr) {
-            is ParsedIntLit -> { b.append(byteArrayOf(HashTags.INTEGER_LITERAL)); b.appendLong(expr.value) }
-            is ParsedNatLit -> { b.append(byteArrayOf(0x01, HashTags.INTEGER_LITERAL)); b.appendLong(expr.value) }
+            // A literal past 64 bits hashes its digits too: every such literal has the same placeholder `value`.
+            is ParsedIntLit -> { b.append(byteArrayOf(HashTags.INTEGER_LITERAL)); b.appendLong(expr.value); expr.big?.let { b.append(it) } }
+            is ParsedNatLit -> { b.append(byteArrayOf(0x01, HashTags.INTEGER_LITERAL)); b.appendLong(expr.value); expr.big?.let { b.append(it) } }
             is ParsedFloatLit -> { b.append(byteArrayOf(HashTags.FLOAT_LITERAL)); b.appendLong(java.lang.Double.doubleToLongBits(expr.value)) }
             is ParsedFracLit -> { b.append(byteArrayOf(0x02, HashTags.FLOAT_LITERAL)); b.appendLong(expr.numerator); b.appendLong(expr.denominator) }
             is ParsedCharLit -> { b.append(byteArrayOf(0x03, HashTags.STRING_LITERAL)); b.appendInt(expr.value.code) }

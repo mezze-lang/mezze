@@ -161,7 +161,8 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
         val lit = t[j]
         val seed: ParsedExpr = try {
             when (lit.type) {
-                INTEGER -> ParsedIntLit(-lit.text.toLong(), opLoc)
+                INTEGER -> ("-" + lit.text).toLongOrNull()?.let { ParsedIntLit(it, opLoc) }
+                    ?: ParsedIntLit(0L, opLoc, big = "-" + lit.text)
                 FLOAT -> ParsedFloatLit(-lit.text.toDouble(), opLoc)
                 FRACTION -> {
                     val parts = lit.text.split("//")
@@ -264,8 +265,8 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
         val loc = if (tk.type == STRING) tokenLoc(tk, file) else loc1(tk)
         pos = i + 1
         return when (tk.type) {
-            INTEGER -> ParsedIntLit(tk.text.toLongOrNull() ?: bail(), loc)
-            NAT -> ParsedNatLit(tk.text.toLongOrNull() ?: bail(), loc)
+            INTEGER -> tk.text.toLongOrNull()?.let { ParsedIntLit(it, loc) } ?: ParsedIntLit(0L, loc, big = tk.text)
+            NAT -> tk.text.toLongOrNull()?.let { ParsedNatLit(it, loc) } ?: ParsedNatLit(0L, loc, big = tk.text)
             FLOAT -> ParsedFloatLit(try { tk.text.toDouble() } catch (e: NumberFormatException) { bail() }, loc)
             FRACTION -> {
                 val parts = tk.text.split("//")

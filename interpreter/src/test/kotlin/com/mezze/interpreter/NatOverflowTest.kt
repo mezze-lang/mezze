@@ -36,17 +36,26 @@ class NatOverflowTest {
         )
     }
 
-    @Test
-    fun `addition past the maximum overflows`() =
-        assertFails("max + 1", "$max + 1n", "Addition", "overflowed Nat")
+    /** The exact value through `nat::to_str` — a Long or a BigInteger alike. */
+    private fun assertGrows(label: String, body: String, expected: String, prelude: String = "") {
+        val r = runCatching { MezzeTestHelper.run("use std::nat\nuse std::math::core\n$prelude\nstd::nat::to_str { n = $body }") }
+        assertTrue(r.isSuccess, "$label: expected $expected, got a failure: ${r.exceptionOrNull()?.message}")
+        org.junit.jupiter.api.Assertions.assertEquals(expected, r.getOrNull(), label)
+    }
+
+    // THE GROWING Int (2026-12-21) covers Nat too: a Nat past 64 bits GROWS. Until then these were errors.
 
     @Test
-    fun `multiplication past the maximum overflows`() =
-        assertFails("max * 2", "$max * 2n", "Multiplication", "overflowed Nat")
+    fun `addition past the maximum grows`() =
+        assertGrows("max + 1", "$max + 1n", "9223372036854775808")
 
     @Test
-    fun `pow past the maximum overflows`() =
-        assertFails("2^63", "use std::math::core\nstd::math::core::pow_nat { base = 2n, exp = 63n }", "overflowed Nat")
+    fun `multiplication past the maximum grows`() =
+        assertGrows("max * 2", "$max * 2n", "18446744073709551614")
+
+    @Test
+    fun `pow past the maximum grows`() =
+        assertGrows("2^100", "std::math::core::pow_nat { base = 2n, exp = 100n }", "1267650600228229401496703205376")
 
     /**
      * The largest power that FITS must not fail. `pow` squared the base once more
@@ -61,12 +70,21 @@ class NatOverflowTest {
 
     /** Through a function, so the operands are runtime values — the shape sample found. */
     @Test
-    fun `overflow through a function`() =
-        assertFails(
-            "double",
-            "let double: { n: Nat } -> Nat = { n } -> n * 2n\ndouble { n = $max }",
-            "Multiplication", "overflowed Nat",
-        )
+    fun `growth through a function`() =
+        assertGrows("double", "double { n = $max }", "18446744073709551614",
+            prelude = "let double: { n: Nat } -> Nat = { n } -> n * 2n")
+
+    /** Every Nat route grows alike, and back through `to_int` and the comparisons. */
+    @Test
+    fun `nat routes grow alike`() {
+        assertGrows("max", "std::nat::max { l = $max + 3n, r = 1n }", "9223372036854775810")
+        org.junit.jupiter.api.Assertions.assertEquals(true, MezzeTestHelper.run(
+            "use std::nat\nstd::nat::to_int { n = $max + 1n } > 9223372036854775807 && $max + 1n > $max"))
+    }
+
+    @Test
+    fun `a Nat literal past 64 bits is its exact value`() =
+        assertGrows("literal", "99999999999999999999n", "99999999999999999999")
 
     @Test
     fun `division by zero is the guest error`() =

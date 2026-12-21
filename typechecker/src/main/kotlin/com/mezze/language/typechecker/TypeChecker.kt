@@ -389,7 +389,9 @@ class TypeChecker(
         pass.stamped = stamped
         val identityNames = PhaseTiming.phase(currentModulePath, "identity-names") { identityResolver.nameResolver(stamped, currentModulePath) }
         @Suppress("NAME_SHADOWING")
-        val module = PhaseTiming.phase(currentModulePath, "desugar-pipes") { desugarPipesInParsedModule(stamped) }
+        val module = PhaseTiming.phase(currentModulePath, "desugar-pipes") {
+            desugarBigLiteralsInParsedModule(desugarPipesInParsedModule(stamped))
+        }
 
         if (!TypeCheckCache.hasPersistence()) {
             TypeCheckCache.initializeInMemory()

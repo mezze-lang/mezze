@@ -476,20 +476,14 @@ public final class PrimitiveNatives {
     // a long, so an unguarded `+` WRAPPED a large Nat to a negative one — a natural
     // number below zero, the one thing the type rules out. Sum and product of two
     // non-negative longs can only leave range upward, so the exact ops suffice.
+    /** EXACT: overflow throws ArithmeticException and the typed site moves to the growing form (BigInts). */
     public static long natAdd(long l, long r) {
-        try {
-            return Math.addExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Addition", l, r);
-        }
+        return Math.addExact(l, r);
     }
 
+    /** EXACT: overflow throws ArithmeticException and the typed site moves to the growing form (BigInts). */
     public static long natMultiply(long l, long r) {
-        try {
-            return Math.multiplyExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Multiplication", l, r);
-        }
+        return Math.multiplyExact(l, r);
     }
 
     public static long natDivide(long l, long r) {

@@ -60,7 +60,7 @@ sealed interface StrandedExpression {
         }
 
         private fun simpleText(e: ParsedExpr): String? = when (e) {
-            is ParsedIntLit -> e.value.toString()
+            is ParsedIntLit -> e.digits()
             is ParsedIdentifier -> if (e.isQualified) null else e.localName
             else -> null
         }

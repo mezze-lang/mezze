@@ -828,8 +828,8 @@ private fun prettyPrintParsedDecl(decl: ParsedDecl): String {
 
 private fun prettyPrintParsedExpr(expr: ParsedExpr): String {
     return when (expr) {
-        is ParsedIntLit -> expr.value.toString()
-        is ParsedNatLit -> "${expr.value}n"
+        is ParsedIntLit -> expr.digits()
+        is ParsedNatLit -> "${expr.digits()}n"
         is ParsedFloatLit -> expr.value.toString()
         is ParsedFracLit -> "${expr.numerator}//${expr.denominator}"
         is ParsedStringLit -> {
