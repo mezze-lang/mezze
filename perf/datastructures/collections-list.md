@@ -4,7 +4,7 @@
 
 # list
 
-`std::collections::list` · 104 operations · 98 with a bench row · 85 with a number
+`std::collections::list` · 104 operations · 102 with a bench row · 89 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -29,7 +29,7 @@
 | `drop_while` | 1 228 | 20000 | 0 | — | listops:19 |
 | `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, listops, surface, no number |
 | `enumerate` | 1 222 | 20000 | 0 | — | listops:21 |
-| `equal_range` | **UNMEASURED** | | | | |
+| `equal_range` | 5 892 | 20000 | 0 | — | listops2:1 |
 | `equals` | 14 242 | 20000 | 0 | — | listops:22 |
 | `fill` | 1 775 | 20000 | 0 | — | listops:23 |
 | `fill_with` | 5 424 | 20000 | 0 | — | listops:24 |
@@ -71,7 +71,7 @@
 | `min_by` | 1 226 | 20000 | 0 | — | listops:59 |
 | `none` | — | | | | called in listops, no number |
 | `nth` | 596 | 20000 | 0 | — | listops:61 |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 14 247 | 20000 | 0 | — | listops2:2 |
 | `prepend` | 1 162 | 20000 | 0 | — | listops:62 |
 | `product` | 1 318 | 20000 | 0 | — | listops:63 |
 | `product_float` | 1 239 | 20000 | 0 | — | listops:64 |
@@ -84,14 +84,14 @@
 | `rotate_right` | 9 143 | 20000 | 0 | — | listops:71 |
 | `scan` | 17 258 | 20000 | 0 | — | listops:72 |
 | `singleton` | 12 166 |  |  | — | listsurface |
-| `size` | — | | | | called in dequeops, ds_matrix, iterops, list_fusion, list_ops_compare, list_perf, listops, mapops, mapsurface, nonemptylistops, seq_reconstruct, seqops, setops, sorted_mapops, sorted_setops, no number |
+| `size` | — | | | | called in dequeops, ds_matrix, iterops, list_fusion, list_ops_compare, list_perf, listops, listops2, mapops, mapsurface, nonemptylistops, seq_reconstruct, seqops, setops, setops2, sorted_mapops, sorted_setops, sorted_setops2, no number |
 | `slice` | 4 108 | 20000 | 0 | — | listops:75 |
 | `sliding` | — | | | | called in listops, no number |
 | `sort` | 9 573 | 20000 | 0 | — | listops:77 |
 | `sort_by` | 17 664 | 20000 | 0 | — | listops:78 |
 | `sort_by_key` | 46 094 | 20000 | 2 | — | listops:79 |
-| `span` | **UNMEASURED** | | | | |
-| `split_at` | **UNMEASURED** | | | | |
+| `span` | 8 272 | 20000 | 0 | — | listops2:3 |
+| `split_at` | 11 505 | 20000 | 0 | — | listops2:4 |
 | `stddev` | 4 561 | 20000 | 0 | — | listops:80 |
 | `sum` | 1 484 | 20000 | 0 | — | listops:81 |
 | `sum_float` | 1 225 | 20000 | 0 | — | listops:82 |
@@ -113,9 +113,9 @@
 | `zip` | 17 972 | 20000 | 0 | — | listops:97 |
 | `zip_with_index` | 1 199 | 20000 | 0 | — | listops:98 |
 
-## Unmeasured (6 of 104)
+## Unmeasured (2 of 104)
 
-`equal_range`, `flat_map`, `partition`, `span`, `split_at`, `unzip`
+`flat_map`, `unzip`
 
 ## Rows that bind to no declared op (95)
 

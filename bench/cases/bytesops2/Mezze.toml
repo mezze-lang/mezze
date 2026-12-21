@@ -1,0 +1,12 @@
+[package]
+name = "bytesops2"
+version = "0.1.0"
+
+[[app]]
+name = "bytesops2"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

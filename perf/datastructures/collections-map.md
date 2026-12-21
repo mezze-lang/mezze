@@ -4,7 +4,7 @@
 
 # map
 
-`std::collections::map` · 53 operations · 50 with a bench row · 43 with a number · point floor `map::size` = 415 ps
+`std::collections::map` · 53 operations · 51 with a bench row · 46 with a number · point floor `map::size` = 415 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,8 +21,8 @@
 | `filter_values` | 22 716 | 20000 | 1 | — | mapops:11 |
 | `find` | 13 677 | 20000 | 0 | — | mapops:12 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in collfold, fuseall, no number |
-| `from_iter` | — | | | | called in collfold, dequeops, listops, mapops, mutationops, seqops, sorted_mapops, no number |
+| `fold` | 4 835 | 20000 | 0 | — | mapops2:1 |
+| `from_iter` | 63 622 | 20000 | 3 | — | mapops2:2 |
 | `from_keys` | 80 021 | 20000 | 4 | — | mapops:13 |
 | `from_list` | 52 388 | 20000 | 2 | — | mapops:14 |
 | `get` | 34 | 20000 | 0 | — | mapops:15 |
@@ -44,7 +44,7 @@
 | `min_value` | 12 525 | 20000 | 0 | — | mapops:31 |
 | `none` | 12 554 | 20000 | 0 | — | mapops:32 |
 | `of` | 55 922 | 20000 | 2 | — | mapops:33 |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 44 870 | 20000 | 2 | — | mapops2:3 |
 | `reduce` | **UNMEASURED** | | | | |
 | `reject_keys` | 28 409 | 20000 | 1 | — | mapops:34 |
 | `remove` | 63 996 |  |  | 154.2x | mapsurface:15 |
@@ -62,9 +62,9 @@
 | `values_seq` | 2 258 | 20000 | 0 | — | mapops:46 |
 | `zip_maps` | 61 608 | 20000 | 3 | — | mapops:47 |
 
-## Unmeasured (3 of 53)
+## Unmeasured (2 of 53)
 
-`flat_map`, `partition`, `reduce`
+`flat_map`, `reduce`
 
 ## Rows that bind to no declared op (90)
 

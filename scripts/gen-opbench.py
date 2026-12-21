@@ -100,6 +100,14 @@ def callback(fields, ret):
     if not names:
         if is_tvar(ret) or ret == 'Int': return '{} -> x'
         if ret == 'Bool': return '{} -> x % 3 == 0'
+    if re.fullmatch(r"\{ ?\}", ret):            # a side-effect callback: nothing to do
+        return head + '{}'
+    if len(names) == 1 and ret.startswith('Option'):
+        return head + f'if {names[0]} % 2 == 0 then Some {{ val = {names[0]} }} else None'
+    if len(names) == 1 and ret.startswith('Result') and fields[0][0] != 'error':
+        return head + f'Ok {{ val = {names[0]} + 1 }}'
+    if names == ['acc', 'k', 'v'] and (is_tvar(ret) or ret == 'Int'):
+        return head + 'acc + k + v'
     if ret == 'Bool':
         if len(names) == 1: return head + f'{names[0]} % 3 == 0'
         if len(names) == 2: return head + f'{names[0]} < {names[1]}'
@@ -201,6 +209,9 @@ PERFORMERS = {
 }
 CELLS_USED = set()
 SCALAR_BYTES = False
+# GEN_CASE_SUFFIX=2 writes bench/cases/<module>ops2 — for ops added later, so the committed case's
+# kernel numbering (and its ledger rows) stay put.
+CASE_SUFFIX = os.environ.get('GEN_CASE_SUFFIX', '')
 HTTP_VALUES = False
 # Per-module realistic inputs for a field, in scalar mode: a URL op fed "123" walks no query and
 # no path, so it prices the degenerate case. Varies with the element so nothing is hoisted.
@@ -304,6 +315,7 @@ def arg_for(name, ty, prep):
     for coll, (var, _) in COLLS.items():
         if ty.startswith(coll + ' '):
             prep.add(var); return var
+    if ty == 'Char': return 'mkchar { code = 97 }'
     if ty == 'Int': return INT_BY_NAME.get(name, 'n / 2')
     if is_tvar(ty): return 'n / 2'
     if ty == 'Float': return '1.5'
@@ -321,6 +333,9 @@ def consume(ret):
     if ret == 'Frac': return 'frac::numerator { n = r }'
     for coll, (_, size) in COLLS.items():
         if ret.startswith(coll + ' '): return size
+    m = re.match(r"\{ (\w+): (\w+) ", ret)     # a record whose first field is a collection
+    if m and m.group(2) in COLLS: return COLLS[m.group(2)][1].replace('= r }', '= r.%s }' % m.group(1))
+    if re.fullmatch(r"\{ start: Int, end: Int \}", ret): return 'r.end - r.start'
     m = re.match(r"\{ (\w+): \[", ret)          # a record whose first field is a sequence
     if m: return 'seq::size { xs = r.%s }' % m.group(1)
     if ret.startswith('Option'): return 'if option::is_some { opt = r } then 1 else 0'
@@ -541,10 +556,10 @@ def main():
         out += rep * 3
         kernels.append((k, name, sig))
     out += '  else\n    println { msg = "no such kernel" }\n'
-    case = os.path.join(ROOT, 'bench/cases', module + 'ops')
+    case = os.path.join(ROOT, 'bench/cases', module + 'ops' + CASE_SUFFIX)
     os.makedirs(os.path.join(case, 'src'), exist_ok=True)
     open(os.path.join(case, 'src/app.mz'), 'w').write(out)
-    toml = open(os.path.join(ROOT, 'bench/cases/collfold/Mezze.toml')).read().replace('collfold', module + 'ops')
+    toml = open(os.path.join(ROOT, 'bench/cases/collfold/Mezze.toml')).read().replace('collfold', module + 'ops' + CASE_SUFFIX)
     open(os.path.join(case, 'Mezze.toml'), 'w').write(toml)
     with open(os.path.join(case, 'KERNELS.tsv'), 'w') as f:
         for kk, name, sig in kernels: f.write(f'{kk}\t{name}\t{sig}\n')

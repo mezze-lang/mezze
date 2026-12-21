@@ -4,7 +4,7 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 68 with a bench row · 55 with a number · point floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 72 with a bench row · 59 with a number · point floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -28,7 +28,7 @@
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 489 | 20000 | 0 | — | dequeops:18 |
 | `for_each` | 5 113 | 20000 | 0 | — | dequeops:19 |
-| `from_iter` | **UNMEASURED** | | | | |
+| `from_iter` | 16 953 | 20000 | 0 | — | dequeops2:1 |
 | `from_list` | 8 924 | 20000 | 0 | — | dequeops:20 |
 | `from_map` | 21 941 | 20000 | 1 | — | dequeops:21 |
 | `from_seq` | 8 487 | 20000 | 0 | — | dequeops:22 |
@@ -46,7 +46,7 @@
 | `min` | 7 026 | 20000 | 0 | — | dequeops:34 |
 | `min_by` | 16 339 | 20000 | 0 | — | dequeops:35 |
 | `none` | — | | | | called in dequeops, no number |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 13 021 | 20000 | 0 | — | dequeops2:2 |
 | `peek_back` | — | | | | called in dequeops, no number |
 | `peek_front` | 6 744 |  |  | 15.7x | dequeabi:3 |
 | `pop` | — | | | | called in dequeops, no number |
@@ -66,8 +66,8 @@
 | `size` | 430 |  |  | 1.0x | dsmore:7 |
 | `slice` | 3 782 | 20000 | 0 | — | dequeops:54 |
 | `sort` | 10 474 | 20000 | 0 | — | dequeops:55 |
-| `span` | **UNMEASURED** | | | | |
-| `split_at` | **UNMEASURED** | | | | |
+| `span` | 9 233 | 20000 | 0 | — | dequeops2:3 |
+| `split_at` | 7 573 | 20000 | 0 | — | dequeops2:4 |
 | `sum` | 731 | 20000 | 0 | — | dequeops:56 |
 | `sum_float` | 797 | 20000 | 0 | — | dequeops:57 |
 | `take` | 1 397 | 20000 | 0 | — | dequeops:58 |
@@ -82,9 +82,9 @@
 | `zip` | 11 460 | 20000 | 0 | — | dequeops:67 |
 | `zip_with_index` | 16 383 | 20000 | 0 | — | dequeops:68 |
 
-## Unmeasured (5 of 73)
+## Unmeasured (1 of 73)
 
-`flat_map`, `from_iter`, `partition`, `span`, `split_at`
+`flat_map`
 
 ## Rows that bind to no declared op (60)
 

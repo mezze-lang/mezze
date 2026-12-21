@@ -1,0 +1,5 @@
+1	collect_list	{ set: SortedSet 'a, f: { val: 'a } -> Option 'b <...> } -> List 'b <...>
+2	collect_seq	{ set: SortedSet 'a, f: { val: 'a } -> Option 'b <...> } -> ['b] <...>
+3	filter_map	{ set: SortedSet 'a, f: { val: 'a } -> Option 'b <...> } with Ord 'b -> SortedSet 'b <...>
+4	from_iter	{ it: Iter 'a } with Ord 'a -> SortedSet 'a
+5	partition	{ s: SortedSet 'a, p: { val: 'a } -> Bool <...> } -> { pass: SortedSet 'a, fail: SortedSet 'a } <...>

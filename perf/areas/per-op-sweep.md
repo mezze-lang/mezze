@@ -551,3 +551,21 @@ for a small object. `url_encode_component` 330 -> 234: it was `URLEncoder` (form
 input when nothing needs escaping (`UrlEncodeComponentTest` holds it to the old composition over 5 000
 random strings). `codec/core` is NOT generated: its case name collides with math `coreops` (the
 generator overwrote it once; restored).
+
+## The collection / core-type leftovers — 2026-12-21
+
+The generator now builds callbacks returning `{}` / `Option` / `Result` and the `{acc, k, v}` folder,
+reads `{ pass, fail }` / `{ l, r }` / `{ fsts, snds }` / `{ start, end }` results through their first
+field, and passes a `Char` outside scalar mode. 37 ops that were skipped go to `<module>ops2` cases
+(`GEN_CASE_SUFFIX=2`) so the committed cases keep their kernel numbers and ledger rows. Per element of
+20 000: option / result `fold`, `if_*`, `flat_map` 2-6 ns; iter `for_each` 2.5; list `equal_range` /
+`span` / `split_at` 6-12, `partition` 14; deque 8-17; set `collect_*` / `filter_map` / `from_iter` /
+`partition` 9-39; sorted_set 8-26; map `fold` 4.8, `from_iter` 64, `partition` 45; sorted_map `fold` 9.9,
+`from_iter` 71; bytes `to_str` 0.2 (an invalid-UTF-8 Err). str `pad_left` / `pad_right` time out — the
+kernel's artefact (scalar mode feeds `len = x`, so the padding grows with n). list `unzip` needs a pairs
+list and is not generated.
+
+**sorted_map `partition` 241 -> 9.1 ns an entry (26x).** Each entry went through `putObject`, an ordered
+insert, although the entries arrive in order and unique; `filter` already built its survivors with
+`MezzeSortedMap.ofSorted` (no comparison). Both halves now do; `range` too (same loop). Old binary vs new,
+same kernel; the 446 sorted-collection tests and the gates green.

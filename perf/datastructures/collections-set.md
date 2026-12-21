@@ -4,14 +4,14 @@
 
 # set
 
-`std::collections::set` · 52 operations · 45 with a bench row · 37 with a number
+`std::collections::set` · 52 operations · 51 with a bench row · 43 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | 31 476 |  |  | — | setprobe:3 |
 | `any` | 1 650 879 726 | 200000 | 8 254 | — | setprobe:7 |
-| `collect_list` | **UNMEASURED** | | | | |
-| `collect_seq` | **UNMEASURED** | | | | |
+| `collect_list` | 17 606 | 20000 | 0 | — | setops2:1 |
+| `collect_seq` | 13 948 | 20000 | 0 | — | setops2:2 |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
 | `contains_with_evidence` | 60 202 | 20000 | 3 | — | setops:4 |
 | `count` | 3 027 | 20000 | 0 | — | setops:5 |
@@ -19,12 +19,12 @@
 | `empty` | — | | | | called in mapsurface, setops, no number |
 | `equals` | — | | | | called in setops, no number |
 | `filter` | 2 678 | 20000 | 0 | — | setops:9 |
-| `filter_map` | **UNMEASURED** | | | | |
+| `filter_map` | 25 746 | 20000 | 1 | — | setops2:3 |
 | `find` | 37 053 |  |  | — | setprobe:4 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
-| `for_each` | **UNMEASURED** | | | | |
-| `from_iter` | **UNMEASURED** | | | | |
+| `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
+| `from_iter` | 38 804 | 20000 | 1 | — | setops2:5 |
 | `from_list` | — | | | | called in setops, no number |
 | `from_seq` | 27 554 | 20000 | 1 | — | setops:13 |
 | `from_seq_with_evidence` | 39 954 | 20000 | 1 | — | setops:14 |
@@ -44,7 +44,7 @@
 | `min` | 14 204 | 20000 | 0 | — | setops:28 |
 | `min_by` | 19 257 | 20000 | 0 | — | setops:29 |
 | `none` | — | | | | called in setops, no number |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 35 031 | 20000 | 1 | — | setops2:6 |
 | `product` | 914 | 20000 | 0 | — | setops:31 |
 | `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
 | `reduce` | 16 303 | 20000 | 0 | — | setops:33 |
@@ -52,7 +52,7 @@
 | `remove_all` | 36 966 | 20000 | 1 | — | setops:35 |
 | `remove_with_evidence` | 58 690 | 20000 | 2 | — | setops:36 |
 | `singleton` | — | | | | called in setops, no number |
-| `size` | — | | | | called in dequeops, listops, mapsurface, mutationops, seq_reconstruct, seqops, setops, sorted_setops, no number |
+| `size` | — | | | | called in dequeops, listops, mapsurface, mutationops, seq_reconstruct, seqops, setops, setops2, sorted_setops, no number |
 | `sum` | 729 | 20000 | 0 | — | setops:39 |
 | `sum_float` | 1 721 | 20000 | 0 | — | setops:40 |
 | `symmetric_difference` | 10 712 623 | 1000 | 10 712 | — | mapsurface:31 |
@@ -61,9 +61,9 @@
 | `to_sorted_set` | 92 469 | 20000 | 4 | — | setops:44 |
 | `union` | 8 660 089 | 1000 | 8 660 | — | mapsurface:28 |
 
-## Unmeasured (7 of 52)
+## Unmeasured (1 of 52)
 
-`collect_list`, `collect_seq`, `filter_map`, `flat_map`, `for_each`, `from_iter`, `partition`
+`flat_map`
 
 ## Rows that bind to no declared op (47)
 

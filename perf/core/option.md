@@ -4,17 +4,17 @@
 
 # option
 
-`std::option` · 16 operations · 12 with a bench row · 12 with a number
+`std::option` · 16 operations · 16 with a bench row · 16 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `filter` | 3 834 | 20000 | 0 | — | optionops:1 |
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 5 991 | 20000 | 0 | — | optionops2:1 |
 | `flatten` | 6 436 | 20000 | 0 | — | optionops:2 |
-| `fold` | **UNMEASURED** | | | | |
+| `fold` | 2 315 | 20000 | 0 | — | optionops2:2 |
 | `get_or` | 2 522 | 20000 | 0 | — | optionops:3 |
-| `if_none` | **UNMEASURED** | | | | |
-| `if_some` | **UNMEASURED** | | | | |
+| `if_none` | 2 434 | 20000 | 0 | — | optionops2:3 |
+| `if_some` | 2 226 | 20000 | 0 | — | optionops2:4 |
 | `is_none` | 3 128 | 20000 | 0 | — | optionops:4 |
 | `is_some` | 3 152 | 20000 | 0 | — | optionops:5 |
 | `map` | 4 936 | 20000 | 0 | — | optionops:6 |
@@ -25,9 +25,9 @@
 | `zip` | 8 764 | 20000 | 0 | — | optionops:11 |
 | `zip_with` | 6 109 | 20000 | 0 | — | optionops:12 |
 
-## Unmeasured (4 of 16)
+## Unmeasured (0 of 16)
 
-`flat_map`, `fold`, `if_none`, `if_some`
+none
 
 ## Rows that bind to no declared op (13)
 

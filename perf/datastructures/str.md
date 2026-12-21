@@ -4,7 +4,7 @@
 
 # str
 
-`std::str` · 32 operations · 29 with a bench row · 18 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 31 with a bench row · 18 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@
 | `join` | 10 949 | 20000 | 0 | — | strops:9 |
 | `last_index_of` | — | | | | called in strops, no number |
 | `lines` | — | | | | called in strops, no number |
-| `pad_left` | **UNMEASURED** | | | | |
-| `pad_right` | **UNMEASURED** | | | | |
+| `pad_left` | — | | | | called in strops2, no number |
+| `pad_right` | — | | | | called in strops2, no number |
 | `repeat` | 741 155 | 20000 | 37 | — | strops:12 |
 | `replace` | 103 | 20000 | 0 | — | strops:13 |
 | `replace_all` | 3 461 | 20000 | 0 | — | strops:14 |
@@ -41,9 +41,9 @@
 | `trim_start` | — | | | | called in strops, no number |
 | `words` | 1 124 | 20000 | 0 | — | strops:29 |
 
-## Unmeasured (3 of 32)
+## Unmeasured (1 of 32)
 
-`pad_left`, `pad_right`, `to_str`
+`to_str`
 
 ## Rows that bind to no declared op (20)
 

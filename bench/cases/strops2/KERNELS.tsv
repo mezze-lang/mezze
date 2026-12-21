@@ -1,0 +1,2 @@
+1	pad_left	{ s: Str, len: Int, c: Char } -> Str
+2	pad_right	{ s: Str, len: Int, c: Char } -> Str

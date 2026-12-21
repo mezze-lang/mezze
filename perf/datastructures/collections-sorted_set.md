@@ -4,15 +4,15 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 41 with a bench row · 30 with a number
+`std::collections::sorted_set` · 46 operations · 46 with a bench row · 35 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 13 552 |  |  | — | dsmore:6 |
 | `all` | — | | | | called in sorted_setops, no number |
 | `any` | 771 655 254 | 200000 | 3 858 | — | setprobe:9 |
-| `collect_list` | **UNMEASURED** | | | | |
-| `collect_seq` | **UNMEASURED** | | | | |
+| `collect_list` | 10 074 | 20000 | 0 | — | sorted_setops2:1 |
+| `collect_seq` | 8 303 | 20000 | 0 | — | sorted_setops2:2 |
 | `contains` | 12 334 |  |  | — | dsmore:5 |
 | `count` | 4 775 | 20000 | 0 | — | sorted_setops:5 |
 | `difference` | 891 | 20000 | 0 | — | sorted_setops:6 |
@@ -20,11 +20,11 @@
 | `empty` | — | | | | called in dsmore, sorted_setops, no number |
 | `equals` | 8 538 | 20000 | 0 | — | sorted_setops:9 |
 | `filter` | 4 453 | 20000 | 0 | — | sorted_setops:10 |
-| `filter_map` | **UNMEASURED** | | | | |
+| `filter_map` | 26 336 | 20000 | 1 | — | sorted_setops2:3 |
 | `find` | 24 389 |  |  | — | setprobe:6 |
 | `fold` | 3 722 | 20000 | 0 | — | sorted_setops:12 |
 | `for_each` | 4 432 | 20000 | 0 | — | sorted_setops:13 |
-| `from_iter` | **UNMEASURED** | | | | |
+| `from_iter` | 11 039 | 20000 | 0 | — | sorted_setops2:4 |
 | `from_list` | 5 734 | 20000 | 0 | — | sorted_setops:14 |
 | `from_seq` | 5 378 | 20000 | 0 | — | sorted_setops:15 |
 | `from_set` | 90 443 | 20000 | 4 | — | sorted_setops:16 |
@@ -37,14 +37,14 @@
 | `min` | — | | | | called in sorted_setops, no number |
 | `min_by` | 11 837 | 20000 | 0 | — | sorted_setops:24 |
 | `none` | — | | | | called in sorted_setops, no number |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 25 223 | 20000 | 1 | — | sorted_setops2:5 |
 | `product` | 637 | 20000 | 0 | — | sorted_setops:26 |
 | `product_float` | 653 | 20000 | 0 | — | sorted_setops:27 |
 | `range` | — | | | | called in sorted_setops, no number |
 | `reduce` | 7 746 | 20000 | 0 | — | sorted_setops:29 |
 | `remove` | — | | | | called in dsmore, sorted_setops, no number |
 | `singleton` | 33 | 20000 | 0 | — | sorted_setops:31 |
-| `size` | — | | | | called in dequeops, dsmore, listops, seq_reconstruct, seqops, setops, sorted_setops, no number |
+| `size` | — | | | | called in dequeops, dsmore, listops, seq_reconstruct, seqops, setops, sorted_setops, sorted_setops2, no number |
 | `sum` | 477 | 20000 | 0 | — | sorted_setops:33 |
 | `sum_float` | 657 | 20000 | 0 | — | sorted_setops:34 |
 | `symmetric_difference` | 1 035 | 20000 | 0 | — | sorted_setops:35 |
@@ -55,9 +55,9 @@
 | `to_set` | 28 769 | 20000 | 1 | — | sorted_setops:40 |
 | `union` | 1 478 | 20000 | 0 | — | sorted_setops:41 |
 
-## Unmeasured (5 of 46)
+## Unmeasured (0 of 46)
 
-`collect_list`, `collect_seq`, `filter_map`, `from_iter`, `partition`
+none
 
 ## Rows that bind to no declared op (38)
 

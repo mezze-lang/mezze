@@ -4,7 +4,7 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 37 with a bench row · 25 with a number · point floor `sorted_map::size` = 419 ps
+`std::collections::sorted_map` · 38 operations · 38 with a bench row · 28 with a number · point floor `sorted_map::size` = 419 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -18,8 +18,8 @@
 | `filter_keys` | 13 254 | 20000 | 0 | — | sorted_mapops:8 |
 | `filter_values` | 17 190 | 20000 | 0 | — | sorted_mapops:9 |
 | `floor_key` | — | | | | called in dsmore, sorted_mapops, no number |
-| `fold` | — | | | | called in collfold, no number |
-| `from_iter` | — | | | | called in collfold, dequeops, listops, seqops, sorted_mapops, no number |
+| `fold` | 9 922 | 20000 | 0 | — | sorted_mapops2:1 |
+| `from_iter` | 70 995 | 20000 | 3 | — | sorted_mapops2:2 |
 | `from_list` | 58 710 | 20000 | 2 | — | sorted_mapops:11 |
 | `from_map` | 458 102 | 20000 | 22 | — | sorted_mapops:12 |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |
@@ -34,7 +34,7 @@
 | `max_key` | — | | | | called in sorted_mapops, no number |
 | `min_entry` | — | | | | called in sorted_mapops, no number |
 | `min_key` | — | | | | called in sorted_mapops, no number |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 240 489 | 20000 | 12 | — | sorted_mapops2:3 |
 | `range` | — | | | | called in sorted_mapops, no number |
 | `remove` | 425 | 20000 | 0 | — | sorted_mapops:26 |
 | `singleton` | — | | | | called in sorted_mapops, no number |
@@ -47,11 +47,11 @@
 | `to_map` | 38 719 | 20000 | 1 | — | sorted_mapops:34 |
 | `values` | 5 455 | 20000 | 0 | — | sorted_mapops:35 |
 
-## Unmeasured (1 of 38)
+## Unmeasured (0 of 38)
 
-`partition`
+none
 
-## Rows that bind to no declared op (33)
+## Rows that bind to no declared op (34)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -83,6 +83,7 @@ real; the name needs a home.
 | `sorted_map::map_keys_after` | 66 909 | sorted_mapops:19 |
 | `sorted_map::map_values_200_entries` | 137 931 | sorted_mapops:20 |
 | `sorted_map::map_values_after` | 20 111 | sorted_mapops:20 |
+| `sorted_map::partition_ofsorted` | 9 132 | sorted_mapops2:3 |
 | `sorted_map::remove_200_entries` | 581 | sorted_mapops:26 |
 | `sorted_map::size_200_entries` | 45 | sorted_mapops:28 |
 | `sorted_map::sum_values_200_entries` | 522 | sorted_mapops:30 |

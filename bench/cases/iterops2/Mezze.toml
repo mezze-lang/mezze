@@ -1,0 +1,12 @@
+[package]
+name = "iterops2"
+version = "0.1.0"
+
+[[app]]
+name = "iterops2"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

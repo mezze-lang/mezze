@@ -4,17 +4,17 @@
 
 # result
 
-`std::result` · 16 operations · 12 with a bench row · 12 with a number
+`std::result` · 16 operations · 15 with a bench row · 15 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 3 511 | 20000 | 0 | — | resultops2:1 |
 | `flatten` | 6 854 | 20000 | 0 | — | resultops:1 |
 | `fold` | 2 085 | 20000 | 0 | — | resultops:2 |
 | `from_option` | 4 128 | 20000 | 0 | — | resultops:3 |
 | `get_or` | 1 815 | 20000 | 0 | — | resultops:4 |
-| `if_err` | **UNMEASURED** | | | | |
-| `if_ok` | **UNMEASURED** | | | | |
+| `if_err` | 2 962 | 20000 | 0 | — | resultops2:2 |
+| `if_ok` | 2 837 | 20000 | 0 | — | resultops2:3 |
 | `is_err` | 2 984 | 20000 | 0 | — | resultops:5 |
 | `is_ok` | 3 125 | 20000 | 0 | — | resultops:6 |
 | `map` | 3 609 | 20000 | 0 | — | resultops:7 |
@@ -25,9 +25,9 @@
 | `to_option` | 4 617 | 20000 | 0 | — | resultops:11 |
 | `zip` | 4 637 | 20000 | 0 | — | resultops:12 |
 
-## Unmeasured (4 of 16)
+## Unmeasured (1 of 16)
 
-`flat_map`, `if_err`, `if_ok`, `or_else`
+`or_else`
 
 ## Rows that bind to no declared op (12)
 

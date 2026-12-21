@@ -4,7 +4,7 @@
 
 # iter
 
-`std::collections::iter` · 31 operations · 28 with a bench row · 21 with a number
+`std::collections::iter` · 31 operations · 29 with a bench row · 22 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -23,9 +23,9 @@
 | `first` | — | | | | called in iterops, no number |
 | `flat_map` | 494 |  |  | — | iter_perf_compare:10 |
 | `fold` | 2 898 | 20000 | 0 | — | iterops:12 |
-| `for_each` | **UNMEASURED** | | | | |
+| `for_each` | 2 535 | 20000 | 0 | — | iterops2:1 |
 | `from_list` | 3 170 | 20000 | 0 | — | iterops:13 |
-| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, iterops, iterremit, listops, mapops, mutationops, seqops, sorted_mapops, no number |
+| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
 | `last` | 1 792 | 20000 | 0 | — | iterops:15 |
 | `map` | 8 080 | 20000 | 0 | — | iterops:16 |
 | `once` | — | | | | called in iterops, no number |
@@ -40,9 +40,9 @@
 | `unfold` | — | | | | called in iterremit, recfields, no number |
 | `zip` | 11 499 | 20000 | 0 | — | iterops:26 |
 
-## Unmeasured (3 of 31)
+## Unmeasured (2 of 31)
 
-`cursor`, `cursor_next`, `for_each`
+`cursor`, `cursor_next`
 
 ## Rows that bind to no declared op (26)
 

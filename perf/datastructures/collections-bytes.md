@@ -4,7 +4,7 @@
 
 # bytes
 
-`std::collections::bytes` · 26 operations · 24 with a bench row · 18 with a number · point floor `bytes::size` = 416 ps
+`std::collections::bytes` · 26 operations · 25 with a bench row · 19 with a number · point floor `bytes::size` = 416 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -33,11 +33,11 @@
 | `to_base64` | 139 | 20000 | 0 | — | bytesops:22 |
 | `to_hex` | 1 081 | 20000 | 0 | — | bytesops:23 |
 | `to_seq` | 459 | 20000 | 0 | — | bytesops:24 |
-| `to_str` | **UNMEASURED** | | | | |
+| `to_str` | 205 | 20000 | 0 | — | bytesops2:1 |
 
-## Unmeasured (2 of 26)
+## Unmeasured (1 of 26)
 
-`concat_all`, `to_str`
+`concat_all`
 
 ## Rows that bind to no declared op (19)
 

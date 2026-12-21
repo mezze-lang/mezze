@@ -1,0 +1,4 @@
+1	from_iter	{ it: Iter 'a } -> Deque 'a
+2	partition	{ d: Deque 'a, p: { val: 'a } -> Bool <...> } -> { pass: Deque 'a, fail: Deque 'a } <...>
+3	span	{ d: Deque 'a, p: { val: 'a } -> Bool <...> } -> { l: Deque 'a, r: Deque 'a } <...>
+4	split_at	{ d: Deque 'a, i: Int } -> { l: Deque 'a, r: Deque 'a }

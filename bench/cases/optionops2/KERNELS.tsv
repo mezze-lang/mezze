@@ -1,0 +1,4 @@
+1	flat_map	{ opt: Option 'a, f: { val: 'a } -> Option 'b <...> } -> Option 'b <...>
+2	fold	{ opt: Option 'a, on_none: {} -> 'b <...>, on_some: { val: 'a } -> 'b <...> } -> 'b <...>
+3	if_none	{ opt: Option 'a, action: {} -> {} <...> } -> {} <...>
+4	if_some	{ opt: Option 'a, action: { val: 'a } -> {} <...> } -> {} <...>
