@@ -636,3 +636,10 @@ poll. Java k6 now does the same: Mezze 93 µs vs Java 70 (1.3x, both runs). The 
 server-side per connection — Mezze's `serve_on` spawns a `LoomAsync` task per accept (spawn is ~8 µs,
 the continuations worktree's E-backlog item); the Java server starts a bare virtual thread. Recorded,
 not chased here.
+**HTTP, made fair.** `bench/java/HelidonBaseline.java` drives the SAME stack Mezze runs — a Helidon
+WebServer on 127.0.0.1 with tcpNoDelay and one reused Helidon WebClient with a read timeout — from Java
+(compiled against the built `httpio` jar). Warm (60 reps): Mezze pooled GET 55-62 µs vs Java+Helidon 49
+(1.13-1.25x). At 20 reps the same pair read 143 vs 52 — HTTP warms slowly (Helidon's paths plus the
+handler's dispatch into the Truffle context), so every HTTP row here needs >= 40 reps. JFR (warm): Helidon's
+own request handling dominates; the Mezze-side frames are the per-request header conversion
+(`MezzeMap.fromJavaMap` / `fromEntries`) and `requestRecord`, a few samples each.
