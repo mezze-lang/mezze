@@ -1,0 +1,14 @@
+1	append_bytes	{ path: Str, bytes: Bytes } -> Result {} FsError <FileSystem>
+2	append_text	{ path: Str, text: Str } -> Result {} FsError <FileSystem>
+3	create_directories	{ path: Str } -> Result {} FsError <FileSystem>
+4	create_exclusive	{ path: Str, bytes: Bytes } -> Result Bool FsError <FileSystem>
+5	delete_recursive	{ path: Str } -> Result {} FsError <FileSystem>
+6	ensure_directory	{ path: Str } -> Result {} FsError <FileSystem>
+7	exists	{ path: Str } -> Result Bool FsError <FileSystem>
+8	file_size	{ path: Str } -> Result Int FsError <FileSystem>
+9	is_directory	{ path: Str } -> Result Bool FsError <FileSystem>
+10	is_file	{ path: Str } -> Result Bool FsError <FileSystem>
+11	read_text	{ path: Str } -> Result Str FsError <FileSystem>
+12	read_text_or	{ path: Str, def: Str } -> Str <FileSystem>
+13	write_text	{ path: Str, text: Str } -> Result {} FsError <FileSystem>
+14	write_text_mkdirs	{ path: Str, text: Str } -> Result {} FsError <FileSystem>

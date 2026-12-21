@@ -207,6 +207,14 @@ PERFORMERS = {
     'filesystem': ('MemoryDisk in perform MemoryFileSystem',
                    'use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem }\n'),
 }
+# GEN_IO=1: the REAL-I/O variant (USER 2026-12-21: "use real io for benchmarks too"). The
+# filesystem ops run under LocalFileSystem on a case-local directory on disk (`.fsio/<x>`), made at
+# the start of every pass; the in-memory case stays, as the dispatch-only row. Written to <module>opsio.
+IO = os.environ.get('GEN_IO') == '1'
+IO_SETUP = {}
+if IO:
+    PERFORMERS['filesystem'] = ('LocalFileSystem', 'use std::effects::filesystem::{ LocalFileSystem }\n')
+    IO_SETUP['filesystem'] = '      let made = filesystem::ensure_directory { path = ".fsio" }\n'
 CELLS_USED = set()
 SCALAR_BYTES = False
 # `pub let f = { n: Float } -> …` carries no signature the parser reads (only the parameter is
@@ -217,12 +225,13 @@ EXTRA_SIGS = {
 }
 # GEN_CASE_SUFFIX=2 writes bench/cases/<module>ops2 — for ops added later, so the committed case's
 # kernel numbering (and its ledger rows) stay put.
-CASE_SUFFIX = os.environ.get('GEN_CASE_SUFFIX', '')
+CASE_SUFFIX = os.environ.get('GEN_CASE_SUFFIX', '') or ('io' if os.environ.get('GEN_IO') == '1' else '')
 HTTP_VALUES = False
 # Per-module realistic inputs for a field, in scalar mode: a URL op fed "123" walks no query and
 # no path, so it prices the degenerate case. Varies with the element so nothing is hoisted.
 _URL_ID = 'str::concat { l = "/users/", r = int::to_str { n = x } }'
 FIELD_OVERRIDES = {
+    **({('filesystem', 'path'): 'str::concat { l = ".fsio/", r = int::to_str { n = x } }'} if os.environ.get('GEN_IO') == '1' else {}),
     ('http', 'url'): 'str::concat { l = ' + _URL_ID + ', r = "/posts?page=2&e=1&tag=a&tag=b" }',
     ('http', 'path'): 'str::concat { l = ' + _URL_ID + ', r = "/posts" }',
     ('http', 'pattern'): '"/users/:id/posts"',
@@ -548,6 +557,7 @@ def main():
                 if pv: out += PREP[pv] if pv not in prep else ''
             body = f'        {call}\n        0\n' if use == '0' else f'        let r = {call}\n        {use}\n'
             out += ('    let f: {} -> Int <*> = {} -> perform ' if open_row else '    let f = {} -> perform ') + PERFORMERS[module][0] + ' in do\n'
+            out += IO_SETUP.get(module, '')
             for cell in sorted(CELLS_USED):
                 out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
             if fields and not scalar and not CELLS_USED and module != 'mutation':

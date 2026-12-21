@@ -1,0 +1,5 @@
+lines	argument handle: FileHandle
+watch	argument handle: WatchHandle
+with_lines	callback parameter type 'acc, Str
+with_read	callback parameter type FileHandle
+with_write	argument mode: OpenMode

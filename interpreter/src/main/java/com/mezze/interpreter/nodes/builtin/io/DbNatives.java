@@ -91,10 +91,6 @@ public final class DbNatives {
         return MezzeVariant.noPayload(MezzeVariant.TagRegistry.getGlobal(), tag(ctor));
     }
 
-    private static MezzeVariant withVal(String ctor, Object value) {
-        return MezzeVariant.singlePayloadFused(
-            MezzeVariant.TagRegistry.getGlobal(), tag(ctor), value, "val");
-    }
 
     /** `DbError` by what the caller can DO about it — see the class note. */
     private static MezzeVariant dbError(SQLException e, String sql) {
@@ -135,31 +131,62 @@ public final class DbNatives {
             MezzeRecord.fromFields(new String[]{"msg"}, new Object[]{msg}));
     }
 
-    /** One column value as a `DbValue`. */
+    /** The `DbValue` constructor tags, looked up once (they were a name lookup per CELL). */
+    private static final class Tags {
+        static final int NULL = tag("DbNull"), INT = tag("DbInt"), FLOAT = tag("DbFloat"),
+                         STR = tag("DbStr"), BOOL = tag("DbBool"), BYTES = tag("DbBytes");
+    }
+
+    private static MezzeVariant cell(int t, Object value) {
+        return MezzeVariant.singlePayloadFused(MezzeVariant.TagRegistry.getGlobal(), t, value, "val");
+    }
+
+    /**
+     * One column value as a `DbValue`. The value `getObject` already answered is used when its Java
+     * type is the declared one — a second typed fetch per cell (`getLong` after `getObject`) was half of
+     * what `select all` paid over JDBC itself: 1.72 us a row of three against Java's 0.45
+     * (bench/cases/dbio k3, 2026-12-21).
+     */
     private static Object dbValue(ResultSet rs, int col, int sqlType) throws SQLException {
         Object raw = rs.getObject(col);
-        if (raw == null) return noPayload("DbNull");
+        if (raw == null) return MezzeVariant.noPayload(MezzeVariant.TagRegistry.getGlobal(), Tags.NULL);
+        if (raw instanceof String str && sqlType != java.sql.Types.BLOB && sqlType != java.sql.Types.BINARY
+                && sqlType != java.sql.Types.VARBINARY && sqlType != java.sql.Types.LONGVARBINARY
+                && !isNumericType(sqlType) && sqlType != java.sql.Types.BOOLEAN && sqlType != java.sql.Types.BIT) {
+            return cell(Tags.STR, str);
+        }
         return switch (sqlType) {
             case java.sql.Types.INTEGER, java.sql.Types.BIGINT, java.sql.Types.SMALLINT,
-                 java.sql.Types.TINYINT -> withVal("DbInt", rs.getLong(col));
+                 java.sql.Types.TINYINT -> cell(Tags.INT,
+                     raw instanceof Long l ? l : raw instanceof Integer i ? (Object) i.longValue() : rs.getLong(col));
             case java.sql.Types.FLOAT, java.sql.Types.REAL, java.sql.Types.DOUBLE,
-                 java.sql.Types.NUMERIC, java.sql.Types.DECIMAL -> withVal("DbFloat", rs.getDouble(col));
-            case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> withVal("DbBool", rs.getBoolean(col));
+                 java.sql.Types.NUMERIC, java.sql.Types.DECIMAL -> cell(Tags.FLOAT,
+                     raw instanceof Double d ? d : rs.getDouble(col));
+            case java.sql.Types.BOOLEAN, java.sql.Types.BIT -> cell(Tags.BOOL, rs.getBoolean(col));
             case java.sql.Types.BLOB, java.sql.Types.BINARY, java.sql.Types.VARBINARY,
-                 java.sql.Types.LONGVARBINARY -> withVal("DbBytes",
+                 java.sql.Types.LONGVARBINARY -> cell(Tags.BYTES,
                      new BytesNatives.MezzeBytes(rs.getBytes(col)));
             // SQLite is dynamically typed: a column declared INTEGER can hand back
             // a string. Fall back on the VALUE's Java type rather than the column's
             // declared one, which is why this is not an error case.
             default -> {
-                if (raw instanceof Long l) yield withVal("DbInt", l);
-                else if (raw instanceof Integer i) yield withVal("DbInt", i.longValue());
-                else if (raw instanceof Double d) yield withVal("DbFloat", d);
-                else if (raw instanceof Float f) yield withVal("DbFloat", (double) f);
-                else if (raw instanceof Boolean b) yield withVal("DbBool", b);
-                else if (raw instanceof byte[] bs) yield withVal("DbBytes", new BytesNatives.MezzeBytes(bs));
-                else yield withVal("DbStr", String.valueOf(raw));
+                if (raw instanceof Long l) yield cell(Tags.INT, l);
+                else if (raw instanceof Integer i) yield cell(Tags.INT, i.longValue());
+                else if (raw instanceof Double d) yield cell(Tags.FLOAT, d);
+                else if (raw instanceof Float f) yield cell(Tags.FLOAT, (double) f);
+                else if (raw instanceof Boolean b) yield cell(Tags.BOOL, b);
+                else if (raw instanceof byte[] bs) yield cell(Tags.BYTES, new BytesNatives.MezzeBytes(bs));
+                else yield cell(Tags.STR, String.valueOf(raw));
             }
+        };
+    }
+
+    private static boolean isNumericType(int t) {
+        return switch (t) {
+            case java.sql.Types.INTEGER, java.sql.Types.BIGINT, java.sql.Types.SMALLINT, java.sql.Types.TINYINT,
+                 java.sql.Types.FLOAT, java.sql.Types.REAL, java.sql.Types.DOUBLE, java.sql.Types.NUMERIC,
+                 java.sql.Types.DECIMAL -> true;
+            default -> false;
         };
     }
 

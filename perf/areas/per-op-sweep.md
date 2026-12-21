@@ -587,3 +587,35 @@ The same change for every seq native still calling a callback with a record per 
 the fuser does not already take — `take_while` / `min_by` / `for_each` are sub-ns fused rows): old binary
 vs new, `zip_with` 23.8 -> 13.9 ns an element, `dedup_by` 31.8 -> 21.8, `fill_with` 12.8 -> 8.9,
 `group_consecutive_by` 50.4 -> 41.2 (`zip_with` now receives the call node).
+
+## Real I/O — 2026-12-21
+
+USER: "use real io for benchmarks too". Four cases do the I/O a program pays, each beside the same I/O
+from Java (`bench/java/IoBaseline.java`, run capped like the Mezze side):
+`filesystemopsio` (generated, `GEN_IO=1`: `LocalFileSystem` on `.fsio/<x>` on disk — the in-memory
+`filesystemops` stays as the dispatch-only row), `dbio` (`SqliteDb` on a file), `netio` (a loopback
+echo server in the same process, `NativeTcp` / `NativeTcpServer` under LoomAsync), `httpio` (Helidon on
+127.0.0.1 + the Simple / Pooled clients). Warm (20-30 reps), min over passes, Mezze vs Java:
+
+| | Mezze | Java | |
+|---|---|---|---|
+| fs write_text | 21.7 µs | 21.2 | 1.0x |
+| fs read_text | 4.5 | 4.1 | 1.1x |
+| fs append_text | 5.3 | 4.7 | 1.1x |
+| fs exists (file present) | 1.3 | 0.9-1.0 (`Files.exists`), 1.07 (`readAttributes`) | ~1.2x of the same stat |
+| sqlite insert, one tx | 22.0 | 14.9 | 1.5x |
+| sqlite point select | 9.6 | 6.7 | 1.4x |
+| sqlite select all, a row | 0.63 | 0.45 | 1.4x |
+| tcp round trip | 28.6 | 24.5 | 1.2x |
+| tcp connect + round trip | 89-101 | 66-70 | 1.4x |
+| http GET (Helidon vs JDK server) | 75-139 | 60-108 | ~1.25x, different servers |
+
+LESSONS. (1) The first pass used 5 reps and read fs `exists` 3.8 µs / `read_text` 13.2 against Java's
+0.9 / 5.0: warm-up. At 50 reps they are 1.29 / 4.67 — parity with the same calls from Java. (2) Kernel ORDER
+matters on a real disk: run after `delete_recursive`, `exists` prices the missing-file path — 4.7 µs,
+because `Files.readAttributes` throws `NoSuchFileException` and filling its stack trace under the
+interpreter's deep stack costs ~2x Java's own throw (2.2); `Files.exists` (no throw) is 1.1. Avoiding the
+throw would add an `access` call to every PRESENT file, so it is left. (3) The box was noisy (other
+sessions): the same kernel moved up to 2x between passes; the table is the minimum, ±20%.
+`DbNatives.dbValue` now reads each cell once (it fetched it twice: `getObject`, then `getLong` /
+`getDouble`) with the constructor tags cached: select all 0.68-0.81 -> 0.63-0.71 µs a row, same-day A/B.

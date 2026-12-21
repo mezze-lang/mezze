@@ -1,0 +1,95 @@
+## REAL-I/O TCP over loopback (USER 2026-12-21: "use real io for benchmarks too"): an echo server
+## spawned in this process on 127.0.0.1 (port 0 = a free one), NativeTcp / NativeTcpServer under
+## LoomAsync. Args: <k> <n> <reps>; per element:
+##   1 round trip    send 16 bytes on ONE open connection, receive the echo
+##   2 connect + rt  connect, one round trip, close — the connection's own cost
+use std::effects::net::{ Tcp, NativeTcp, TcpServer, NativeTcpServer, default_tcp_config, local, listener_port, serve_on }
+use std::effects::async::{ Async, LoomAsync }
+use std::collections::seq
+use std::collections::bytes
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+use std::char
+use std::str
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, reps, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result / reps })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let thrice = { f } -> do
+  f {}
+  f {}
+  f {}
+
+let repeat = { f, k, acc } ->
+  if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
+
+let echo = { conn, peer } -> match Tcp.receive { conn = conn, max_bytes = 65536 } is
+  Ok { val = Some { val = b } } -> do
+    Tcp.send { conn = conn, data = b }
+    echo { conn = conn, peer = peer }
+  _ -> {}
+
+let payload = bytes::from_str { s = "0123456789abcdef" }
+
+let round_trip = { conn } -> do
+  Tcp.send { conn = conn, data = payload }
+  match Tcp.receive { conn = conn, max_bytes = 65536 } is
+    Ok { val = Some { val = b } } -> bytes::size { b = b }
+    _ -> 0
+
+let connect_rt = { addr } -> match Tcp.connect { addr = addr, config = default_tcp_config } is
+  Ok { val = conn } -> do
+    let got = round_trip { conn = conn }
+    Tcp.close { conn = conn }
+    got
+  Err { ... } -> 0
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 2000 }
+  let reps = arg_at { args = args, i = 2, def = 5 }
+  let base = seq::range { start = 0, end = n }
+  perform NativeTcp in perform NativeTcpServer in perform LoomAsync in
+    match TcpServer.bind { addr = local { port = 0 }, config = default_tcp_config } is
+      Err { ... } -> println { msg = "bind failed" }
+      Ok { val = l } -> do
+        let addr = local { port = listener_port { listener = l } }
+        Async.spawn { f = {} -> serve_on { listener = l, handler = echo } }
+        if k == 1 then match Tcp.connect { addr = addr, config = default_tcp_config } is
+          Err { ... } -> println { msg = "connect failed" }
+          Ok { val = conn } -> do
+            let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + round_trip { conn = conn } }
+            thrice { f = f }
+            report { name = "1 round trip", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+            report { name = "1 round trip", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+            report { name = "1 round trip", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+            Tcp.close { conn = conn }
+        else if k == 2 then do
+          let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + connect_rt { addr = addr } }
+          thrice { f = f }
+          report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+          report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+          report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+        else println { msg = "no such kernel" }
+        TcpServer.close { listener = l }

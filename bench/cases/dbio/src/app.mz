@@ -1,0 +1,119 @@
+## REAL-I/O SQLite (USER 2026-12-21: "use real io for benchmarks too"): `SqliteDb` on a database
+## FILE in this case's directory, one `perform` (one connection) per pass. MockDb prices only the
+## dispatch; this is what a program pays. Args: <k> <n> <reps>.
+##   1 insert in one tx   n inserts committed together, then emptied (the table stays bounded)
+##   2 point select       n primary-key lookups in a table of n rows
+##   3 select all         one query answering n rows (per element = per row)
+##   4 insert autocommit  n inserts, each its own commit (journal + fsync each) — run at small n
+use std::effects::db::{ Db, SqliteDb, sql, bind, row_count, value_at }
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+use std::char
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } }, result = r }
+
+let report = { name, n, reps, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result / reps })" }
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let thrice = { f } -> do
+  f {}
+  f {}
+  f {}
+
+let repeat = { f, k, acc } ->
+  if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
+
+let db_path = "dbio_bench.db"
+
+let setup = {} -> do
+  Db.apply { q = sql { text = "create table if not exists t (id integer primary key, name text, score integer)" } }
+  Db.apply { q = sql { text = "delete from t" } }
+  {}
+
+let insert_one = { x } -> match Db.apply { q = sql { text = "insert into t (id, name, score) values (?, ?, ?)" }
+    .bind { v = DbInt { val = x } }.bind { v = DbStr { val = "name" } }.bind { v = DbInt { val = x * 3 } } } is
+  Ok { val } -> val.changed
+  Err { ... } -> 0
+
+let fill = { base } -> Db.tx { body = {} -> Ok { val = seq::fold { xs = base, init = 0, f = { acc, x } -> acc + insert_one { x = x } } } }
+
+let lookup = { x } -> match Db.run { q = sql { text = "select score from t where id = ?" }.bind { v = DbInt { val = x } } } is
+  Ok { val = rows } -> match value_at { rows = rows, row = 0, col = 0 } is
+    Some { val = DbInt { val = s } } -> s
+    _ -> 0
+  Err { ... } -> 0
+
+let as_int = { r } -> match r is
+  Ok { val } -> val
+  Err { ... } -> 0
+
+pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 2000 }
+  let reps = arg_at { args = args, i = 2, def = 5 }
+  let base = seq::range { start = 0, end = n }
+
+  if k == 1 then do
+    let f = {} -> perform SqliteDb { path = db_path } in do
+      setup {}
+      let r = as_int { r = fill { base = base } }
+      Db.apply { q = sql { text = "delete from t" } }
+      r
+    thrice { f = f }
+    report { name = "1 insert in one tx", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 insert in one tx", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 insert in one tx", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 2 then do
+    let prep = {} -> perform SqliteDb { path = db_path } in do
+      setup {}
+      as_int { r = fill { base = base } }
+    prep {}
+    let f = {} -> perform SqliteDb { path = db_path } in seq::fold { xs = base, init = 0, f = { acc, x } -> acc + lookup { x = x } }
+    thrice { f = f }
+    report { name = "2 point select", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 point select", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 point select", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 3 then do
+    let prep = {} -> perform SqliteDb { path = db_path } in do
+      setup {}
+      as_int { r = fill { base = base } }
+    prep {}
+    let f = {} -> perform SqliteDb { path = db_path } in match Db.run { q = sql { text = "select id, name, score from t" } } is
+      Ok { val = rows } -> row_count { rows = rows }
+      Err { ... } -> 0
+    thrice { f = f }
+    report { name = "3 select all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 select all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 select all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 4 then do
+    let f = {} -> perform SqliteDb { path = db_path } in do
+      setup {}
+      let r = seq::fold { xs = base, init = 0, f = { acc, x } -> acc + insert_one { x = x } }
+      Db.apply { q = sql { text = "delete from t" } }
+      r
+    thrice { f = f }
+    report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else
+    println { msg = "no such kernel" }
