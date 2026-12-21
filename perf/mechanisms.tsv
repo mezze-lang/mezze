@@ -481,3 +481,9 @@ CallNativeRecord	THE ROUTE IS NOT A CONSTANT — one record param on frac::numer
 CallNativeRecord	THE ROUTE IS NOT A CONSTANT — two record params on frac::add, 4x the one-param cost	12387	3e6	1	surface:40	2026-12-15
 CallNativeRecord	ZERO parameters still pays a route — sorted_map::empty, the fixed floor	896	3e6	1	surface:41	2026-12-15
 CallNativeRecord	one LONG param on nat::from_int — 1793, against 7005 for the SAME shape on instant_from_millis, so the signature does NOT predict the route	1793	3e6	1	surface:42	2026-12-15
+MakeLambda	local closure capturing i, called at once — kernel total, control 419	4766	2e7	1	mechsurface:2	2026-12-21
+MakeLambda	closure stored in a record field, called through it — kernel total, control 419	4666	2e7	1	mechsurface:3	2026-12-21
+MakeSeq	3-element literal, element 0 read via seq::get (Option, unmatched at the call) — kernel total, control 419	15989	2e7	1	mechsurface:4	2026-12-21
+MakeSeq	3-element literal, only its size used — kernel total, control 419	5036	2e7	1	mechsurface:5	2026-12-21
+MakeSeqWithSpread	[...3-element base, i], last element read via seq::get — kernel total, control 419	40083	2e7	1	mechsurface:6	2026-12-21
+SeqGet	seq::get on a range built once, Option passed to a helper (CallNativeScalar) — kernel total, control 419; the TYPED OLO route measured 6x SLOWER (80 740) and was reverted	13306	2e7	1	mechsurface:7	2026-12-21

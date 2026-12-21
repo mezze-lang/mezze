@@ -306,6 +306,10 @@ object NativeHelpers {
      */
     fun asLong(value: Any?, name: String): Long {
         if (value is Long) return value
+        // THE GROWING Int: an index / count / size argument past 64 bits saturates (BigInts.sat), as every
+        // other long accessor does since step 2 — out of range, which the op then answers (None, empty, …).
+        // This one threw "Expected Long" (found by seq::get with a grown index, 2026-12-21).
+        if (value is java.math.BigInteger) return com.mezze.interpreter.values.BigInts.sat(value)
         if (value is Double && value == Math.floor(value) && !value.isInfinite()) {
             return value.toLong()
         }

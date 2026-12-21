@@ -81,4 +81,14 @@ class GrowingIntStorageTest {
             run("use std::collections::seq", """do
   let xs = $mixed
   seq::contains { xs = xs, x = $big } && seq::index_of { xs = xs, x = $big } == Some { val = 1 } && seq::size { xs = seq::dedup { xs = [3, $big, $big, 7] } } == 3 && seq::get { xs = seq::reverse { xs = xs }, i = 0 } == Some { val = $big }"""))
+
+    /**
+     * `seq::get` cast its index to `int` BEFORE the bounds check, so an index past 2^31 wrapped:
+     * element 4 294 967 297 of a 2-element seq answered element 1. A grown Int index saturates to
+     * Long.MAX_VALUE and is out of range too.
+     */
+    @Test fun `seq get with an index past 2^31 is None, not a wrapped element`() =
+        assertEquals(true, run("use std::collections::seq",
+            "seq::get { xs = [10, 20], i = 4294967297 } == None && seq::get { xs = [10, 20], i = $big } == None && seq::get { xs = [10, 20], i = 1 } == Some { val = 20 }"))
 }
+

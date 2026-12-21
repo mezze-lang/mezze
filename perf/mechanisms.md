@@ -13,13 +13,13 @@ The inventory is the interpreter's own `@Operation` classes, so it
 cannot drift from the code: an operation added to the language
 appears below as **UNMEASURED** without anyone remembering it.
 
-`164 operations · 155 with an emit site · 26 with a number`
+`185 operations · 176 with an emit site · 30 with a number`
 
 An operation's cost is not one number, so a row carries its REGIME.
 A record that does not escape costs 432 ps and the same record
 carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 
-## Native call ABI (1 of 23 numbered)
+## Native call ABI (1 of 37 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -29,27 +29,45 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `CallNativeDD` | — | | | emitted, no number |
 | `CallNativeDDB` | — | | | emitted, no number |
 | `CallNativeDDD` | — | | | emitted, no number |
+| `CallNativeDDDD` | — | | | emitted, no number |
 | `CallNativeDL` | — | | | emitted, no number |
+| `CallNativeDO` | — | | | emitted, no number |
 | `CallNativeLD` | — | | | emitted, no number |
 | `CallNativeLL` | — | | | emitted, no number |
 | `CallNativeLLB` | — | | | emitted, no number |
 | `CallNativeLLL` | — | | | emitted, no number |
 | `CallNativeLLLL` | — | | | emitted, no number |
+| `CallNativeLLO` | — | | | emitted, no number |
+| `CallNativeLO` | — | | | emitted, no number |
 | `CallNativeOB` | — | | | emitted, no number |
 | `CallNativeOBO` | — | | | emitted, no number |
 | `CallNativeOD` | — | | | emitted, no number |
 | `CallNativeODO` | — | | | emitted, no number |
 | `CallNativeOL` | — | | | emitted, no number |
+| `CallNativeOLB` | — | | | emitted, no number |
+| `CallNativeOLLB` | — | | | emitted, no number |
+| `CallNativeOLLO` | — | | | emitted, no number |
 | `CallNativeOLO` | — | | | emitted, no number |
+| `CallNativeOLOB` | — | | | emitted, no number |
+| `CallNativeOLOO` | — | | | emitted, no number |
 | `CallNativeOO` | — | | | emitted, no number |
 | `CallNativeOOB` | — | | | emitted, no number |
+| `CallNativeOOL` | — | | | emitted, no number |
+| `CallNativeOOO` | — | | | emitted, no number |
+| `CallNativeOOOB` | — | | | emitted, no number |
+| `CallNativeOOOO` | — | | | emitted, no number |
 | `CallNativeRecord` | field read via HANDLERS — SUPERSEDED, buffer::size is InlineMapSize at 422 | 7 062 |  | buffersurface:1 |
 | `CallNativeRecord` | bool read via HANDLERS — SUPERSEDED, is_empty is InlineContainerIsEmpty at 326 | 6 374 |  | buffersurface:2 |
 | `CallNativeRecord` | field write via HANDLERS — SUPERSEDED, clear is InlineBufferClear at 308 | 6 197 |  | buffersurface:6 |
 | `CallNativeRecord` | one byte appended — SUPERSEDED, write_byte is InlineBufferWriteByte at 1 682 | 20 544 |  | buffersurface:3 |
 | `CallNativeRecord` | the ROUTE priced again on datetime::instant_from_millis — 19391 record ABI vs 12386 scalar, so 7005 ps of route, independently matching the 6.6 ns above | 7 005 |  | datetimesurface:1 |
+| `CallNativeRecord` | THE ROUTE IS NOT A CONSTANT — one record param on frac::numerator | 3 055 |  | surface:39 |
+| `CallNativeRecord` | THE ROUTE IS NOT A CONSTANT — two record params on frac::add, 4x the one-param cost | 12 387 |  | surface:40 |
+| `CallNativeRecord` | ZERO parameters still pays a route — sorted_map::empty, the fixed floor | 896 |  | surface:41 |
+| `CallNativeRecord` | one LONG param on nat::from_int — 1793, against 7005 for the SAME shape on instant_from_millis, so the signature does NOT predict the route | 1 793 |  | surface:42 |
 | `CallNativeScalar` | — | | | emitted, no number |
 | `CallNativeScalarWithNode` | — | | | emitted, no number |
+| `CallNativeZ` | — | | | emitted, no number |
 
 ## Tail calls (0 of 3 numbered)
 
@@ -158,7 +176,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `FusedLongTailLoop1P` | — | | | emitted, no number |
 | `FusedLongTailLoop3P` | — | | | emitted, no number |
 
-## Inline container operations (4 of 18 numbered)
+## Inline container operations (4 of 24 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -172,6 +190,12 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InlineDequeFirst` | — | | | emitted, no number |
 | `InlineDequeFirstRaw` | — | | | emitted, no number |
 | `InlineDequeGetRaw` | — | | | emitted, no number |
+| `InlineForeignBoxStr` | — | | | emitted, no number |
+| `InlineForeignCheck` | — | | | emitted, no number |
+| `InlineForeignEvalHelper` | — | | | emitted, no number |
+| `InlineForeignExecute` | — | | | emitted, no number |
+| `InlineForeignExecuteArgs` | — | | | emitted, no number |
+| `InlineForeignExecuteSpread` | — | | | emitted, no number |
 | `InlineListGetRaw` | — | | | emitted, no number |
 | `InlineMapContainsKey` | — | | | emitted, no number |
 | `InlineMapGet` | — | | | emitted, no number |
@@ -195,7 +219,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InlineStringSize` | O(1) length | 1 126 |  | surface:1 |
 | `InlineStringUnary` | to_upper, 64 chars | 54 934 |  | surface:4 |
 
-## Seq and list building (0 of 21 numbered)
+## Seq and list building (3 of 21 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
@@ -206,15 +230,16 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `LongSeqBuilderAdd` | — | | | emitted, no number |
 | `LongSeqBuilderToList` | — | | | emitted, no number |
 | `LongSeqBuilderToSeq` | — | | | emitted, no number |
-| `MakeSeq` | — | | | emitted, no number |
-| `MakeSeqWithSpread` | — | | | emitted, no number |
+| `MakeSeq` | 3-element literal, element 0 read via seq::get (Option, unmatched at the call) — kernel total, control 419 | 15 989 |  | mechsurface:4 |
+| `MakeSeq` | 3-element literal, only its size used — kernel total, control 419 | 5 036 |  | mechsurface:5 |
+| `MakeSeqWithSpread` | [...3-element base, i], last element read via seq::get — kernel total, control 419 | 40 083 |  | mechsurface:6 |
 | `NewLongSeqBuilder` | — | | | emitted, no number |
 | `NewSeqBuilder` | — | | | emitted, no number |
 | `SeqBuilderAdd` | — | | | emitted, no number |
 | `SeqBuilderToList` | — | | | emitted, no number |
 | `SeqBuilderToSeq` | — | | | emitted, no number |
 | `SeqDrop` | — | | | emitted, no number |
-| `SeqGet` | — | | | emitted, no number |
+| `SeqGet` | seq::get on a range built once, Option passed to a helper (CallNativeScalar) — kernel total, control 419; the TYPED OLO route measured 6x SLOWER (80 740) and was reverted | 13 306 |  | mechsurface:7 |
 | `SeqGetAt` | — | | | emitted, no number |
 | `SeqGetFromEnd` | — | | | emitted, no number |
 | `SeqSize` | — | | | emitted, no number |
@@ -236,11 +261,12 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `ReadGlobalFnByHash` | — | | | emitted, no number |
 | `RegisterGlobal` | — | | | emitted, no number |
 
-## Lambdas and closures (0 of 2 numbered)
+## Lambdas and closures (1 of 2 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
-| `MakeLambda` | — | | | emitted, no number |
+| `MakeLambda` | local closure capturing i, called at once — kernel total, control 419 | 4 766 |  | mechsurface:2 |
+| `MakeLambda` | closure stored in a record field, called through it — kernel total, control 419 | 4 666 |  | mechsurface:3 |
 | `MakeLambdaByHash` | **UNMEASURED** | | | no emit site found |
 
 ## Strings and interpolation (1 of 4 numbered)
@@ -252,11 +278,12 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `InterpolateString1` | one slot | 9 873 |  | allocsurface:4 |
 | `MatchStringInterp` | — | | | emitted, no number |
 
-## Everything else (4 of 31 numbered)
+## Everything else (4 of 32 numbered)
 
 | operation | regime | ps/op | elems | bench |
 |---|---|---|---|---|
 | `AddLong` | **UNMEASURED** | | | no emit site found |
+| `AllLongs` | — | | | emitted, no number |
 | `BuiltinSumBytes` | — | | | emitted, no number |
 | `BuiltinSumLongSeq` | — | | | emitted, no number |
 | `BuiltinSumRangeLong` | — | | | emitted, no number |

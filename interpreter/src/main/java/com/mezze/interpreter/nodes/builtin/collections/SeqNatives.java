@@ -63,11 +63,12 @@ public final class SeqNatives {
     }
 
     public static MezzeVariant get(MezzeSeq seq, long index) {
-        int idx = (int) index;
-        if (idx < 0 || idx >= seq.size()) {
+        // Bounds on the LONG first: `(int) index` wrapped an index past 2^31, so element 4 294 967 297 of a
+        // 2-element seq answered element 1 (and a grown Int index saturates to Long.MAX_VALUE: None).
+        if (index < 0 || index >= seq.size()) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(seq.get(idx));
+        return MezzeVariant.some(seq.get((int) index));
     }
 
     /**
