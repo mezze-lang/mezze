@@ -630,3 +630,9 @@ whole Mezze side (the `Query` record, `bind`, the Db dispatch, the `value_at` ma
 8-10 µs. A JFR profile of k2 (`settings=profile`) has SQLite's own `NativeDB.step` as the dominant non-compile
 frame; `DbNatives.readRows` / `dbQuery` appear in a handful of samples. That run read 8.1 µs against Java's
 6.7 (1.2x) — within the pass-to-pass spread on this box. Nothing Mezze-side worth chasing; left.
+**TCP connect, made fair.** The Java comparand connected with `new Socket(addr, port)`; Mezze's `NativeTcp`
+sets `tcpNoDelay` and connects WITH the config's 10 s timeout, which `NioSocketImpl` does non-blocking +
+poll. Java k6 now does the same: Mezze 93 µs vs Java 70 (1.3x, both runs). The remaining ~22 µs is
+server-side per connection — Mezze's `serve_on` spawns a `LoomAsync` task per accept (spawn is ~8 µs,
+the continuations worktree's E-backlog item); the Java server starts a bare virtual thread. Recorded,
+not chased here.

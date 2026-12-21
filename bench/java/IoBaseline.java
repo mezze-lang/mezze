@@ -69,7 +69,9 @@ public final class IoBaseline {
                 } else {
                     label = "6 tcp connect+rt";
                     p = m -> { long s = 0; byte[] b = new byte[65536]; for (int i = 0; i < m; i++) {
-                        try (Socket c = new Socket(InetAddress.getLoopbackAddress(), port)) { c.setTcpNoDelay(true);
+                        // As Mezze's NativeTcp: tcpNoDelay, then connect WITH the config's 10 s timeout (a
+                        // timed connect goes non-blocking + poll in NioSocketImpl, unlike new Socket(addr, port)).
+                        try (Socket c = new Socket()) { c.setTcpNoDelay(true); c.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 10000);
                             c.getOutputStream().write(payload); c.getOutputStream().flush(); s += c.getInputStream().read(b); } } return s; };
                     cleanup = ss::close;
                 }
