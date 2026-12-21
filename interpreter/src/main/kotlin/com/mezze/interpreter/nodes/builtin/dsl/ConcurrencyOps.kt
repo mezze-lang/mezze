@@ -137,8 +137,24 @@ object ConcurrencyOps {
         listOf(Param("wg", SlotKind.OBJECT), Param("ms", SlotKind.LONG)), SlotKind.BOOLEAN,
     ) { a -> ConcurrencyNatives.waitgroupWaitTimeoutT(a.obj(0), a.long(1)) }
 
+    // Agents (record-ABI census, 2026-12-21). Not here: agent_await (blocks) and agent_send
+    // (schedules the guest callback).
+    private val AGENT_NEW = NativeOp("__native_agent_new", listOf(Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.agentNewT(a.obj(0)) }
+    private val AGENT_DEREF = NativeOp("__native_agent_deref", listOf(Param("agent", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.agentDerefT(a.obj(0)) }
+    private val AGENT_ERROR = NativeOp("__native_agent_error", listOf(Param("agent", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.agentErrorT(a.obj(0)) }
+    private val AGENT_RESTART = NativeOp("__native_agent_restart",
+        listOf(Param("agent", SlotKind.OBJECT), Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.agentRestartT(a.obj(0), a.obj(1)) }
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_CONC") == null) {
+        TypedNativeHandlers.registerOO("__native_agent_new", ConcurrencyNatives::agentNewT)
+        TypedNativeHandlers.registerOO("__native_agent_deref", ConcurrencyNatives::agentDerefT)
+        TypedNativeHandlers.registerOO("__native_agent_error", ConcurrencyNatives::agentErrorT)
+        TypedNativeHandlers.registerOOO("__native_agent_restart", ConcurrencyNatives::agentRestartT)
         TypedNativeHandlers.registerOOOB("__native_atom_cas", ConcurrencyNatives::atomCasT)
         TypedNativeHandlers.registerOLB("__native_waitgroup_wait_timeout", ConcurrencyNatives::waitgroupWaitTimeoutT)
         TypedNativeHandlers.registerOO("__native_promise_inspect", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseInspectT)

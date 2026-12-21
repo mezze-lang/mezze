@@ -3593,3 +3593,8 @@ agent	deref_agent	8613	1200	20000	agentops:4	2026-12-21
 agent	has_error	8889	1200	20000	agentops:5	2026-12-21
 agent	restart_agent	18395	200	20000	agentops:6	2026-12-21
 agent	send	165896	200	20000	agentops:7	2026-12-21
+agent	agent_typed	14537	200	20000	agentops:1	2026-12-21
+agent	agent_error_typed	3094	1200	20000	agentops:2	2026-12-21
+agent	deref_agent_typed	2875	1200	20000	agentops:4	2026-12-21
+agent	has_error_typed	3103	1200	20000	agentops:5	2026-12-21
+agent	restart_agent_typed	7932	200	20000	agentops:6	2026-12-21

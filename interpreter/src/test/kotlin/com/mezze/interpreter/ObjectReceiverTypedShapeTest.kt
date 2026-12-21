@@ -431,5 +431,7 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOOB("__native_ref_neq"))
         assertNotNull(TypedNativeHandlers.lookupOOOB("__native_atom_cas"))
         assertNotNull(TypedNativeHandlers.lookupOLB("__native_waitgroup_wait_timeout"))
+        for (n in listOf("agent_new", "agent_deref", "agent_error")) assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_agent_restart"))
     }
 }

@@ -127,6 +127,17 @@ public final class ConcurrencyNatives {
     // boundary and no argument record. The 2026-12-20 record-ABI census found these called per
     // element through CallNativeRecord. Same behaviour as the record forms below.
     @TruffleBoundary public static Object tvarNewT(Object init) { return new MezzeTVar(init); }
+    // Agents (record-ABI census batch, 2026-12-21): same bodies as the record forms below.
+    @TruffleBoundary public static Object agentNewT(Object val) { return new MezzeAgent(val); }
+    @TruffleBoundary public static Object agentDerefT(Object agent) { return ((MezzeAgent) agent).deref(); }
+    @TruffleBoundary public static Object agentErrorT(Object agent) {
+        String error = ((MezzeAgent) agent).getError();
+        return error != null ? createSome(error) : createNone();
+    }
+    @TruffleBoundary public static Object agentRestartT(Object agent, Object val) {
+        ((MezzeAgent) agent).clearError(val);
+        return MezzeRecord.empty();
+    }
     // Constructors of the async primitives (record-ABI census batch 5): same as the record forms.
     @TruffleBoundary public static Object channelMakeT() { return new MezzeChannel(0); }
     @TruffleBoundary public static Object channelMakeBufferedT(long capacity) { return new MezzeChannel((int) capacity); }

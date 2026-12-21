@@ -23,6 +23,20 @@
 
 `await_agent_timeout`, `set_error_handler`
 
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `agent::agent_error_typed` | 3 094 | agentops:2 |
+| `agent::agent_typed` | 14 537 | agentops:1 |
+| `agent::deref_agent_typed` | 2 875 | agentops:4 |
+| `agent::has_error_typed` | 3 103 | agentops:5 |
+| `agent::restart_agent_typed` | 7 932 | agentops:6 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `agent::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

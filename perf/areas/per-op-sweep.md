@@ -399,3 +399,6 @@ log under `QuietConsole` (the dispatch without terminal I/O): 9.5-16.7 ns a call
 through the churned tier (one perform per pass) plus a no-op. sample under `SeededSample`: 9-19 ns,
 `scripted` 52 (record-ABI `scripted_next`). agent under LoomAsync: deref 8.6, has_error 8.9,
 agent 22.9, send 166 (it schedules async work); all seven agent natives record-ABI.
+Then typed (OO/OOO, boundaried `…T` bodies): deref 8.6 -> 2.9, has_error 8.9 -> 3.1, agent_error
+8.3 -> 3.1, restart 18.4 -> 7.9, agent 22.9 -> 14.5. `await_agent` (blocks) and `send` (schedules
+the callback) stay record-ABI.
