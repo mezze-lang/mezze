@@ -16,6 +16,7 @@ class GrowingIntTest {
     private fun eval(body: String): Any = MezzeTestHelper.run(
         """
         use std::int
+        use std::float
 
         let int_max = 9223372036854775807
         let fact = { n } -> if n <= 1 then 1 else n * fact { n = n - 1 }
@@ -37,7 +38,6 @@ class GrowingIntTest {
     @Test fun `subtraction below int_min grows`() =
         assertEquals("-9223372036854775810", eval("int::to_str { n = 0 - int_max - 3 }"))
 
-    @Disabled("growing Int step 2: `.neg {}` is PrimitiveNatives.intNegate, which still wraps")
     @Test fun `negating int_min grows`() =
         assertEquals("9223372036854775808", eval("int::to_str { n = (0 - int_max - 1).neg {} }"))
 
@@ -56,4 +56,27 @@ class GrowingIntTest {
     @Test fun `division by zero is still the error`() {
         assertThrows<Throwable> { eval("int::to_str { n = (int_max + 1) / 0 }") }
     }
+
+    // ── step 2: every Int route agrees (the natives, typed and record forms) ──
+
+    @Test fun `abs of int_min grows`() =
+        assertEquals("9223372036854775808", eval("int::to_str { n = int::abs { n = 0 - int_max - 1 } }"))
+
+    @Test fun `pow past 64 bits`() =
+        assertEquals("1267650600228229401496703205376", eval("int::to_str { n = int::pow { base = 2, exp = 100 } }"))
+
+    @Test fun `native add of big operands`() =
+        assertEquals("18446744073709551614", eval("int::to_str { n = int::add { l = int_max, r = int_max } }"))
+
+    @Test fun `min max compare and parity on big values`() =
+        assertEquals(true, eval("int::max { l = int_max + 5, r = 3 } == int_max + 5 && int::min { l = int_max + 5, r = 3 } == 3 && int::is_even { n = int_max + 1 }"))
+
+    @Test fun `gcd of big values`() =
+        assertEquals("4", eval("int::to_str { n = int::gcd { l = (int_max + 1) * 4, r = 12 } }"))
+
+    @Test fun `a big Int to Float`() =
+        assertEquals(true, eval("float::from_int { n = int::pow { base = 10, exp = 400 } } > float::from_int { n = int::pow { base = 10, exp = 300 } }"))
+
+    @Test fun `a big Int is a Nat`() =
+        assertEquals(true, eval("match int::to_nat { n = int_max + 1 } is\n  Some { ... } -> True\n  None -> False"))
 }

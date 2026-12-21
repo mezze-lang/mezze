@@ -3932,29 +3932,36 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
          */
         @Specialization(replaces = "doInvoke")
         public static long doBoxed(TypedNativeHandlers.LLLL handler, Object a, Object b, Object c) {
-            return handler.invoke((Long) a, (Long) b, (Long) c);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
         }
     }
 
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LLL.class)
     public static final class CallNativeLLL {
-        @Specialization
+        /** The long fast path. A GROWING Int handler throws ArithmeticException on overflow (BigInts). */
+        @Specialization(rewriteOn = ArithmeticException.class)
         @ForceQuickening
         public static long doInvoke(TypedNativeHandlers.LLL handler, long a, long b) {
             return handler.invoke(a, b);
         }
 
-        /**
-         * A BOXED operand — a variant payload, a generic function's result — reaching the
-         * quickened primitive form failed its expect, invalidated, and was quickened straight
-         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
-         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
-         * Replacing the primitive specialization gives it somewhere to settle.
-         */
+        /** A site whose long result overflowed: the handler's big form (exact or BigInteger). */
         @Specialization(replaces = "doInvoke")
-        public static long doBoxed(TypedNativeHandlers.LLL handler, Object a, Object b) {
-            return handler.invoke((Long) a, (Long) b);
+        public static Object doGrow(TypedNativeHandlers.LLL handler, long a, long b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLL g) return g.big(a, b);
+            return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result, or an Int past 64 bits.
+         * Settling here (rather than re-quickening) is what ended the B-23 deopt cycle. A growing handler
+         * takes either Int form; any other gets its operands saturated to the long range.
+         */
+        @Specialization(replaces = {"doInvoke", "doGrow"})
+        public static Object doBoxed(TypedNativeHandlers.LLL handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLL g) return g.big(a, b);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 
@@ -4026,7 +4033,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
         @Specialization(replaces = "doInvoke")
         public static Object doBoxed(TypedNativeHandlers.LO handler, Object a) {
-            return handler.invoke((Long) a);
+            if (handler instanceof TypedNativeHandlers.GrowLO g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
         }
     }
 
@@ -4148,7 +4156,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
         @Specialization(replaces = "doInvoke")
         public static Object doBoxed(TypedNativeHandlers.LLO handler, Object a, Object b) {
-            return handler.invoke((Long) a, (Long) b);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 
@@ -4235,22 +4243,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LL.class)
     public static final class CallNativeLL {
-        @Specialization
+        @Specialization(rewriteOn = ArithmeticException.class)
         @ForceQuickening
         public static long doInvoke(TypedNativeHandlers.LL handler, long a) {
             return handler.invoke(a);
         }
 
-        /**
-         * A BOXED operand — a variant payload, a generic function's result — reaching the
-         * quickened primitive form failed its expect, invalidated, and was quickened straight
-         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
-         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
-         * Replacing the primitive specialization gives it somewhere to settle.
-         */
         @Specialization(replaces = "doInvoke")
-        public static long doBoxed(TypedNativeHandlers.LL handler, Object a) {
-            return handler.invoke((Long) a);
+        public static Object doGrow(TypedNativeHandlers.LL handler, long a) {
+            if (handler instanceof TypedNativeHandlers.GrowLL g) return g.big(a);
+            return handler.invoke(a);
+        }
+
+        /** A boxed operand or an Int past 64 bits — see CallNativeLLL.doBoxed. */
+        @Specialization(replaces = {"doInvoke", "doGrow"})
+        public static Object doBoxed(TypedNativeHandlers.LL handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowLL g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
         }
     }
 
@@ -4267,16 +4276,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             return handler.invoke(a, b);
         }
 
-        /**
-         * A BOXED operand — a variant payload, a generic function's result — reaching the
-         * quickened primitive form failed its expect, invalidated, and was quickened straight
-         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
-         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
-         * Replacing the primitive specialization gives it somewhere to settle.
-         */
+        /** A boxed operand or an Int past 64 bits — see CallNativeLLL.doBoxed. */
         @Specialization(replaces = "doInvoke")
         public static boolean doBoxed(TypedNativeHandlers.LLB handler, Object a, Object b) {
-            return handler.invoke((Long) a, (Long) b);
+            if (handler instanceof TypedNativeHandlers.GrowLLB g) return g.big(a, b);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 
@@ -4391,7 +4395,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
          */
         @Specialization(replaces = "doInvoke")
         public static double doBoxed(TypedNativeHandlers.LD handler, Object a) {
-            return handler.invoke((Long) a);
+            if (handler instanceof TypedNativeHandlers.GrowLD g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
         }
     }
 

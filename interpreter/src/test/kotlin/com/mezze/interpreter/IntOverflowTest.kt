@@ -5,34 +5,20 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * `Int` arithmetic that leaves 64-bit range FAILS, and fails like `/ 0` does.
- *
- * S-6. `Int` is a 64-bit signed long, so a result outside that range has no
- * representable `Int`. The previous answer widened to a Double, which made a
- * function declared `-> Int` return one — unsound rather than merely imprecise. The
- * Double then flowed through comparisons unnoticed and blew up only where something
- * cast it back, so the reported failure was
- * `ClassCastException: Double cannot be cast to Long` raised by the VALUE RENDERER,
- * nowhere near the arithmetic that caused it.
- *
- * Found by `mez sample` on a two-line function, because `Int`'s generator has the
- * boundaries in its special table at 10% each.
+ * `Int` arithmetic that leaves 64-bit range GROWS (USER 2026-12-21: the growing Int, like Haskell's
+ * `Integer`). Until that day it FAILED here, with a guest error — S-6 — and before S-6 it widened to a Double.
  *
  * ## What the tests here are actually for
  *
- * Not "overflow throws" alone — a wrapping implementation would also pass a test
- * that loose. Each case pins one of the three things that were wrong:
+ * The three invariants S-6 pinned survive the change of rule:
  *
- *  - the result is not a widened Double (the unsoundness),
- *  - the error is a GUEST error naming the operation, not a host exception leaking a
- *    JVM type name at the user,
- *  - every ROUTE agrees. `a + b` reaches the primitive by several paths — the inline
- *    node, the scalar-ABI native op, the typed handler, the record-ABI entry — and
- *    before this they disagreed: the inline node widened while
- *    `PrimitiveNatives.intAdd` silently wrapped. So what `+` meant depended on a
- *    compilation decision the author cannot see. That is the invariant
- *    `PrimitiveNatives.intDivide` states in its own comment, which division honoured
- *    and overflow did not.
+ *  - the result is not a widened Double: it is the EXACT integer, compared digit for digit;
+ *  - nothing leaks a host exception (no `ClassCastException` from a `(Long)` cast meeting a big value);
+ *  - every ROUTE agrees. `a + b` reaches the primitive by several paths — the inline node, the scalar-ABI
+ *    native op, the typed handler, the record-ABI entry — and once they disagreed (`+` widened on one, wrapped
+ *    on another). They must now all GROW, to the same value.
+ *
+ * Division by zero is the one arithmetic error left, and still fails as a guest error.
  */
 class IntOverflowTest {
 
@@ -43,35 +29,32 @@ class IntOverflowTest {
         runCatching { MezzeTestHelper.run(source) }.exceptionOrNull()?.message
             ?: "<returned a value instead of failing>"
 
-    private fun assertOverflows(label: String, source: String, operation: String) {
-        val message = failure(source)
-        assertTrue(
-            "overflowed Int" in message && operation in message,
-            "$label: expected a `$operation overflowed Int` guest error, got: $message",
-        )
-        // The specific regression: a widened Double meeting a `(Long)` cast later.
-        assertTrue(
-            "ClassCastException" !in message,
-            "$label: the Double-widening path is back — S-6 regression: $message",
-        )
+    /** The exact value, as its decimal digits — a Long or a BigInteger alike; never a Double. */
+    private fun assertGrows(label: String, source: String, expected: String) {
+        val result = runCatching { MezzeTestHelper.run(source) }
+        val err = result.exceptionOrNull()
+        assertTrue(err == null, "$label: expected $expected, got a failure: ${err?.message}")
+        val v = result.getOrNull()
+        assertTrue(v !is Double, "$label: widened to a Double — the S-6 unsoundness is back: $v")
+        assertEquals(expected, v.toString(), label)
     }
 
     @Test
-    fun `addition past the maximum overflows`() =
-        assertOverflows("max + 1", "$max + 1", "Addition")
+    fun `addition past the maximum grows`() =
+        assertGrows("max + 1", "$max + 1", "9223372036854775808")
 
     @Test
-    fun `multiplication past the maximum overflows`() =
-        assertOverflows("max * 2", "$max * 2", "Multiplication")
+    fun `multiplication past the maximum grows`() =
+        assertGrows("max * 2", "$max * 2", "18446744073709551614")
 
     @Test
-    fun `subtraction past the minimum overflows`() =
-        assertOverflows("min - 1", "($min) - 1", "Subtraction")
+    fun `subtraction past the minimum grows`() =
+        assertGrows("min - 1", "($min) - 1", "-9223372036854775809")
 
-    /** `pow` leaked a host `ArithmeticException` instead of the guest error. */
+    /** `pow` leaked a host `ArithmeticException` once, then failed as a guest error; now it grows. */
     @Test
-    fun `power past the maximum overflows`() =
-        assertOverflows("2^63", "use std::math::core\nstd::math::core::pow_int { base = 2, exp = 63 }", "Power")
+    fun `power past the maximum grows`() =
+        assertGrows("2^63", "use std::math::core\nstd::math::core::pow_int { base = 2, exp = 63 }", "9223372036854775808")
 
     /**
      * The largest power that FITS must not fail: `pow` squared the base once more
@@ -84,18 +67,18 @@ class IntOverflowTest {
             MezzeTestHelper.run("use std::math::core\nstd::math::core::pow_int { base = 2, exp = 62 }"),
         )
 
-    /** The one unary case: the minimum has no positive counterpart. */
+    /** The one unary case: the minimum has no positive counterpart — it grows to 2^63. */
     @Test
-    fun `negating the minimum overflows`() =
-        assertOverflows("negate min", "0 - ($min)", "Subtraction")
+    fun `negating the minimum grows`() =
+        assertGrows("negate min", "0 - ($min)", "9223372036854775808")
 
     /**
      * Through a FUNCTION, so the operands are runtime values rather than literals a
      * constant-folder might reach first. This is the shape `mez sample` produced.
      */
     @Test
-    fun `overflow through a function call overflows too`() {
-        assertOverflows(
+    fun `growth through a function call`() {
+        assertGrows(
             "a function's own arithmetic",
             """
             let total: { quantity: Int, unit_price: Int } -> Int = { quantity, unit_price } ->
@@ -103,19 +86,16 @@ class IntOverflowTest {
 
             total { quantity = $max, unit_price = 3 }
             """.trimIndent(),
-            "Multiplication",
+            "27670116110564327421",
         )
     }
 
-    /**
-     * The message names the OPERANDS. An overflow you cannot see the inputs of says
-     * almost nothing about which computation went wrong, which was the other half of
-     * what made the old failure useless.
-     */
+    /** Every route grows to the SAME value: the inline `+` and the native forms of the op. */
     @Test
-    fun `the error names the operands`() {
-        val message = failure("$max + 1")
-        assertTrue(max in message, "the left operand is not in the message: $message")
+    fun `every route grows alike`() {
+        assertGrows("inline +", "$max + $max", "18446744073709551614")
+        assertGrows("int::add", "use std::int\nint::add { l = $max, r = $max }", "18446744073709551614")
+        assertGrows("int::multiply", "use std::int\nint::multiply { l = $max, r = 2 }", "18446744073709551614")
     }
 
     /**

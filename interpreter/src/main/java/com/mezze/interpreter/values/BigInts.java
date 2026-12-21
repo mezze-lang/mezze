@@ -131,6 +131,100 @@ public final class BigInts {
         return big(a).compareTo(big(b));
     }
 
+    /**
+     * An Int used as an INDEX / COUNT / SIZE, as a long: a value past 64 bits saturates to Long.MAX_VALUE /
+     * MIN_VALUE. Every such use is already range-checked (an out-of-range index answers None, a huge count
+     * takes everything, a huge repeat runs out of memory and crashes — the user's rules, 2026-12-21).
+     */
+    public static long sat(Object v) {
+        if (v instanceof Long l) return l;
+        return satBig(v);
+    }
+
+    @TruffleBoundary
+    private static long satBig(Object v) {
+        if (v instanceof BigInteger b) return b.signum() > 0 ? Long.MAX_VALUE : Long.MIN_VALUE;
+        return (Long) v;   // not an Int: the cast reports it as before
+    }
+
+    @TruffleBoundary
+    public static Object abs(Object a) {
+        if (a instanceof Long x) return x == Long.MIN_VALUE ? BigInteger.valueOf(x).negate() : (Object) Math.abs(x);
+        return norm(big(a).abs());
+    }
+
+    @TruffleBoundary
+    public static Object sign(Object a) {
+        if (a instanceof Long x) return Long.signum(x) + 0L;
+        return (long) big(a).signum();
+    }
+
+    public static Object min(Object a, Object b) { return compare(a, b) <= 0 ? a : b; }
+
+    public static Object max(Object a, Object b) { return compare(a, b) >= 0 ? a : b; }
+
+    public static Object clamp(Object n, Object lo, Object hi) {
+        if (compare(n, lo) < 0) return lo;
+        if (compare(n, hi) > 0) return hi;
+        return n;
+    }
+
+    public static boolean eq(Object a, Object b) { return a.equals(b); }   // canonical: Long iff it fits
+
+    @TruffleBoundary
+    public static boolean isEven(Object a) {
+        if (a instanceof Long x) return x % 2L == 0L;
+        return !big(a).testBit(0);
+    }
+
+    /** Int -> Float: a value past ~1.8e308 is Infinity, past 2^53 it loses low digits (the user's rule). */
+    @TruffleBoundary
+    public static double toFloat(Object a) {
+        if (a instanceof Long x) return (double) x;
+        return big(a).doubleValue();
+    }
+
+    /**
+     * `base ^ exp`. A negative exponent answers 0, as the long version always has. Past 64 bits the result
+     * is a BigInteger; an exponent past Integer.MAX_VALUE on a base other than 0 / 1 / -1 cannot be held in
+     * memory and fails as running out of memory does (BigInteger refuses it).
+     */
+    @TruffleBoundary
+    public static Object pow(Object base, Object exp) {
+        BigInteger e = big(exp);
+        if (e.signum() < 0) return 0L;
+        if (base instanceof Long b && exp instanceof Long x) {
+            long r = 1, bb = b, ee = x;
+            try {
+                while (ee > 0) {
+                    if ((ee & 1) == 1) r = Math.multiplyExact(r, bb);
+                    ee >>= 1;
+                    if (ee > 0) bb = Math.multiplyExact(bb, bb);
+                }
+                return r;
+            } catch (ArithmeticException overflow) {
+                // fall through to the BigInteger form
+            }
+        }
+        BigInteger bb = big(base);
+        if (bb.equals(BigInteger.ZERO) || bb.equals(BigInteger.ONE)) return norm(bb);
+        if (bb.equals(BigInteger.ONE.negate())) return e.testBit(0) ? (Object) (-1L) : (Object) 1L;
+        if (e.bitLength() > 31) throw new OutOfMemoryError("Int power too large to represent: exponent " + e);
+        return norm(bb.pow(e.intValue()));
+    }
+
+    @TruffleBoundary
+    public static Object gcd(Object a, Object b) {
+        return norm(big(a).gcd(big(b)));
+    }
+
+    @TruffleBoundary
+    public static Object lcm(Object a, Object b) {
+        BigInteger x = big(a), y = big(b);
+        if (x.signum() == 0 || y.signum() == 0) return 0L;
+        return norm(x.multiply(y).abs().divide(x.gcd(y)));
+    }
+
     @TruffleBoundary
     public static String toString(Object v) {
         return v.toString();

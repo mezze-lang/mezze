@@ -190,11 +190,11 @@ object FloatOps {
     // ==================== conversions ====================
     private val FROM_INT = NativeOp("__native_float_from_int",
         listOf(Param("n", SlotKind.LONG)), SlotKind.DOUBLE, pure = true,
-    ) { args -> args.long(0).toDouble() }
+    ) { args -> com.mezze.interpreter.values.BigInts.toFloat(args.obj(0)) }   // a growing Int past 64 bits: its value, or Infinity
 
     private val FROM_NAT = NativeOp("__native_float_from_nat",
         listOf(Param("n", SlotKind.LONG)), SlotKind.DOUBLE, pure = true,
-    ) { args -> args.long(0).toDouble() }
+    ) { args -> com.mezze.interpreter.values.BigInts.toFloat(args.obj(0)) }
 
     // to_int returns Option<Int> — None for NaN/Infinity. Result is an
     // Object (MezzeVariant), so declared return kind is OBJECT.
@@ -265,8 +265,8 @@ object FloatOps {
         TypedNativeHandlers.registerDB("__native_float_is_finite") { n -> java.lang.Double.isFinite(n) }
 
         // (long) -> double: conversions from int/nat to float
-        TypedNativeHandlers.registerLD("__native_float_from_int") { n -> n.toDouble() }
-        TypedNativeHandlers.registerLD("__native_float_from_nat") { n -> n.toDouble() }
+        TypedNativeHandlers.registerGrowLD("__native_float_from_int", { n -> n.toDouble() }, com.mezze.interpreter.values.BigInts::toFloat)
+        TypedNativeHandlers.registerGrowLD("__native_float_from_nat", { n -> n.toDouble() }, com.mezze.interpreter.values.BigInts::toFloat)
     }
 
     // ==================== Typed handlers for the per-element generic calls ====================

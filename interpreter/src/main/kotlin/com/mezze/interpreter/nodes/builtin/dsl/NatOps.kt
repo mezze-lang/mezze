@@ -157,7 +157,7 @@ object NatOps {
 
     init {
       if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
-        TypedNativeHandlers.registerLO("__native_nat_from_int", ::fromIntT)
+        TypedNativeHandlers.registerGrowLO("__native_nat_from_int", ::fromIntT) { a -> if (com.mezze.interpreter.values.BigInts.sign(a) as Long >= 0L) com.mezze.interpreter.values.MezzeVariant.some(a) else com.mezze.interpreter.values.MezzeVariant.none() }
       }
     }
 

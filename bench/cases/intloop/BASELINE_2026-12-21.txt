@@ -9,3 +9,5 @@ k7 list fold           1272   sum=499999500000
 k8 map fold (values)   2022   sum=499999500000
 # after growing-Int STEP 1 (inline + - * negate / % and comparisons grow to BigInteger; long path rewriteOn), same day, A = baseline binary, B = new, min of 2:
 # k1 468/459  k2 3036/2954  k3 66/63  k4 648/647  k5 221/200  k6 745/762  k7 1276/1237  k8 2441/2157 — all within noise, checksums identical.
+# after STEP 2 (every Int route agrees: BigInts natives, Grow typed handlers, saturating long accessors), A = step-1 build, B = step 2:
+# k1 487/450  k2 2978/2949  k3 62/63  k4 653/660  k5 172/167  k6 752/752  k7 1290/1236  k8 2360/2061 — within noise, checksums identical.

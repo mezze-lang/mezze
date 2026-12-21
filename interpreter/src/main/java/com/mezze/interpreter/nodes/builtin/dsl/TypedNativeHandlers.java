@@ -227,6 +227,80 @@ public final class TypedNativeHandlers {
         boolean invoke(long a, long b);
     }
 
+    /**
+     * THE GROWING Int (2026-12-21): an LLL / LL / LLB handler that ALSO answers for Int values past 64 bits
+     * (`java.math.BigInteger`) and for a long result that overflows. `invoke` stays the long fast path and
+     * throws ArithmeticException on overflow; the CallNative op then moves the site to `big`, which takes and
+     * returns Int values in either form (BigInts). A handler without a big form gets its BigInteger operands
+     * SATURATED to the long range (an index, a count, a size).
+     */
+    public interface GrowLLL extends LLL {
+        Object big(Object a, Object b);
+    }
+
+    public interface GrowLL extends LL {
+        Object big(Object a);
+    }
+
+    public interface GrowLLB extends LLB {
+        boolean big(Object a, Object b);
+    }
+
+    public interface GrowLO extends LO {
+        Object big(Object a);
+    }
+
+    public interface GrowLD extends LD {
+        double big(Object a);
+    }
+
+    @FunctionalInterface
+    public interface BigToDouble { double apply(Object a); }
+
+    public static void registerGrowLO(String name, LO fast, BigUn big) {
+        lo.put(name, new GrowLO() {
+            @Override public Object invoke(long a) { return fast.invoke(a); }
+            @Override public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
+    public static void registerGrowLD(String name, LD fast, BigToDouble big) {
+        ld.put(name, new GrowLD() {
+            @Override public double invoke(long a) { return fast.invoke(a); }
+            @Override public double big(Object a) { return big.apply(a); }
+        });
+    }
+
+    @FunctionalInterface
+    public interface BigBin { Object apply(Object a, Object b); }
+
+    @FunctionalInterface
+    public interface BigUn { Object apply(Object a); }
+
+    @FunctionalInterface
+    public interface BigPred { boolean apply(Object a, Object b); }
+
+    public static void registerGrowLLL(String name, LLL fast, BigBin big) {
+        lll.put(name, new GrowLLL() {
+            @Override public long invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    public static void registerGrowLL(String name, LL fast, BigUn big) {
+        ll.put(name, new GrowLL() {
+            @Override public long invoke(long a) { return fast.invoke(a); }
+            @Override public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
+    public static void registerGrowLLB(String name, LLB fast, BigPred big) {
+        llb.put(name, new GrowLLB() {
+            @Override public boolean invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override public boolean big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
     /** (double, double) -> double. */
     @FunctionalInterface
     public interface DDD {

@@ -1,5 +1,7 @@
 package com.mezze.interpreter.nodes.builtin;
 
+import com.mezze.interpreter.values.BigInts;
+
 import com.mezze.interpreter.runtime.NativeTypeMismatchException;
 
 import com.mezze.datastructures.bytes.MezzeBytes;
@@ -419,63 +421,63 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerIntHandlers() {
         reg("__native_int_add", (r, c) ->
-            PrimitiveNatives.intAdd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.add(getField(r, "l"), getField(r, "r")));
         reg("__native_int_subtract", (r, c) ->
-            PrimitiveNatives.intSubtract(getLong(r, "l"), getLong(r, "r")));
+            BigInts.subtract(getField(r, "l"), getField(r, "r")));
         reg("__native_int_multiply", (r, c) ->
-            PrimitiveNatives.intMultiply(getLong(r, "l"), getLong(r, "r")));
+            BigInts.multiply(getField(r, "l"), getField(r, "r")));
         reg("__native_int_divide", (r, c) ->
-            PrimitiveNatives.intDivide(getLong(r, "l"), getLong(r, "r")));
+            BigInts.divide(getField(r, "l"), getField(r, "r")));
         reg("__native_int_modulo", (r, c) ->
-            PrimitiveNatives.intModulo(getLong(r, "l"), getLong(r, "r")));
+            BigInts.remainder(getField(r, "l"), getField(r, "r")));
         reg("__native_structural_hash", (r, c) ->
             PrimitiveNatives.structuralHash(getField(r, "it")));
         reg("__native_int_to_str", (r, c) ->
-            PrimitiveNatives.intToString(getLong(r, "n")));
+            BigInts.toString(getField(r, "n")));
         reg("__native_int_abs", (r, c) ->
-            PrimitiveNatives.intAbs(getLong(r, "n")));
+            BigInts.abs(getField(r, "n")));
         reg("__native_int_min", (r, c) ->
-            PrimitiveNatives.intMin(getLong(r, "l"), getLong(r, "r")));
+            BigInts.min(getField(r, "l"), getField(r, "r")));
         reg("__native_int_max", (r, c) ->
-            PrimitiveNatives.intMax(getLong(r, "l"), getLong(r, "r")));
+            BigInts.max(getField(r, "l"), getField(r, "r")));
         reg("__native_int_clamp", (r, c) ->
-            PrimitiveNatives.intClamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
+            BigInts.clamp(getField(r, "n"), getField(r, "min"), getField(r, "max")));
         reg("__native_int_sign", (r, c) ->
-            PrimitiveNatives.intSign(getLong(r, "n")));
+            BigInts.sign(getField(r, "n")));
         reg("__native_int_neg", (r, c) ->
-            PrimitiveNatives.intNegate(getLong(r, "n")));
+            BigInts.negate(getField(r, "n")));
         reg("__native_int_eq", (r, c) ->
-            PrimitiveNatives.intEq(getLong(r, "l"), getLong(r, "r")));
+            BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_int_neq", (r, c) ->
-            PrimitiveNatives.intNeq(getLong(r, "l"), getLong(r, "r")));
+            !BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_int_lt", (r, c) ->
-            PrimitiveNatives.intLt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) < 0);
         reg("__native_int_le", (r, c) ->
-            PrimitiveNatives.intLte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) <= 0);
         reg("__native_int_gt", (r, c) ->
-            PrimitiveNatives.intGt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) > 0);
         reg("__native_int_ge", (r, c) ->
-            PrimitiveNatives.intGte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) >= 0);
         reg("__native_int_from_string", (r, c) ->
             intFromString(getString(r, "s")));
         reg("__native_int_from_nat", (r, c) ->
-            getLong(r, "n"));
+            getField(r, "n"));
         reg("__native_int_to_float", (r, c) ->
-            PrimitiveNatives.intToFloat(getLong(r, "n")));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_int_to_nat", (r, c) -> {
-            long n = getLong(r, "n");
-            return n >= 0 ? MezzeVariant.some(n) : MezzeVariant.none();
+            Object n = getField(r, "n");
+            return (Long) BigInts.sign(n) >= 0 ? MezzeVariant.some(n) : MezzeVariant.none();
         });
         reg("__native_int_pow", (r, c) ->
-            PrimitiveNatives.intPow(getLong(r, "base"), getLong(r, "exp")));
+            BigInts.pow(getField(r, "base"), getField(r, "exp")));
         reg("__native_int_gcd", (r, c) ->
-            intGcd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.gcd(getField(r, "l"), getField(r, "r")));
         reg("__native_int_lcm", (r, c) ->
-            intLcm(getLong(r, "l"), getLong(r, "r")));
+            BigInts.lcm(getField(r, "l"), getField(r, "r")));
         reg("__native_int_is_even", (r, c) ->
-            getLong(r, "n") % 2 == 0);
+            BigInts.isEven(getField(r, "n")));
         reg("__native_int_is_odd", (r, c) ->
-            getLong(r, "n") % 2 != 0);
+            !BigInts.isEven(getField(r, "n")));
     }
 
     @TruffleBoundary
@@ -506,7 +508,7 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_float_to_str", (r, c) ->
             Double.toString(getDouble(r, "n")));
         reg("__native_float_from_int", (r, c) ->
-            (double) getLong(r, "n"));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_float_abs", (r, c) ->
             PrimitiveNatives.floatAbs(getDouble(r, "n")));
         reg("__native_float_min", (r, c) ->
@@ -2641,7 +2643,7 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerFloatHandlers() {
         reg("__native_float_from_nat", (r, c) ->
-            (double) getLong(r, "n"));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_float_from_string", (r, c) ->
             floatFromString(getString(r, "s")));
         reg("__native_float_clamp", (r, c) ->
@@ -2691,6 +2693,8 @@ public final class NativeDispatch extends MezzeNode {
     private static long getLong(MezzeRecord r, String name) {
         Object val = getField(r, name);
         if (val instanceof Long l) return l;
+        // An Int past 64 bits used as an index / count / size: saturated (BigInts.sat).
+        if (val instanceof java.math.BigInteger) return BigInts.sat(val);
         // Accept Doubles that are exact integers (e.g., 0.0, 1.0) — handles
         // cases where float operations produce values used as integer args
         if (val instanceof Double d && d == Math.floor(d) && !Double.isInfinite(d)) {

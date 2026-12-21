@@ -43,28 +43,22 @@ public final class PrimitiveNatives {
     // node widened to Double — so `+` meant two different things depending on a
     // compilation decision the author cannot see. Both are now the guest-level
     // overflow error. See S-6.
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intAdd(long l, long r) {
-        try {
-            return Math.addExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Addition", l, r);
-        }
+        return Math.addExact(l, r);
     }
 
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intSubtract(long l, long r) {
-        try {
-            return Math.subtractExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Subtraction", l, r);
-        }
+        return Math.subtractExact(l, r);
     }
 
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intMultiply(long l, long r) {
-        try {
-            return Math.multiplyExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Multiplication", l, r);
-        }
+        return Math.multiplyExact(l, r);
     }
 
     // Guarded here, not just in DirectDivideNode/DirectModuloNode: `a / b`
@@ -74,6 +68,7 @@ public final class PrimitiveNatives {
     // the compiler picks for it.
     public static long intDivide(long l, long r) {
         if (r == 0) throw MezzeGuestException.dividingByZero("Division");
+        if (l == Long.MIN_VALUE && r == -1) throw new ArithmeticException("int_min / -1 grows");
         return l / r;
     }
 
@@ -87,28 +82,20 @@ public final class PrimitiveNatives {
     public static long intPow(long base, long exp) {
         if (exp < 0) return 0;
         long b = base, e = exp, result = 1;
-        try {
-            while (e > 0) {
-                if ((e & 1) == 1) {
-                    result = Math.multiplyExact(result, b);
-                }
-                e >>= 1;
-                // Square only while another bit needs it — squaring past the last bit
-                // can overflow even though the answer itself fits.
-                if (e > 0) b = Math.multiplyExact(b, b);
-            }
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Power", base, exp);
+        while (e > 0) {
+            if ((e & 1) == 1) result = Math.multiplyExact(result, b);   // overflow -> the BigInts form
+            e >>= 1;
+            if (e > 0) b = Math.multiplyExact(b, b);
         }
         return result;
     }
 
     public static long intNegate(long n) {
-        return -n;
+        return Math.negateExact(n);   // -(int_min) grows: the BigInts form
     }
 
     public static long intAbs(long n) {
-        return Math.abs(n);
+        return Math.absExact(n);   // abs(int_min) grows: the BigInts form
     }
 
     // Direct implementations for simple intrinsic operations
