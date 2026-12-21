@@ -91,7 +91,12 @@ pure long chains unchanged. Guard: `ForceQuickenedNativeOpsSettleTest` (structur
 interpreter harness never compiles, so no value test can see a deopt cycle). Found by the `nat`
 sweep of the per-op generator.
 
-### B-22 — `seq::sum` wraps on Int overflow while `+` traps (OPEN — a semantics decision)
+### B-22 — `seq::sum` wraps on Int overflow while `+` traps (SUPERSEDED 2026-12-21 — the growing Int)
+
+The user's decision (2026-12-21): `Int` grows past 64 bits, like Haskell's `Integer`, so neither wraps
+nor traps — every sum, product and fused loop answers the exact value (`GrowingIntCollectionSumTest`,
+`GrowingIntFusionTest`, `bench/cases/intgrow` for the compiled paths). The original note:
+
 
 Found 2026-12-19 writing SeqSumTest: an explicit loop of `+` over a range near 2^62 raises
 "Addition overflowed Int", while `seq::sum` over the same range returns the wrapped value

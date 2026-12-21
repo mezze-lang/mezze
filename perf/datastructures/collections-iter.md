@@ -25,7 +25,7 @@
 | `fold` | 2 898 | 20000 | 0 | — | iterops:12 |
 | `for_each` | 2 535 | 20000 | 0 | — | iterops2:1 |
 | `from_list` | 3 170 | 20000 | 0 | — | iterops:13 |
-| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
+| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, intloop, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
 | `last` | 1 792 | 20000 | 0 | — | iterops:15 |
 | `map` | 8 080 | 20000 | 0 | — | iterops:16 |
 | `once` | — | | | | called in iterops, no number |
@@ -44,7 +44,7 @@
 
 `cursor`, `cursor_next`
 
-## Rows that bind to no declared op (26)
+## Rows that bind to no declared op (27)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -64,6 +64,7 @@ real; the name needs a home.
 | `iter::fold_cond_sum_range` | 675 | collfold:26 |
 | `iter::fold_cond_sum_range_mod2` | 660 | collfold:26 |
 | `iter::fold_max_range` | 457 | collfold:24 |
+| `iter::fold_sum_range_closed_form` | 1 | iterstage:1 |
 | `iter::from_list_200` | 1 938 | iterops:13 |
 | `iter::from_seq_200` | 142 | iterops:14 |
 | `iter::last_200` | 1 371 | iterops:15 |

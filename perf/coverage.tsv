@@ -3827,3 +3827,6 @@ int	from_str_invalid_throwing	2893697	50	20000	parseprobe	2026-12-21
 int	from_str_invalid	67406	50	20000	parseprobe	2026-12-21
 float	from_str_invalid_throwing	3030285	50	20000	parseprobe	2026-12-21
 float	from_str_invalid	47899	50	20000	parseprobe	2026-12-21
+seq	fold_sum_range_closed_form	9	1e6	20000000	intloop:3	2026-12-21
+iter	fold_sum_range_closed_form	1	2e7	20000000	iterstage:1	2026-12-21
+mut	int_incr_exact	783	2e7	20000000	mutabi:4	2026-12-21
