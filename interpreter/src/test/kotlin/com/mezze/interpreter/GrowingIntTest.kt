@@ -1,0 +1,59 @@
+package com.mezze.interpreter
+
+import org.junit.jupiter.api.Disabled
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import kotlin.test.assertEquals
+
+/**
+ * THE GROWING Int (USER 2026-12-21: "growing Int is great"): an Int is a long while it fits and a
+ * BigInteger past it, like Haskell's Integer. Overflow is not an error any more; division or remainder by
+ * zero is the only arithmetic error left. A result that fits is a long again (one representation per
+ * value), so equality and comparison across the boundary hold.
+ */
+class GrowingIntTest {
+
+    private fun eval(body: String): Any = MezzeTestHelper.run(
+        """
+        use std::int
+
+        let int_max = 9223372036854775807
+        let fact = { n } -> if n <= 1 then 1 else n * fact { n = n - 1 }
+        let pow_loop = { b, e, acc } -> if e == 0 then acc else pow_loop { b = b, e = e - 1, acc = acc * b }
+
+        """.trimIndent() + "\n" + body.trimIndent() + "\n"
+    )
+
+    @Test fun `addition past int_max grows`() =
+        assertEquals("9223372036854775808", eval("int::to_str { n = int_max + 1 }"))
+
+    @Test fun `factorial 25 is exact`() =
+        assertEquals("15511210043330985984000000", eval("int::to_str { n = fact { n = 25 } }"))
+
+    @Disabled("growing Int step 4: a tail-recursive loop runs in FusedLongTailLoop, whose flpOp WRAPS (pre-existing silent wrong answer)")
+    @Test fun `two to the hundred by repeated multiplication`() =
+        assertEquals("1267650600228229401496703205376", eval("int::to_str { n = pow_loop { b = 2, e = 100, acc = 1 } }"))
+
+    @Test fun `subtraction below int_min grows`() =
+        assertEquals("-9223372036854775810", eval("int::to_str { n = 0 - int_max - 3 }"))
+
+    @Disabled("growing Int step 2: `.neg {}` is PrimitiveNatives.intNegate, which still wraps")
+    @Test fun `negating int_min grows`() =
+        assertEquals("9223372036854775808", eval("int::to_str { n = (0 - int_max - 1).neg {} }"))
+
+    @Test fun `int_min divided by minus one grows`() =
+        assertEquals("9223372036854775808", eval("int::to_str { n = (0 - int_max - 1) / (0 - 1) }"))
+
+    @Test fun `a big result that fits again is the same Int`() =
+        assertEquals(true, eval("(int_max + 1) - 1 == int_max"))
+
+    @Test fun `big values compare`() =
+        assertEquals(true, eval("int_max + 1 > int_max && 0 - int_max - 2 < 0 - int_max"))
+
+    @Test fun `big arithmetic mixes with small`() =
+        assertEquals("2", eval("int::to_str { n = (fact { n = 30 } + 2) % 10 }"))
+
+    @Test fun `division by zero is still the error`() {
+        assertThrows<Throwable> { eval("int::to_str { n = (int_max + 1) / 0 }") }
+    }
+}

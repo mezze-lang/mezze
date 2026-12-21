@@ -57,15 +57,31 @@ public abstract class DirectSubtractNode extends MezzeNode {
      * fail. Catching here means there is never a state in which the long path has
      * been replaced.
      */
-    @Specialization
+    @Specialization(rewriteOn = ArithmeticException.class)
     @ForceQuickening
     public static long subLongs(long left, long right) {
-        try {
-            return Math.subtractExact(left, right);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Subtraction", left, right);
-        }
+        return Math.subtractExact(left, right);
     }
+
+    /**
+     * THE GROWING Int (USER 2026-12-21). A site whose long subtraction overflowed lands here: the exact
+     * long result, or a BigInteger past 64 bits. Declared BEFORE `subDoubles`, so the long-to-double
+     * implicit cast can never again take an Int subtraction (the S-6 widening was exactly that).
+     */
+    @Specialization(replaces = "subLongs")
+    public static Object subLongsGrow(long left, long right) {
+        return com.mezze.interpreter.values.BigInts.subtract(left, right);
+    }
+
+    /** An Int operand already past 64 bits (either side). */
+    @Specialization(guards = {"isBigInt(left) || isBigInt(right)", "isIntValue(left)", "isIntValue(right)"})
+    public static Object subLongsBig(Object left, Object right) {
+        return com.mezze.interpreter.values.BigInts.subtract(left, right);
+    }
+
+    public static boolean isBigInt(Object v) { return v instanceof java.math.BigInteger; }
+
+    public static boolean isIntValue(Object v) { return com.mezze.interpreter.values.BigInts.isInt(v); }
 
     /**
      * Float subtraction. Also handles mixed types due to implicit widening.

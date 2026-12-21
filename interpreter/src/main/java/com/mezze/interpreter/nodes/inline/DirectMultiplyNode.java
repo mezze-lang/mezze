@@ -58,15 +58,31 @@ public abstract class DirectMultiplyNode extends MezzeNode {
      * fail. Catching here means there is never a state in which the long path has
      * been replaced.
      */
-    @Specialization
+    @Specialization(rewriteOn = ArithmeticException.class)
     @ForceQuickening
     public static long mulLongs(long left, long right) {
-        try {
-            return Math.multiplyExact(left, right);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Multiplication", left, right);
-        }
+        return Math.multiplyExact(left, right);
     }
+
+    /**
+     * THE GROWING Int (USER 2026-12-21). A site whose long multiplication overflowed lands here: the exact
+     * long result, or a BigInteger past 64 bits. Declared BEFORE `mulDoubles`, so the long-to-double
+     * implicit cast can never again take an Int multiplication (the S-6 widening was exactly that).
+     */
+    @Specialization(replaces = "mulLongs")
+    public static Object mulLongsGrow(long left, long right) {
+        return com.mezze.interpreter.values.BigInts.multiply(left, right);
+    }
+
+    /** An Int operand already past 64 bits (either side). */
+    @Specialization(guards = {"isBigInt(left) || isBigInt(right)", "isIntValue(left)", "isIntValue(right)"})
+    public static Object mulLongsBig(Object left, Object right) {
+        return com.mezze.interpreter.values.BigInts.multiply(left, right);
+    }
+
+    public static boolean isBigInt(Object v) { return v instanceof java.math.BigInteger; }
+
+    public static boolean isIntValue(Object v) { return com.mezze.interpreter.values.BigInts.isInt(v); }
 
     /**
      * Float multiplication. Also handles mixed types due to implicit widening.

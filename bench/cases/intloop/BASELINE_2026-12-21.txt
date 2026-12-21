@@ -7,3 +7,5 @@ k5 map then sum         175   sum=1000000000000
 k6 record-carried fold  759   sum=500000500001
 k7 list fold           1272   sum=499999500000
 k8 map fold (values)   2022   sum=499999500000
+# after growing-Int STEP 1 (inline + - * negate / % and comparisons grow to BigInteger; long path rewriteOn), same day, A = baseline binary, B = new, min of 2:
+# k1 468/459  k2 3036/2954  k3 66/63  k4 648/647  k5 221/200  k6 745/762  k7 1276/1237  k8 2441/2157 — all within noise, checksums identical.

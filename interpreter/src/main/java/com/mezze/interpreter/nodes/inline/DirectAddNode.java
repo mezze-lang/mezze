@@ -73,15 +73,31 @@ public abstract class DirectAddNode extends MezzeNode {
      * fail. Catching here means there is never a state in which the long path has
      * been replaced.
      */
-    @Specialization
+    @Specialization(rewriteOn = ArithmeticException.class)
     @ForceQuickening
     public static long addLongs(long left, long right) {
-        try {
-            return Math.addExact(left, right);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Addition", left, right);
-        }
+        return Math.addExact(left, right);
     }
+
+    /**
+     * THE GROWING Int (USER 2026-12-21). A site whose long addition overflowed lands here: the exact
+     * long result, or a BigInteger past 64 bits. Declared BEFORE `addDoubles`, so the long-to-double
+     * implicit cast can never again take an Int addition (the S-6 widening was exactly that).
+     */
+    @Specialization(replaces = "addLongs")
+    public static Object addLongsGrow(long left, long right) {
+        return com.mezze.interpreter.values.BigInts.add(left, right);
+    }
+
+    /** An Int operand already past 64 bits (either side). */
+    @Specialization(guards = {"isBigInt(left) || isBigInt(right)", "isIntValue(left)", "isIntValue(right)"})
+    public static Object addLongsBig(Object left, Object right) {
+        return com.mezze.interpreter.values.BigInts.add(left, right);
+    }
+
+    public static boolean isBigInt(Object v) { return v instanceof java.math.BigInteger; }
+
+    public static boolean isIntValue(Object v) { return com.mezze.interpreter.values.BigInts.isInt(v); }
 
     /**
      * Fast path: Float + Float (unboxed doubles).

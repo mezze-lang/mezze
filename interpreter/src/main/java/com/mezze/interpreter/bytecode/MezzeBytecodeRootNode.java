@@ -391,6 +391,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             String s = (String) v;
             return dbgStyle ? com.mezze.interpreter.nodes.builtin.effects.InspectNatives.quoteStr(s) : s;
         }
+        /** THE GROWING Int past 64 bits (USER 2026-12-21). */
+        @Specialization
+        @TruffleBoundary
+        public static String doBigInt(boolean dbgStyle, java.math.BigInteger v) { return v.toString(); }
+
         @Fallback
         @TruffleBoundary
         @InliningCutoff

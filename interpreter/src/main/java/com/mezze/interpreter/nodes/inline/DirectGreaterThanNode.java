@@ -32,6 +32,16 @@ public abstract class DirectGreaterThanNode extends MezzeNode {
     /**
      * Float comparison. Also handles mixed types due to implicit widening.
      */
+    /** THE GROWING Int: an operand past 64 bits (either side). Before the doubles case (see DirectAddNode). */
+    @Specialization(guards = {"isBigInt(left) || isBigInt(right)", "isIntValue(left)", "isIntValue(right)"})
+    public static boolean gtLongsBig(Object left, Object right) {
+        return com.mezze.interpreter.values.BigInts.compare(left, right) > 0;
+    }
+
+    public static boolean isBigInt(Object v) { return v instanceof java.math.BigInteger; }
+
+    public static boolean isIntValue(Object v) { return com.mezze.interpreter.values.BigInts.isInt(v); }
+
     @Specialization(replaces = "gtLongs")
     public static boolean gtDoubles(double left, double right) {
         return left > right;
