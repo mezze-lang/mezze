@@ -42,7 +42,7 @@ choose.**
 | **continuations: `park` / yield** | **NO LEDGER ROW AT ALL** |
 | async spawn + await | measured — 1.07x, parity |
 | fusion | measured — 6 of 11 containers; **map/sorted_map 1.9x available, user types never** |
-| **iter WITH EFFECTS** | **NEVER MEASURED — and its page flags it as a fuser CORRECTNESS question too** |
+| iter WITH EFFECTS | measured 2026-12-21 (`itereffect`): a perform in a folder 533 ps (cheaper than a plain call) with a stable handler, **3 044 once the handler is installed per call (churned tier) — open**; strict `seq` stages keep their effect count |
 | strings | measured — 1.6x Java |
 | mutation (`Mut`) | 6 rows only |
 | **polyglot — JS** | baselines only, 2026-11-12, "nothing is optimised here yet"; 6.5x fine-vs-bulk open |

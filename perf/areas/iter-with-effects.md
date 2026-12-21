@@ -61,3 +61,32 @@ rewrites move more than that:
    number (1 165 ps).
 2. Decide whether `isEffectSafe` should be real, and write the test that fails
    if a chain with an effectful stage is fused when it must not be.
+
+## MEASURED (2026-12-21) — `bench/cases/itereffect`
+
+n = 1e6, 20 reps, ps per element, checksums fixed:
+
+| kernel | ps/elem |
+|---|---|
+| 1 pure fold (fused, closed-form range) | 26 |
+| 6 a PURE folder the fuser cannot take (it calls a function) | 626 |
+| **7 folder performs `Tick.tick`, handler installed ONCE around every pass** | **533** |
+| **2 the same, handler installed per CALL of the fold** | **3 044** |
+| 3 a `seq::map` stage performs, then `seq::sum` (handler per call) | 2 937 |
+| 4 the folder installs the handler itself, per element | 14 916 |
+
+**A perform inside a folder is cheaper than a plain call (533 < 626) while its handler is stable.**
+The whole gap in kernel 2 is CHURN: installing the handler once per call of the fold, 8+ times, makes the
+per-effect assumption give up (`StabilityAssumption.CHURN_LIMIT`), recover after 65 536 quiet lookups, and give
+up again — up to `MAX_RECOVERIES` (3) — and then settle for good on the churned tier, which resolves the handler
+on every perform. Steady-state JFR (12 s delay, no invalidations): all samples in that per-perform resolve.
+**Two fixes tried and REVERTED, neither moved kernel 2:** the memo hit made inline (no boundary on a hit), and
+the `LAST` thread/state pair read non-volatile. So the cost is not the boundary and not the volatile read; it is
+open. The `effectsurface` churn kernels looked better with the first fix but moved within that run's noise (its
+unaffected kernel 3 moved 15% too).
+
+**The correctness question above is answered for `seq`:** a strict `seq::map` whose stage performs, followed by
+`seq::any` that stops at element 0, ran the stage's effect 1 000 times of 1 000 (kernel 5) — the fused
+short-circuit does not drop a strict stage's effects. `Iter` has no twin: its stages are PURE by design, and an
+effectful `iter::map` callback is a type error.
+

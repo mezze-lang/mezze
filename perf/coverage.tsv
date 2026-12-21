@@ -3830,3 +3830,8 @@ float	from_str_invalid	47899	50	20000	parseprobe	2026-12-21
 seq	fold_sum_range_closed_form	9	1e6	20000000	intloop:3	2026-12-21
 iter	fold_sum_range_closed_form	1	2e7	20000000	iterstage:1	2026-12-21
 mut	int_incr_exact	783	2e7	20000000	mutabi:4	2026-12-21
+iter	fold_folder_performs_handler_per_call	3044	1e6	20000000	itereffect:2	2026-12-21
+iter	fold_folder_performs_handler_once	533	1e6	20000000	itereffect:7	2026-12-21
+iter	map_stage_performs_then_sum	2937	1e6	20000000	itereffect:3	2026-12-21
+iter	fold_folder_installs_handler_per_element	14916	1e6	20000000	itereffect:4	2026-12-21
+iter	fold_folder_pure_unfusable_call	626	1e6	20000000	itereffect:6	2026-12-21
