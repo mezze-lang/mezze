@@ -3599,3 +3599,17 @@ agent	deref_agent_typed	2875	1200	20000	agentops:4	2026-12-21
 agent	has_error_typed	3103	1200	20000	agentops:5	2026-12-21
 agent	restart_agent_typed	7932	200	20000	agentops:6	2026-12-21
 sample	scripted_typed	16797	1200	20000	sampleops:4	2026-12-21
+filesystem	append_bytes	269923	200	20000	filesystemops:1	2026-12-21
+filesystem	append_text	274046	200	20000	filesystemops:2	2026-12-21
+filesystem	create_directories	447733	200	20000	filesystemops:3	2026-12-21
+filesystem	create_exclusive	225274	200	20000	filesystemops:4	2026-12-21
+filesystem	delete_recursive	88459	200	20000	filesystemops:5	2026-12-21
+filesystem	ensure_directory	561119	200	20000	filesystemops:6	2026-12-21
+filesystem	exists	81439	200	20000	filesystemops:7	2026-12-21
+filesystem	file_size	82272	200	20000	filesystemops:8	2026-12-21
+filesystem	is_directory	85376	200	20000	filesystemops:9	2026-12-21
+filesystem	is_file	82913	200	20000	filesystemops:10	2026-12-21
+filesystem	read_text	81913	200	20000	filesystemops:11	2026-12-21
+filesystem	read_text_or	79550	200	20000	filesystemops:12	2026-12-21
+filesystem	write_text	227523	200	20000	filesystemops:13	2026-12-21
+filesystem	write_text_mkdirs	425311	200	20000	filesystemops:14	2026-12-21

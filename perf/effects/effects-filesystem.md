@@ -4,29 +4,29 @@
 
 # filesystem
 
-`std::effects::filesystem` · 19 operations · 14 with a bench row · 0 with a number
+`std::effects::filesystem` · 19 operations · 14 with a bench row · 14 with a number · walk floor `filesystem::read_text_or` = 3 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `append_bytes` | — | | | | called in filesystemops, no number |
-| `append_text` | — | | | | called in filesystemops, no number |
-| `create_directories` | — | | | | called in filesystemops, no number |
-| `create_exclusive` | — | | | | called in filesystemops, no number |
-| `delete_recursive` | — | | | | called in filesystemops, no number |
-| `ensure_directory` | — | | | | called in filesystemops, no number |
-| `exists` | — | | | | called in filesystemops, no number |
-| `file_size` | — | | | | called in filesystemops, no number |
-| `is_directory` | — | | | | called in filesystemops, no number |
-| `is_file` | — | | | | called in filesystemops, no number |
+| `append_bytes` | 269 923 | 20000 | 13 | 4.3x walk | filesystemops:1 |
+| `append_text` | 274 046 | 20000 | 13 | 4.3x walk | filesystemops:2 |
+| `create_directories` | 447 733 | 20000 | 22 | 7.3x walk | filesystemops:3 |
+| `create_exclusive` | 225 274 | 20000 | 11 | 3.7x walk | filesystemops:4 |
+| `delete_recursive` | 88 459 | 20000 | 4 | 1.3x walk | filesystemops:5 |
+| `ensure_directory` | 561 119 | 20000 | 28 | 9.3x walk | filesystemops:6 |
+| `exists` | 81 439 | 20000 | 4 | 1.3x walk | filesystemops:7 |
+| `file_size` | 82 272 | 20000 | 4 | 1.3x walk | filesystemops:8 |
+| `is_directory` | 85 376 | 20000 | 4 | 1.3x walk | filesystemops:9 |
+| `is_file` | 82 913 | 20000 | 4 | 1.3x walk | filesystemops:10 |
 | `lines` | **UNMEASURED** | | | | |
-| `read_text` | — | | | | called in filesystemops, no number |
-| `read_text_or` | — | | | | called in filesystemops, no number |
+| `read_text` | 81 913 | 20000 | 4 | 1.3x walk | filesystemops:11 |
+| `read_text_or` | 79 550 | 20000 | 3 | 1.0x walk | filesystemops:12 |
 | `watch` | **UNMEASURED** | | | | |
 | `with_lines` | **UNMEASURED** | | | | |
 | `with_read` | **UNMEASURED** | | | | |
 | `with_write` | **UNMEASURED** | | | | |
-| `write_text` | — | | | | called in filesystemops, no number |
-| `write_text_mkdirs` | — | | | | called in filesystemops, no number |
+| `write_text` | 227 523 | 20000 | 11 | 3.7x walk | filesystemops:13 |
+| `write_text_mkdirs` | 425 311 | 20000 | 21 | 7.0x walk | filesystemops:14 |
 
 ## Unmeasured (5 of 19)
 

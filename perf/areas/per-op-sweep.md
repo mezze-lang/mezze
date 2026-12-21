@@ -404,3 +404,21 @@ Then typed (OO/OOO, boundaried `…T` bodies): deref 8.6 -> 2.9, has_error 8.9 -
 the callback) stay record-ABI.
 sample `scripted` 51.6 -> 16.8 ns: the per-call `key + "/" + op` string key became a `Cursor(key, op)`
 record (51.6 -> 20.4 on the generic scalar path) and `scripted_next` went typed OLLO (-> 16.8).
+
+## filesystem — 2026-12-21
+
+Generated (`effects/filesystem`, performer `MemoryDisk` + `MemoryFileSystem`: a fresh in-memory disk per
+pass, so the row is the FileSystem dispatch, the MemoryDisk hop and the native, no I/O). 14 kernels;
+`lines`, `watch`, `with_lines`, `with_read`, `with_write` skipped (open effect row). Stat-shaped ops
+(`exists`, `is_file`, `is_directory`, `file_size`; `read_text`/`delete_recursive` on a missing path) 80-89
+ns; `write_text` 228, `append_*` 274-285, `create_exclusive` 225, `create_directories` 448,
+`write_text_mkdirs` 425, `ensure_directory` 561. The census: every `__native_memfs_*` is record-ABI, and
+the bodies rebuild the result (`getOrCreateTag` + `fromFields`) and `"/" + path` per call — not chased: on
+`LocalFileSystem` the syscall is microseconds, and the memory disk is a test backend.
+ARTEFACT, retracted before recording: the first generation passed a 20 000-char path and a 20 KB payload
+(non-scalar mode), so `append_bytes` grew one file quadratically and both it and `create_exclusive`
+TIMED OUT. The generator now builds a 1-byte payload for this module (`SCALAR_BYTES`).
+Small n is warm-up dominated (~1 µs a call at n = 2 000); writes reach ~500 ns at n = 200 000 (map growth).
+
+jvm: not generated — no synthesisable `JvmForeign` consumer; `bench/cases/polyglot_jvm` (34 ledger rows)
+already prices the interop surface.

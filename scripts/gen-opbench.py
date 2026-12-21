@@ -176,8 +176,12 @@ PERFORMERS = {
     'log':       ('QuietConsole', 'use std::effects::log::{ QuietConsole }\n'),
     'sample':    ('SeededSample { seed = 42 }', 'use std::effects::sample::{ SeededSample }\n'),
     'agent':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    # a fresh in-memory disk per pass: the FileSystem dispatch and the MemoryDisk op, no I/O
+    'filesystem': ('MemoryDisk in perform MemoryFileSystem',
+                   'use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem }\n'),
 }
 CELLS_USED = set()
+SCALAR_BYTES = False
 
 def mutcell(t):
     head = t.split()[0] if t.split() else t
@@ -204,6 +208,8 @@ def scalar_of(t, first):
     if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
     if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
     if t == 'Zone': return 'datetime::utc {}'
+    # filesystem only: a 1-byte payload, so the kernel prices the op, not a 20 KB copy per call
+    if t == 'Bytes' and SCALAR_BYTES: return 'bytes::from_str { s = "e" }'
     if mutcell(t) is not None: return mutcell(t)
     m = re.fullmatch(r"Option (.+)", t)
     if m:
@@ -396,6 +402,8 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
 def main():
     path = sys.argv[1]               # `seq`, `datetime`, or a path such as `effects/mutation`
     module = path.split('/')[-1]
+    global SCALAR_BYTES
+    SCALAR_BYTES = module == 'filesystem'
     only = set(sys.argv[2:])        # optional: restrict to these ops
     in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', path + '.mz'))
     src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', path + '.mz')).read()

@@ -19,7 +19,7 @@
 | `from_base64` | — | | | | called in bytesops, no number |
 | `from_hex` | 812 | 20000 | 0 | — | bytesops:9 |
 | `from_seq` | 3 111 | 20000 | 0 | — | bytesops:10 |
-| `from_str` | — | | | | called in bytesops, http-work-route, no number |
+| `from_str` | — | | | | called in bytesops, filesystemops, http-work-route, no number |
 | `get` | 9 638 |  |  | 23.2x | bytesurface:3 |
 | `index_of` | 210 | 20000 | 0 | — | bytesops:13 |
 | `is_empty` | 311 |  |  | 0.7x | bytesurface:2 |
