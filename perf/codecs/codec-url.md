@@ -4,16 +4,16 @@
 
 # url
 
-`std::codec::url` · 5 operations · 0 with a bench row · 0 with a number
+`std::codec::url` · 5 operations · 3 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `parse` | **UNMEASURED** | | | | |
+| `parse` | — | | | | called in urlops, no number |
 | `render` | **UNMEASURED** | | | | |
-| `url_decode_component` | **UNMEASURED** | | | | |
+| `url_decode_component` | — | | | | called in urlops, no number |
 | `url_default` | **UNMEASURED** | | | | |
-| `url_encode_component` | **UNMEASURED** | | | | |
+| `url_encode_component` | — | | | | called in urlops, no number |
 
-## Unmeasured (5 of 5)
+## Unmeasured (2 of 5)
 
-`parse`, `render`, `url_decode_component`, `url_default`, `url_encode_component`
+`render`, `url_default`

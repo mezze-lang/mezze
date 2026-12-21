@@ -1,0 +1,2 @@
+1	parse	{ bytes: Bytes } -> Result Json { path: [Str], reason: Str, input_ref: Option Str }
+2	parse_str	{ s: Str } -> Result Json { path: [Str], reason: Str, input_ref: Option Str }

@@ -1,0 +1,8 @@
+json_default	not a function: JsonC
+json_pretty	not a function: JsonC
+json_strict	not a function: JsonC
+json_utf8_camel	not a function: JsonUtf8C
+json_utf8_default	not a function: JsonUtf8C
+serialize_to_str	argument json: Json
+to_bytes	argument json: Json
+to_str	argument json: Json

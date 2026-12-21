@@ -3719,3 +3719,10 @@ atom	swap_validated_typed	57397	200	20000	atomops:13	2026-12-21
 atom	get_and_swap_validated_typed	68697	200	20000	atomops:7	2026-12-21
 atom	swap_with_typed	30747	200	20000	atomops:14	2026-12-21
 atom	swap_with_validated_typed	62275	200	20000	atomops:15	2026-12-21
+codec_url	parse	501911	200	20000	urlops:1	2026-12-21
+codec_url	url_decode_component	188344	200	20000	urlops:2	2026-12-21
+codec_url	url_encode_component	329753	200	20000	urlops:3	2026-12-21
+codec_query	parse_pairs	373968	200	20000	queryops:1	2026-12-21
+codec_json	parse	214269	200	20000	jsonops:1	2026-12-21
+codec_json	parse_str	218124	200	20000	jsonops:2	2026-12-21
+codec_url	url_encode_component_singlepass	233771	200	20000	urlops:3	2026-12-21

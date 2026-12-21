@@ -1,0 +1,2 @@
+query_default	not a function: QueryC
+render_pairs	argument pairs: [{ k: Str, v: Str }]

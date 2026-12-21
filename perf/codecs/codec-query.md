@@ -4,14 +4,14 @@
 
 # query
 
-`std::codec::query` · 3 operations · 0 with a bench row · 0 with a number
+`std::codec::query` · 3 operations · 1 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `parse_pairs` | **UNMEASURED** | | | | |
+| `parse_pairs` | — | | | | called in queryops, no number |
 | `query_default` | **UNMEASURED** | | | | |
 | `render_pairs` | **UNMEASURED** | | | | |
 
-## Unmeasured (3 of 3)
+## Unmeasured (2 of 3)
 
-`parse_pairs`, `query_default`, `render_pairs`
+`query_default`, `render_pairs`

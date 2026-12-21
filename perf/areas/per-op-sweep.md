@@ -539,3 +539,15 @@ atom_validated 58; deref / cas identical. Typed like reset / swap (record wrappe
 The cost is the GUEST validator call (a `{val}` record + an indirect call per check) and the Result —
 not the native ABI. Closing it means calling the validator from a call node the compiler can inline,
 which needs the validator to be a BDSL-visible operand: structural, not done.
+
+## codecs: url, query, json — 2026-12-21
+
+Generated with realistic inputs (`FIELD_OVERRIDES`: a URL with an escape, a query and a fragment; a
+small JSON object whose `id` is the element; three query pairs). Rows include ~45 ns of building the
+input. url `parse` 502 ns (`java.net.URI` underneath — Java's own cost), `url_decode_component` 188
+(`URLDecoder`), query `parse_pairs` 374, json `parse` (Bytes) 214 / `parse_str` 218 — at Jackson's level
+for a small object. `url_encode_component` 330 -> 234: it was `URLEncoder` (form encoding) then three
+`replace` passes to undo the form rules — four scans and copies; now one RFC 3986 pass that returns the
+input when nothing needs escaping (`UrlEncodeComponentTest` holds it to the old composition over 5 000
+random strings). `codec/core` is NOT generated: its case name collides with math `coreops` (the
+generator overwrote it once; restored).

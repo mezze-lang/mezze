@@ -209,6 +209,11 @@ FIELD_OVERRIDES = {
     ('http', 'url'): 'str::concat { l = ' + _URL_ID + ', r = "/posts?page=2&e=1&tag=a&tag=b" }',
     ('http', 'path'): 'str::concat { l = ' + _URL_ID + ', r = "/posts" }',
     ('http', 'pattern'): '"/users/:id/posts"',
+    # codecs: a URL with an escape, a query and a fragment; a small JSON object; three pairs
+    ('url', 's'): 'str::concat { l = "https://example.com/a%20b/", r = str::concat { l = int::to_str { n = x }, r = "?q=1&r=two#frag" } }',
+    ('json', 's'): 'str::concat { l = "{\\"id\\": ", r = str::concat { l = int::to_str { n = x }, r = ", \\"name\\": \\"ab\\", \\"tags\\": [1, 2, 3], \\"ok\\": true}" } }',
+    ('json', 'bytes'): 'bytes::from_str { s = str::concat { l = "{\\"id\\": ", r = str::concat { l = int::to_str { n = x }, r = ", \\"name\\": \\"ab\\", \\"tags\\": [1, 2, 3], \\"ok\\": true}" } } }',
+    ('query', 's'): 'str::concat { l = "a=1&b=", r = str::concat { l = int::to_str { n = x }, r = "&c=three%20x" } }',
 }
 
 def mutcell(t):
@@ -479,7 +484,7 @@ def main():
             # is made from it), so the call cannot be hoisted and the row is ps per CALL.
             # Every argument is a value built from the element (scalar_of) or a callback.
             scalar = bool(fields) and all(scalar_of(ty, True) is not None or split_fn(ty) is not None
-                                          for _, ty in fields)
+                                          or (module, fn_) in FIELD_OVERRIDES for fn_, ty in fields)
             parts, used = [], set()
             for fname, ty in fields:
                 t = ty.strip()

@@ -741,20 +741,37 @@ public final class NativeDispatch extends MezzeNode {
      * NOT "+" — the latter is form-encoding, not URL component encoding.
      */
     @TruffleBoundary
+    /**
+     * Percent-encode one URL component, RFC 3986: the unreserved characters (ALPHA / DIGIT /
+     * "-" / "." / "_" / "~") stay, every other character is its UTF-8 bytes as %XX (upper-case
+     * hex). One pass; the input itself when nothing needs escaping. It was URLEncoder (form
+     * encoding) plus three `replace` passes to undo the form rules — 330 ns for a 45-char URL
+     * (bench/cases/urlops). `UrlEncodeComponentTest` holds it to the old composition.
+     */
     public static String urlEncodeComponent(String s) {
-        // java.net.URLEncoder uses application/x-www-form-urlencoded which
-        // encodes spaces as "+" and uppercases hex digits — close to what we
-        // want but we need RFC 3986 component semantics: " " -> "%20" and
-        // unreserved characters (~_-.) left as-is.
-        try {
-            String formEncoded = java.net.URLEncoder.encode(s, java.nio.charset.StandardCharsets.UTF_8);
-            return formEncoded
-                .replace("+", "%20")
-                .replace("%7E", "~")
-                .replace("*", "%2A");  // URLEncoder leaves * alone; RFC says encode
-        } catch (Exception e) {
-            return s;
+        int n = s.length();
+        int i = 0;
+        while (i < n && isUnreserved(s.charAt(i))) i++;
+        if (i == n) return s;
+        StringBuilder out = new StringBuilder(n + 16);
+        out.append(s, 0, i);
+        byte[] rest = s.substring(i).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (byte b : rest) {
+            int c = b & 0xFF;
+            if (c < 0x80 && isUnreserved((char) c)) {
+                out.append((char) c);
+            } else {
+                out.append('%').append(HEX_UPPER[c >> 4]).append(HEX_UPPER[c & 0xF]);
+            }
         }
+        return out.toString();
+    }
+
+    private static final char[] HEX_UPPER = "0123456789ABCDEF".toCharArray();
+
+    private static boolean isUnreserved(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '-' || c == '.' || c == '_' || c == '~';
     }
 
     @TruffleBoundary

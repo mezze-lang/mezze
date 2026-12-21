@@ -97,9 +97,9 @@ was reverted.
 |---|---|---|---|---|
 | [json](codecs/codec-json.md) | 10 | 4 | 4 | 40% |
 | [core](codecs/codec-core.md) | 9 | 0 | 0 | 0% |
-| [url](codecs/codec-url.md) | 5 | 0 | 0 | 0% |
-| [query](codecs/codec-query.md) | 3 | 0 | 0 | 0% |
-| **subtotal** | **27** | **4** | **4** | **15%** |
+| [url](codecs/codec-url.md) | 5 | 3 | 0 | 60% |
+| [query](codecs/codec-query.md) | 3 | 1 | 0 | 33% |
+| **subtotal** | **27** | **8** | **4** | **30%** |
 
 ## Abilities, meta and tooling
 
@@ -150,8 +150,8 @@ drift from the code.
 | Numbers and math | 102 | 90 | 72 | 88% |
 | Core types | 98 | 84 | 77 | 86% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
-| Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **1108** | **927** | **75%** |
+| Codecs | 27 | 8 | 4 | 30% |
+| **TOTAL** | **1474** | **1112** | **927** | **75%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
