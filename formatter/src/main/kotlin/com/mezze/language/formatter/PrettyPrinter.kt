@@ -543,7 +543,7 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
             is ParsedIntLit -> append(expr.digits())
             is ParsedNatLit -> append("${expr.digits()}n")
             is ParsedFloatLit -> append(formatFloat(expr.value))
-            is ParsedFracLit -> append("${expr.numerator}//${expr.denominator}")
+            is ParsedFracLit -> append("${expr.numDigits()}//${expr.denDigits()}")
             is ParsedStringLit -> printStringLit(expr)
             is ParsedCharLit -> { append("'"); append(expr.value.toString()); append("'") }
             is ParsedIdentifier -> printIdentifier(expr)
@@ -1401,7 +1401,7 @@ class PrettyPrinter(private val config: FormatterWidths = FormatterConfig) {
         is ParsedIntLit -> expr.digits().length
         is ParsedNatLit -> expr.digits().length + 1
         is ParsedFloatLit -> expr.value.toString().length
-        is ParsedFracLit -> expr.numerator.toString().length + expr.denominator.toString().length + 2
+        is ParsedFracLit -> expr.numDigits().length + expr.denDigits().length + 2
         is ParsedStringLit -> expr.parts.sumOf { when (it) { is ParsedStringPart.Literal -> it.value.length; is ParsedStringPart.Interpolation -> 4 } } + 2
         is ParsedCharLit -> 3
         is ParsedIdentifier -> expr.localName.length + (expr.qualifier?.segments?.sumOf { it.length + 2 } ?: 0)

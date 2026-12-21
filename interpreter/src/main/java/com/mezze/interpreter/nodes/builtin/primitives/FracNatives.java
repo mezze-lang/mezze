@@ -40,6 +40,40 @@ public final class FracNatives {
     /** The one constructor: denominator positive, the pair reduced, each part in canonical Int form. */
     @TruffleBoundary
     public static MezzeRecord make(Object numerator, Object denominator) {
+        if (numerator instanceof Long n && denominator instanceof Long d) {
+            MezzeRecord r = makeLong(n, d);
+            if (r != null) return r;
+        }
+        return makeExact(numerator, denominator);
+    }
+
+    /**
+     * The LONG fast path of {@link #make} — a long gcd, no BigInteger. Null only for the one pair it cannot
+     * normalise in a long (a Long.MIN_VALUE part whose sign must flip). Step 5b computed EVERY gcd through
+     * BigInteger: every Frac op 2-4x slower (fracops k2 add 40 910 -> 120 583 ps), the gcd allocations.
+     */
+    private static MezzeRecord makeLong(long n, long d) {
+        if (d == 0) throw MezzeGuestException.zeroDenominator(n);
+        if (d < 0) {
+            if (n == Long.MIN_VALUE || d == Long.MIN_VALUE) return null;
+            n = -n;
+            d = -d;
+        }
+        long g = gcd(n == Long.MIN_VALUE ? n : Math.abs(n), d);
+        if (g < 0) return null;   // gcd of MIN_VALUE and 0 / MIN_VALUE: let BigInteger answer
+        return g == 1 ? MezzeRecord.wrapFrac(n, d) : MezzeRecord.wrapFrac(n / g, d / g);
+    }
+
+    private static long gcd(long a, long b) {
+        while (b != 0) {
+            long t = b;
+            b = a % b;
+            a = t;
+        }
+        return Math.abs(a);
+    }
+
+    private static MezzeRecord makeExact(Object numerator, Object denominator) {
         if (com.mezze.interpreter.values.BigInts.sign(denominator).equals(0L)) {
             throw MezzeGuestException.zeroDenominator(com.mezze.interpreter.values.BigInts.sat(numerator));
         }
@@ -97,18 +131,41 @@ public final class FracNatives {
 
     @TruffleBoundary
     public static MezzeRecord add(MezzeRecord l, MezzeRecord r) {
+        if (num(l) instanceof Long ln && den(l) instanceof Long ld && num(r) instanceof Long rn && den(r) instanceof Long rd) {
+            try {
+                return make((Object) Math.addExact(Math.multiplyExact((long) ln, (long) rd), Math.multiplyExact((long) rn, (long) ld)),
+                        (Object) Math.multiplyExact((long) ld, (long) rd));
+            } catch (ArithmeticException grows) {
+                // past 64 bits: the exact form below
+            }
+        }
         return make(com.mezze.interpreter.values.BigInts.add(com.mezze.interpreter.values.BigInts.multiply(num(l), den(r)), com.mezze.interpreter.values.BigInts.multiply(num(r), den(l))),
                 com.mezze.interpreter.values.BigInts.multiply(den(l), den(r)));
     }
 
     @TruffleBoundary
     public static MezzeRecord subtract(MezzeRecord l, MezzeRecord r) {
+        if (num(l) instanceof Long ln && den(l) instanceof Long ld && num(r) instanceof Long rn && den(r) instanceof Long rd) {
+            try {
+                return make((Object) Math.subtractExact(Math.multiplyExact((long) ln, (long) rd), Math.multiplyExact((long) rn, (long) ld)),
+                        (Object) Math.multiplyExact((long) ld, (long) rd));
+            } catch (ArithmeticException grows) {
+                // past 64 bits: the exact form below
+            }
+        }
         return make(com.mezze.interpreter.values.BigInts.subtract(com.mezze.interpreter.values.BigInts.multiply(num(l), den(r)), com.mezze.interpreter.values.BigInts.multiply(num(r), den(l))),
                 com.mezze.interpreter.values.BigInts.multiply(den(l), den(r)));
     }
 
     @TruffleBoundary
     public static MezzeRecord multiply(MezzeRecord l, MezzeRecord r) {
+        if (num(l) instanceof Long ln && den(l) instanceof Long ld && num(r) instanceof Long rn && den(r) instanceof Long rd) {
+            try {
+                return make((Object) Math.multiplyExact((long) ln, (long) rn), (Object) Math.multiplyExact((long) ld, (long) rd));
+            } catch (ArithmeticException grows) {
+                // past 64 bits: the exact form below
+            }
+        }
         return make(com.mezze.interpreter.values.BigInts.multiply(num(l), num(r)), com.mezze.interpreter.values.BigInts.multiply(den(l), den(r)));
     }
 
@@ -117,16 +174,25 @@ public final class FracNatives {
         if (com.mezze.interpreter.values.BigInts.sign(num(r)).equals(0L)) {
             throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Fraction division");
         }
+        if (num(l) instanceof Long ln && den(l) instanceof Long ld && num(r) instanceof Long rn && den(r) instanceof Long rd) {
+            try {
+                return make((Object) Math.multiplyExact((long) ln, (long) rd), (Object) Math.multiplyExact((long) ld, (long) rn));
+            } catch (ArithmeticException grows) {
+                // past 64 bits: the exact form below
+            }
+        }
         return make(com.mezze.interpreter.values.BigInts.multiply(num(l), den(r)), com.mezze.interpreter.values.BigInts.multiply(den(l), num(r)));
     }
 
     @TruffleBoundary
     public static MezzeRecord negate(MezzeRecord frac) {
+        if (num(frac) instanceof Long n && n != Long.MIN_VALUE) return MezzeRecord.wrapFrac(-n, den(frac));
         return MezzeRecord.wrapFrac(com.mezze.interpreter.values.BigInts.negate(num(frac)), den(frac));
     }
 
     @TruffleBoundary
     public static MezzeRecord abs(MezzeRecord frac) {
+        if (num(frac) instanceof Long n && n != Long.MIN_VALUE) return MezzeRecord.wrapFrac(Math.abs(n), den(frac));
         return MezzeRecord.wrapFrac(com.mezze.interpreter.values.BigInts.abs(num(frac)), den(frac));
     }
 
@@ -139,6 +205,13 @@ public final class FracNatives {
 
     /** l against r, by cross-multiplying (both denominators are positive). */
     private static int compare(MezzeRecord l, MezzeRecord r) {
+        if (num(l) instanceof Long ln && den(l) instanceof Long ld && num(r) instanceof Long rn && den(r) instanceof Long rd) {
+            try {
+                return Long.compare(Math.multiplyExact((long) ln, (long) rd), Math.multiplyExact((long) rn, (long) ld));
+            } catch (ArithmeticException grows) {
+                // past 64 bits: the exact form below
+            }
+        }
         return com.mezze.interpreter.values.BigInts.compare(com.mezze.interpreter.values.BigInts.multiply(num(l), den(r)), com.mezze.interpreter.values.BigInts.multiply(num(r), den(l)));
     }
 
@@ -218,6 +291,10 @@ public final class FracNatives {
     @TruffleBoundary
     public static String fracToString(MezzeRecord frac) {
         Object n = num(frac), d = den(frac);
+        if (n instanceof Long ln && d instanceof Long ld) {   // the long fast path, as before the growing Int
+            long a = ln, b = ld;
+            return b == 1 ? Long.toString(a) : a + "/" + b;
+        }
         if (d.equals(1L)) {
             return n.toString();
         }

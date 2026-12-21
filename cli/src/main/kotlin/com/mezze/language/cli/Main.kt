@@ -831,7 +831,7 @@ private fun prettyPrintParsedExpr(expr: ParsedExpr): String {
         is ParsedIntLit -> expr.digits()
         is ParsedNatLit -> "${expr.digits()}n"
         is ParsedFloatLit -> expr.value.toString()
-        is ParsedFracLit -> "${expr.numerator}//${expr.denominator}"
+        is ParsedFracLit -> "${expr.numDigits()}//${expr.denDigits()}"
         is ParsedStringLit -> {
             val content = expr.parts.joinToString("") { part ->
                 when (part) {

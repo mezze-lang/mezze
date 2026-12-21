@@ -167,7 +167,7 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
                 FRACTION -> {
                     val parts = lit.text.split("//")
                     if (parts.size != 2) bail()
-                    ParsedFracLit(-parts[0].toLong(), parts[1].toLong(), opLoc)
+                    ParsedFracLit.of("-" + parts[0], parts[1], opLoc)
                 }
                 else -> bail()
             }
@@ -272,7 +272,7 @@ internal class FastExpressionParser(private val s: ParseSession, private val buf
                 val parts = tk.text.split("//")
                 if (parts.size != 2) bail()
                 try {
-                    ParsedFracLit(parts[0].toLong(), parts[1].toLong(), loc)
+                    ParsedFracLit.of(parts[0], parts[1], loc)
                 } catch (e: NumberFormatException) {
                     bail()
                 }

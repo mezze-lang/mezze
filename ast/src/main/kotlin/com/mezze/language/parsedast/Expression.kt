@@ -52,8 +52,24 @@ data class ParsedFloatLit(
 data class ParsedFracLit(
     val numerator: Long,
     val denominator: Long,
-    override val loc: Loc
-) : ParsedExpr
+    override val loc: Loc,
+    /** The growing Int: a part past 64 bits keeps its digits here (both set together); see [ParsedIntLit.big]. */
+    val bigNum: String? = null,
+    val bigDen: String? = null,
+) : ParsedExpr {
+    fun numDigits(): String = bigNum ?: numerator.toString()
+    fun denDigits(): String = bigDen ?: denominator.toString()
+    val isBig: Boolean get() = bigNum != null
+
+    companion object {
+        /** A `num//den` literal from its digits, either part any size. */
+        fun of(num: String, den: String, loc: Loc): ParsedFracLit {
+            val n = num.toLongOrNull()
+            val d = den.toLongOrNull()
+            return if (n != null && d != null) ParsedFracLit(n, d, loc) else ParsedFracLit(0L, 1L, loc, bigNum = num, bigDen = den)
+        }
+    }
+}
 
 /**
  * String literal, always represented as parts.

@@ -2759,7 +2759,7 @@ internal val ParseSession.unaryExpression: Parser<ParsedExpr>
                     val parts = literalToken.text.split("//")
                     if (parts.size == 2) {
                         continuePostfix(ParseResult.Success(
-                            ParsedFracLit(-parts[0].toLong(), parts[1].toLong(), opLoc),
+                            ParsedFracLit.of("-" + parts[0], parts[1], opLoc),
                             streamAfterMinus.advance()
                         ))
                     } else {
@@ -3433,7 +3433,7 @@ internal val ParseSession.literalExpression: Parser<ParsedExpr>
                 if (parts.size == 2) {
                     val loc = tokenLoc(token, file)
                     ParseResult.Success(
-                        ParsedFracLit(parts[0].toLong(), parts[1].toLong(), loc),
+                        ParsedFracLit.of(parts[0], parts[1], loc),
                         stream.advance()
                     )
                 } else {

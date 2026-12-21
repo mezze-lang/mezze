@@ -38,6 +38,17 @@ class GrowingFracMutTest {
     @Test fun `a grown Int to Frac and back`() =
         assertEquals("9223372036854775808", frac("int::to_str { n = frac::numerator { n = frac::from_int { n = $max + 1 } } }"))
 
+    // ── a Frac literal whose parts are past 64 bits ──
+
+    @Test fun `a Frac literal past 64 bits is exact`() =
+        assertEquals("-10000000000000000000000000/7", frac("frac::to_str { n = -10000000000000000000000000//7 }"))
+
+    @Test fun `a big Frac literal reduces`() =
+        assertEquals("100", frac("frac::to_str { n = 1000000000000000000000000000000//10000000000000000000000000000 }"))
+
+    @Test fun `big Frac literal arithmetic`() =
+        assertEquals("10000000000000000000000000", frac("frac::to_str { n = frac::multiply { l = 10000000000000000000000000//3, r = 3//1 } }"))
+
     @Test fun `Frac division by zero is still the error`() {
         val r = runCatching { frac("frac::divide { l = a, r = frac::from_int { n = 0 } }") }
         kotlin.test.assertTrue(r.isFailure, "expected the division-by-zero error")

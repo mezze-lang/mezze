@@ -11,7 +11,8 @@ import com.mezze.language.parsedast.*
  */
 internal fun desugarBigLiteralsInParsedModule(module: ParsedModule): ParsedModule {
     fun hasBig(e: ParsedExpr): Boolean =
-        (e is ParsedIntLit && e.big != null) || (e is ParsedNatLit && e.big != null) || e.children().any(::hasBig)
+        (e is ParsedIntLit && e.big != null) || (e is ParsedNatLit && e.big != null) || (e is ParsedFracLit && e.isBig) ||
+            e.children().any(::hasBig)
 
     var any = false
     module.decls.forEach { d -> d.forEachExpr { if (!any && hasBig(it)) any = true } }
@@ -20,6 +21,7 @@ internal fun desugarBigLiteralsInParsedModule(module: ParsedModule): ParsedModul
     fun rewrite(e: ParsedExpr): ParsedExpr = when {
         e is ParsedIntLit && e.big != null -> bigLiteralExpansion(e.big!!, nat = false, loc = e.loc)
         e is ParsedNatLit && e.big != null -> bigLiteralExpansion(e.big!!, nat = true, loc = e.loc)
+        e is ParsedFracLit && e.isBig -> bigFracExpansion(e.numDigits(), e.denDigits(), e.loc)
         else -> e.mapChildren(::rewrite)
     }
     return module.copy(decls = module.decls.map { it.mapExprs(::rewrite) })

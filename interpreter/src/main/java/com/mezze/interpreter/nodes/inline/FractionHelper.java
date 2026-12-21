@@ -10,88 +10,53 @@ public final class FractionHelper {
 
     private static final String NUMERATOR = "numerator";
     private static final String DENOMINATOR = "denominator";
-    private static final String[] FRAC_FIELDS = new String[]{NUMERATOR, DENOMINATOR};
 
     public static boolean isFraction(Object value) {
         if (!(value instanceof MezzeRecord record)) return false;
         return record.getFieldIndex(NUMERATOR) >= 0 && record.getFieldIndex(DENOMINATOR) >= 0;
     }
 
+    // THE GROWING Int (2026-12-21): the inline `+ - * / == <` on two Fracs delegate to FracNatives, the ONE
+    // exact implementation. This helper multiplied its long parts unchecked, so `a * b` on Fracs wrapped while
+    // `frac::multiply` grew (found by a Frac literal past 64 bits, which expands into exactly that `*`).
+
     public static long getNumerator(MezzeRecord frac) {
-        return (Long) frac.getField(NUMERATOR);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.numerator(frac);
     }
 
     public static long getDenominator(MezzeRecord frac) {
-        return (Long) frac.getField(DENOMINATOR);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.denominator(frac);
     }
 
     public static MezzeRecord makeFraction(long numerator, long denominator) {
-        long g = gcd(Math.abs(numerator), Math.abs(denominator));
-        if (g > 1) {
-            numerator /= g;
-            denominator /= g;
-        }
-        if (denominator < 0) {
-            numerator = -numerator;
-            denominator = -denominator;
-        }
-        return MezzeRecord.fromFields(FRAC_FIELDS, new Object[]{numerator, denominator});
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.make(numerator, denominator);
     }
 
-    private static long gcd(long a, long b) {
-        while (b != 0) {
-            long t = b;
-            b = a % b;
-            a = t;
-        }
-        return a;
-    }
-
-    // (a/b) + (c/d) = (a*d + c*b) / (b*d)
     public static MezzeRecord addFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        return makeFraction(ln * rd + rn * ld, ld * rd);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.add(left, right);
     }
 
-    // (a/b) - (c/d) = (a*d - c*b) / (b*d)
     public static MezzeRecord subtractFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        return makeFraction(ln * rd - rn * ld, ld * rd);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.subtract(left, right);
     }
 
-    // (a/b) * (c/d) = (a*c) / (b*d)
     public static MezzeRecord multiplyFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        return makeFraction(ln * rn, ld * rd);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.multiply(left, right);
     }
 
-    // (a/b) / (c/d) = (a*d) / (b*c)
     public static MezzeRecord divideFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        if (rn == 0) throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Fraction division");
-        return makeFraction(ln * rd, ld * rn);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.divide(left, right);
     }
 
-    // -(a/b) = (-a/b)
     public static MezzeRecord negateFraction(MezzeRecord frac) {
-        return makeFraction(-getNumerator(frac), getDenominator(frac));
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.negate(frac);
     }
 
-    // Fraction equality: (a/b) == (c/d) iff a*d == b*c (after reduction)
     public static boolean equalFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        return ln * rd == rn * ld;
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.equals(left, right);
     }
 
-    // Fraction comparison: (a/b) < (c/d) iff a*d < b*c (assuming positive denominators)
     public static int compareFractions(MezzeRecord left, MezzeRecord right) {
-        long ln = getNumerator(left), ld = getDenominator(left);
-        long rn = getNumerator(right), rd = getDenominator(right);
-        return Long.compare(ln * rd, rn * ld);
+        return com.mezze.interpreter.nodes.builtin.primitives.FracNatives.lessThan(left, right) ? -1 : com.mezze.interpreter.nodes.builtin.primitives.FracNatives.greaterThan(left, right) ? 1 : 0;
     }
 }

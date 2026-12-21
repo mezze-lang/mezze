@@ -692,7 +692,7 @@ private class Walker(
             is ParsedIntLit -> { b.append(byteArrayOf(HashTags.INTEGER_LITERAL)); b.appendLong(expr.value); expr.big?.let { b.append(it) } }
             is ParsedNatLit -> { b.append(byteArrayOf(0x01, HashTags.INTEGER_LITERAL)); b.appendLong(expr.value); expr.big?.let { b.append(it) } }
             is ParsedFloatLit -> { b.append(byteArrayOf(HashTags.FLOAT_LITERAL)); b.appendLong(java.lang.Double.doubleToLongBits(expr.value)) }
-            is ParsedFracLit -> { b.append(byteArrayOf(0x02, HashTags.FLOAT_LITERAL)); b.appendLong(expr.numerator); b.appendLong(expr.denominator) }
+            is ParsedFracLit -> { b.append(byteArrayOf(0x02, HashTags.FLOAT_LITERAL)); b.appendLong(expr.numerator); b.appendLong(expr.denominator); expr.bigNum?.let { b.append(it) }; expr.bigDen?.let { b.append(it) } }
             is ParsedCharLit -> { b.append(byteArrayOf(0x03, HashTags.STRING_LITERAL)); b.appendInt(expr.value.code) }
             is ParsedStringLit -> {
                 b.append(byteArrayOf(HashTags.STRING_LITERAL))
