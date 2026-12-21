@@ -292,6 +292,12 @@ only decides the order. It wakes a waiting fiber the moment what it waits on
 happens, without the loop polling, so a million waiting tasks cost memory,
 not time.
 
+A call that holds its thread, like a socket read, a database query or a
+subprocess, would hold the scheduler's thread with it. Wrap it in
+`blocking { f = {} -> … }` and the fiber steps off the scheduler for the call,
+so the others keep running. The standard library's socket, HTTP client,
+SQLite and stdin performers already do this.
+
 ## The row can be a variable
 
 Every row so far named its effects. A row can instead say "whatever the

@@ -15,7 +15,7 @@ use std::bool
 use std::effects::log::{ LogLevel }
 use std::result::{ flat_map, map_err }
 use std::effects::exception::{ throw, ExceptionToResult }
-use std::effects::async::{ Async, par_map, sleep }
+use std::effects::async::{ Async, par_map, sleep, blocking }
 use std::effects::time::{ Time }
 use std::codec::url::{ url_decode_component }
 ## HTTP request methods.
@@ -829,8 +829,8 @@ effect WebSocket where {
 
 ## The runtime's sockets: Helidon sessions on either side, and the in-memory ends of `socket_pair`.
 impl WebSocket for NativeWebSocket where {
-  send = { socket, msg } -> __native_ws_send { socket = socket, msg = msg },
-  receive = { socket } -> __native_ws_receive { socket = socket },
+  send = { socket, msg } -> blocking { f = {} -> __native_ws_send { socket = socket, msg = msg } },
+  receive = { socket } -> blocking { f = {} -> __native_ws_receive { socket = socket } },
   close = { socket } -> __native_ws_close { socket = socket },
 }
 
@@ -841,7 +841,7 @@ effect SocketClient where {
 
 ## Connects over a real socket (Helidon); `config.timeout_ms` bounds the handshake.
 impl SocketClient for HelidonSocketClient where {
-  connect = { url, config } -> __native_ws_connect { url = url, config = config },
+  connect = { url, config } -> blocking { f = {} -> __native_ws_connect { url = url, config = config } },
 }
 
 ## Answers a prepared socket instead of connecting; pair it with `socket_pair` to test a client.
@@ -987,7 +987,7 @@ let client_create: { config: HttpConfig, helidon_log_level: Str } -> ClientPool 
 let client_close: { client: ClientPool } -> {} = { client } -> __native_http_client_close { client = client }
 
 let client_request: { req: Request, config: HttpConfig, client: ClientPool } -> Result Response HttpError = { req, config, client } ->
-  __native_http_request { req = req, config = config, client = client }
+  blocking { f = {} -> __native_http_request { req = req, config = config, client = client } }
 
 effect HttpClient where {
   ## Send an HTTP request with the given config.

@@ -11,6 +11,7 @@ use std::codec::core::{
   CodecCtx, SharedConfig, FieldTransform, DecodeError
 }
 use std::collections::seq
+use std::effects::async::{ blocking }
 use std::str
 use std::int
 use std::float
@@ -263,8 +264,8 @@ impl Db for SqliteDb { path: Str } where {
     {},
   finalize_scope = {} -> db_scope_close {},
 
-  run   = { q } -> __native_db_query { sql = q.sql, params = q.params },
-  apply = { q } -> __native_db_exec { sql = q.sql, params = q.params },
+  run   = { q } -> blocking { f = {} -> __native_db_query { sql = q.sql, params = q.params } },
+  apply = { q } -> blocking { f = {} -> __native_db_exec { sql = q.sql, params = q.params } },
 
   # `began.nested` says whether this `tx` began anything; a nested one did not.
   ## Begins, runs the body, then commits, or rolls back and returns the body's error.

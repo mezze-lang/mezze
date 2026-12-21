@@ -1027,6 +1027,12 @@ public final class AsyncNatives {
      * `abort` unwinding to a handler outside this perform) is rethrown on the caller's thread.
      */
     @TruffleBoundary
+    /** `blocking { f }`: run `f`, which may block its thread, without holding a userland scheduler's
+     *  thread (see {@link com.mezze.interpreter.nodes.continuation.TaskMachine#runBlocking}). */
+    public static Object blocking(MezzeRecord args) {
+        return com.mezze.interpreter.nodes.continuation.TaskMachine.runBlocking(getFunction(args, "f"));
+    }
+
     public static Object runOnVirtualThread(MezzeRecord args, MezzeNode node) {
         MezzeFunction f = getFunction(args, "f");
         Object[] cv = f.getClosureValues();

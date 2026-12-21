@@ -101,4 +101,39 @@ class ParallelFibersTest {
               println { msg = "end" }
         """),
     )
+
+    /**
+     * A fiber blocked in a call that holds its thread (a real `accept`) must not hold the scheduler's:
+     * with ONE worker, the body can only connect if the worker came back while the acceptor waits.
+     * Without `blocking` in the socket performers this hangs.
+     */
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 60, unit = java.util.concurrent.TimeUnit.SECONDS, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `a fiber blocked in a real accept does not hold the only worker`() = assertEquals(
+        "accepted",
+        eval("""
+            $imports
+            use std::effects::net::{ Tcp, NativeTcp, TcpServer, NativeTcpServer, local, listener_port, default_tcp_config }
+            perform SystemTime, NativeTcp, NativeTcpServer, VirtualThreads, ParallelFibers { workers = 1 } in
+              match TcpServer.bind { addr = local { port = 0 }, config = default_tcp_config } is
+                Err { error } -> "bind failed"
+                Ok { val = l } -> do
+                  let acceptor = Async.spawn { f = {} -> match TcpServer.accept { listener = l } is
+                    Ok { val } -> "accepted"
+                    Err { error } -> "accept failed" }
+                  yield_now {}
+                  match Tcp.connect { addr = local { port = listener_port { listener = l } }, config = default_tcp_config } is
+                    Err { error } -> "connect failed"
+                    Ok { val } -> result::get_or { result = await { p = acceptor }, def = "await failed" }
+        """),
+    )
+
+    @Test
+    fun `blocking outside any scheduler just runs its function`() = assertEquals(
+        42L,
+        eval("""
+            use std::effects::async::{ blocking }
+            blocking { f = {} -> 41 } + 1
+        """),
+    )
 }

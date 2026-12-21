@@ -4,7 +4,7 @@ use std::collections::bytes
 use std::int
 use std::option
 use std::result
-use std::effects::async::{ Async, go }
+use std::effects::async::{ Async, go, blocking }
 
 ## A host name or IP literal and a port. Names resolve at `connect` or `bind`.
 pub type Addr = { host: Str, port: Int }
@@ -47,11 +47,12 @@ effect Tcp where {
   close: { conn: TcpConn } -> {} <Tcp>,
 }
 
-## The JDK's sockets, blocking the calling thread.
+## The JDK's sockets, blocking the calling thread; under a fiber scheduler a call that waits
+## steps off the scheduler's thread (`blocking`), so the other fibers keep running.
 impl Tcp for NativeTcp where {
-  connect = { addr, config } -> __native_tcp_connect { addr = addr, config = config },
-  receive = { conn, max_bytes } -> __native_net_conn_receive { conn = conn, max_bytes = max_bytes },
-  send = { conn, data } -> __native_net_conn_send { conn = conn, data = data },
+  connect = { addr, config } -> blocking { f = {} -> __native_tcp_connect { addr = addr, config = config } },
+  receive = { conn, max_bytes } -> blocking { f = {} -> __native_net_conn_receive { conn = conn, max_bytes = max_bytes } },
+  send = { conn, data } -> blocking { f = {} -> __native_net_conn_send { conn = conn, data = data } },
   shutdown_write = { conn } -> __native_net_conn_shutdown_write { conn = conn },
   close = { conn } -> __native_net_conn_close { conn = conn },
 }
@@ -74,7 +75,7 @@ effect TcpServer where {
 ## The JDK's server sockets. A listener never closed is closed when the program ends.
 impl TcpServer for NativeTcpServer where {
   bind = { addr, config } -> __native_tcp_bind { addr = addr, config = config },
-  accept = { listener } -> __native_net_listener_accept { listener = listener },
+  accept = { listener } -> blocking { f = {} -> __native_net_listener_accept { listener = listener } },
   close = { listener } -> __native_net_listener_close { listener = listener },
 }
 
@@ -100,8 +101,8 @@ effect Udp where {
 ## The JDK's datagram sockets. A socket never closed is closed when the program ends.
 impl Udp for NativeUdp where {
   bind = { addr, receive_timeout_ms } -> __native_udp_bind { addr = addr, receive_timeout_ms = receive_timeout_ms },
-  send_to = { sock, addr, data } -> __native_net_udp_send_to { sock = sock, addr = addr, data = data },
-  recv_from = { sock, max_bytes } -> __native_net_udp_recv_from { sock = sock, max_bytes = max_bytes },
+  send_to = { sock, addr, data } -> blocking { f = {} -> __native_net_udp_send_to { sock = sock, addr = addr, data = data } },
+  recv_from = { sock, max_bytes } -> blocking { f = {} -> __native_net_udp_recv_from { sock = sock, max_bytes = max_bytes } },
   close = { sock } -> __native_net_udp_close { sock = sock },
 }
 

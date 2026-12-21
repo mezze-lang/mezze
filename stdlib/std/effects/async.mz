@@ -295,6 +295,12 @@ pub let promise_id: { p: Promise 'a } -> PromiseId = { p } -> __native_promise_i
 ## under the handlers in force where it was spawned, so `f`'s effects are the caller's.
 pub let spawn_task: { f: {} -> 'a <...> } -> Promise 'a <...> = { f } -> __native_task_spawn { f = f }
 
+## Run `f`, which may block its thread — a socket, a database driver, a subprocess — without holding
+## a scheduler's thread. Under a fiber scheduler (`ParallelFibers`, `FifoCoop`) the fiber steps off
+## its scheduler thread for the call, so the other fibers keep running, and comes back when `f`
+## returns. Elsewhere `f` just runs. The stdlib's socket performers already do this for you.
+pub let blocking: { f: {} -> 'a <...> } -> 'a <...> = { f } -> __native_blocking { f = f }
+
 ## The settled half of `await`: read a promise that is known to have settled.
 pub let settled_result: { p: Promise 'a } -> Result 'a AsyncError = { p } -> match inspect { p = p } is
   PromiseCompleted { val } -> Ok { val = val }

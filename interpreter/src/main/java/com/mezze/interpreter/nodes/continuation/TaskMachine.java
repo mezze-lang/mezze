@@ -430,6 +430,47 @@ public final class TaskMachine {
     }
 
     /**
+     * `blocking { f }`: run {@code f}, which may block its thread (a socket, a driver, a subprocess),
+     * without holding a userland scheduler's thread. The call site is a pinning native, so a fiber
+     * stepped in place has already moved to its own carrier; here the carrier gives the scheduler
+     * thread back (the step answers `FiberParked`), runs {@code f} alone, then puts the fiber back in
+     * the ready set and waits for its next `step`. The fiber counts as running meanwhile, so no
+     * verdict (Finished, teardown, deadlock) is taken while it blocks. Anywhere else — no task, the
+     * Java machine's one baton, a thread-per-task performer — {@code f} simply runs.
+     */
+    @TruffleBoundary
+    public static Object runBlocking(MezzeFunction f) {
+        Task t = currentTask();
+        if (t == null || !t.owner.userland || t.carrier == null || t.carrier.truffleContext == null
+                || t.stepper == null || t.stepDone) {
+            return callWith(f, MezzeRecord.empty());
+        }
+        return t.machine.offload(t, f);
+    }
+
+    private Object offload(Task t, MezzeFunction f) {
+        Boundary b = t.owner;
+        lock(b);
+        try { b.running++; } finally { unlock(b); }
+        handBack(t);                                   // the scheduler thread goes back to its loop
+        try {
+            return callWith(f, MezzeRecord.empty());
+        } finally {
+            // A park inside `f` handed the fiber to a scheduler again, whose `step` waits on this carrier.
+            if (!t.stepDone) handBack(t);
+            t.turn = TURN_DRIVER;                      // before it is visible as ready
+            lock(b);
+            try {
+                b.running--;
+                t.state = RUNNABLE;
+                b.ready.addLast(t);
+            } finally { unlock(b); }
+            wakeOne(b);
+            awaitTurn(t, TURN_TASK, this);             // the next `step` gives this carrier the turn
+        }
+    }
+
+    /**
      * A blocking native on a carrier (mutex lock, semaphore acquire, latch await, wait-group wait):
      * park the TASK on the primitive's wait queue and re-check {@code test} when the queue is
      * signalled, or at {@code deadlineNanos} (0 = none). Returns whether the test held (false only
