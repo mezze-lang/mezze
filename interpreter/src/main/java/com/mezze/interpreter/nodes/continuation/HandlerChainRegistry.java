@@ -686,7 +686,9 @@ public final class HandlerChainRegistry {
         return null;
     }
 
-    /** The fiber running here, stepped in place, must move to a carrier before a pinning call. */
+    /** The fiber running here, stepped in place, must move to a carrier before a pinning call.
+     *  A boundary: the thread-local read is blocklisted for runtime compilation (native image). */
+    @TruffleBoundary
     public static boolean mustMigrate() { return state().inlineFiber; }
 
     public static MezzeRecord topHandler() {
