@@ -11,6 +11,21 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-26 — a stdlib function called with a literal record crashed every built app (FIXED 2026-12-21)
+
+`http::is_success { resp = { status = 200, … } }` (and `get_header`, `with_header`, `is_*_error`,
+`request_header`, `with_*` — 13 of the 47 generated http kernels) died in a built or `mez dev` app with
+"Expected record for field 'status', got: Long". The closed-world `ParamScalarizer` (top-level split,
+step 1 of the records plan, 2026-12-19 — roots are known in build and dev) treated the stdlib function
+as a candidate: its record parameter is only field-read, and every call site in THIS program passed a
+literal record, so it split the parameter and rewrote the call sites to pass fields. But the runtime
+runs the PRECOMPILED stdlib body for that hash, which still reads a record. A user-written twin was
+fine. Fixed: `ParamScalarizer.frozenSource` (wired by `LoweringFlags` to
+`PrecompiledStdlib.preloweredFunctions`) refuses a function the runtime takes from the stdlib snapshot.
+`BuiltAppStdlibRecordParamTest` (mez build, run the jar) fails without the fix with the exact error
+and passes with it; StartupWorkGuard / StdlibSnapshotLazy stay green; `recsplit` row 5 (the step-1
+case) unchanged at 413 ps. Found by `bench/cases/httpops` once the generator could build Requests.
+
 ### B-25 — `http::segments` in a caller's chain crashed every built app (FIXED 2026-12-21)
 
 `seq::size { xs = http::segments { path = "/users/7/posts" } }` died in a built or `mez dev` app

@@ -43,6 +43,10 @@ object LoweringFlags {
     init {
         // The pass that uses the roots lives in `ast`, which cannot see this object.
         com.mezze.language.truffleir.ParamScalarizer.rootsSource = { read(CLOSED_WORLD_ROOTS) }
+        // B-26: never split a function the runtime runs from the precompiled stdlib.
+        com.mezze.language.truffleir.ParamScalarizer.frozenSource = { h ->
+            com.mezze.language.typechecker.PrecompiledStdlib.preloweredFunctions.containsKey(h)
+        }
     }
 
     /** The value of a lowering flag: the environment's, except for the roots. */

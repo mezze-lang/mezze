@@ -218,7 +218,9 @@ object ParamScalarizer {
     private fun splittableTopLevel(fn: FunctionIR): Boolean {
         if (!fn.topLevelLet) return false
         val roots = closedWorldRoots() ?: return false
-        return fn.name !in roots
+        if (fn.name in roots) return false
+        // Asked only once the roots are known (build / dev), where the stdlib is loaded.
+        return !frozenSource(fn.hash)
     }
 
     /** The process-wide name the typechecker's `LoweringFlags` reads the roots under;
@@ -229,6 +231,15 @@ object ParamScalarizer {
     /** Where the roots come from: set by `LoweringFlags` (typechecker) through this
      *  hook, or the environment. Null = unknown = nothing top-level is split. */
     @Volatile var rootsSource: () -> String? = { System.getenv(ROOTS_PROPERTY) }
+
+    /**
+     * A function whose body the runtime may take from ELSEWHERE by its hash — the precompiled
+     * stdlib's. Splitting one rewrites this program's call sites to pass scalars while the
+     * runtime still runs the precompiled body, which reads a record: B-26,
+     * `http::is_success { resp = { status = 200, … } }` died with "Expected record for field
+     * 'status', got: Long" in every built and `mez dev` app. Set by `LoweringFlags`.
+     */
+    @Volatile var frozenSource: (Hash) -> Boolean = { false }
 
     private fun closedWorldRoots(): Set<String>? =
         rootsSource()?.takeIf { it.isNotEmpty() }?.split(",")?.map { it.trim() }?.toSet()
