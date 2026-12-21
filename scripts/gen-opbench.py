@@ -96,6 +96,10 @@ def callback(fields, ret):
     if any(not (is_tvar(t) or t in ('Int',)) for _, t in fields):
         raise Skip('callback parameter type ' + ', '.join(t for _, t in fields))
     head = '{ ' + ', '.join(names) + ' } -> '
+    # A thunk (`spawn`, `with_timeout`, …): its value is the element, captured, so it varies per call.
+    if not names:
+        if is_tvar(ret) or ret == 'Int': return '{} -> x'
+        if ret == 'Bool': return '{} -> x % 3 == 0'
     if ret == 'Bool':
         if len(names) == 1: return head + f'{names[0]} % 3 == 0'
         if len(names) == 2: return head + f'{names[0]} < {names[1]}'
@@ -151,7 +155,8 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             # every await blocks while the count is above zero (and `ms = x` would sleep x ms)
             'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'},
             # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
-            'async': {'sleep', 'cancel'},
+            # park on a False predicate waits forever; park_until { ms = x } waits x ms
+            'async': {'sleep', 'cancel', 'park', 'park_until'},
             'time': {'sleep'},
             # timeout_ms = x waits up to x ms while sends are pending
             'agent': {'await_agent_timeout'}}
@@ -182,6 +187,7 @@ PERFORMERS = {
 }
 CELLS_USED = set()
 SCALAR_BYTES = False
+HTTP_VALUES = False
 # Per-module realistic inputs for a field, in scalar mode: a URL op fed "123" walks no query and
 # no path, so it prices the degenerate case. Varies with the element so nothing is hoisted.
 _URL_ID = 'str::concat { l = "/users/", r = int::to_str { n = x } }'
@@ -216,6 +222,13 @@ def scalar_of(t, first):
     if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
     if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
     if t == 'Zone': return 'datetime::utc {}'
+    # http only: a request / response / method built from the element (the URL varies with it)
+    if HTTP_VALUES and t == 'Request':
+        return ('http::request { url = ' + FIELD_OVERRIDES[('http', 'url')] + ' }') if first else 'http::request { url = "/x" }'
+    if HTTP_VALUES and t == 'Response':
+        return ('http::response_status { code = 200, body = int::to_str { n = x } }' if first
+                else 'http::response_status { code = 404, body = "e" }')
+    if HTTP_VALUES and t == 'Method': return 'if x % 2 == 0 then Get else Post' if first else 'Put'
     # filesystem only: a 1-byte payload, so the kernel prices the op, not a 20 KB copy per call
     if t == 'Bytes' and SCALAR_BYTES: return 'bytes::from_str { s = "e" }'
     if mutcell(t) is not None: return mutcell(t)
@@ -298,6 +311,10 @@ def consume(ret):
     if ret == 'Instant': return 'datetime::instant_to_millis { i = r }'
     if ret == 'Duration': return 'datetime::duration_to_nanos { d = r }'
     if ret == 'Zone': return '0'
+    # http: a request or response is read through a field, so it is built and kept
+    if ret == 'Request': return 'str::size { s = r.url }'
+    if ret == 'Response': return 'r.status'
+    if ret == 'Method': return '1'
     if ret.split() and ret.split()[0] in MUTCELLS: return '1'
     if ret == 'Float': return 'if r > 0.0 then 1 else 0'
     if is_tvar(ret): return 'r'
@@ -410,8 +427,9 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
 def main():
     path = sys.argv[1]               # `seq`, `datetime`, or a path such as `effects/mutation`
     module = path.split('/')[-1]
-    global SCALAR_BYTES
+    global SCALAR_BYTES, HTTP_VALUES
     SCALAR_BYTES = module == 'filesystem'
+    HTTP_VALUES = module == 'http'
     only = set(sys.argv[2:])        # optional: restrict to these ops
     in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', path + '.mz'))
     src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', path + '.mz')).read()
@@ -429,8 +447,10 @@ def main():
             skipped.append((name, 'blocks, retries or raises in a per-element loop')); continue
         # An op whose effect row stays OPEN (`<Async, ...>`) leaves a row variable no single
         # performer closes, and it would leak to the entry: not generated.
-        if module in PERFORMERS and re.search(r"<[^<>]*\.\.\.[^<>]*>\s*$", sigs[name].strip()):
-            skipped.append((name, 'open effect row')); continue
+        # An op whose effect row stays OPEN (`<Async, ...>`): the kernel's pass is annotated
+        # `{} -> Int`, which closes the row variable left after the performer (the synthesised
+        # callbacks are pure). Unannotated it leaked to the entry (V0514).
+        open_row = module in PERFORMERS and re.search(r"<[^<>]*\.\.\.[^<>]*>\s*$", sigs[name].strip()) is not None
         sig = sigs[name]
         try:
             fn = split_fn(sig)
@@ -474,7 +494,7 @@ def main():
                 pv = MUTCELLS[cell][1]
                 if pv: out += PREP[pv] if pv not in prep else ''
             body = f'        {call}\n        0\n' if use == '0' else f'        let r = {call}\n        {use}\n'
-            out += '    let f = {} -> perform ' + PERFORMERS[module][0] + ' in do\n'
+            out += ('    let f: {} -> Int <*> = {} -> perform ' if open_row else '    let f = {} -> perform ') + PERFORMERS[module][0] + ' in do\n'
             for cell in sorted(CELLS_USED):
                 out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
             out += f'      let one = {{ x }} -> do\n{body}'

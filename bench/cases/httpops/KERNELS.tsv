@@ -1,7 +1,47 @@
-1	match_path	{ pattern: Str, path: Str } -> Option (Map Str Str)
-2	path_of	{ url: Str } -> Str
-3	query_all	{ url: Str, name: Str } -> [Str]
-4	query_of	{ url: Str } -> Str
-5	query_param	{ url: Str, name: Str } -> Option Str
-6	query_params	{ url: Str } -> Map Str [Str]
-7	segments	{ path: Str } -> [Str]
+1	bad_request	{ body: Str } -> Response
+2	body_bytes	{ req: Request } -> Bytes
+3	body_json	{ resp: Response } -> Result Json DecodeError
+4	body_str	{ resp: Response } -> Result Str HttpError
+5	created	{ body: Str } -> Response
+6	delete_request	{ url: Str } -> Request
+7	get_content_length	{ resp: Response } -> Option Int
+8	get_content_type	{ resp: Response } -> Option Str
+9	get_header	{ resp: Response, name: Str } -> Option Str
+10	get_request	{ url: Str } -> Request
+11	head_request	{ url: Str } -> Request
+12	incoming	{ method: Method, url: Str } -> Request
+13	is_client_error	{ resp: Response } -> Bool
+14	is_redirect	{ resp: Response } -> Bool
+15	is_server_error	{ resp: Response } -> Bool
+16	is_success	{ resp: Response } -> Bool
+17	make_request	{ method: Method, url: Str } -> Request
+18	match_path	{ pattern: Str, path: Str } -> Option (Map Str Str)
+19	no_content	{} -> Response
+20	not_found	{ body: Str } -> Response
+21	options_request	{ url: Str } -> Request
+22	patch_request	{ url: Str } -> Request
+23	path_of	{ url: Str } -> Str
+24	post_request	{ url: Str } -> Request
+25	put_request	{ url: Str } -> Request
+26	query_all	{ url: Str, name: Str } -> [Str]
+27	query_of	{ url: Str } -> Str
+28	query_param	{ url: Str, name: Str } -> Option Str
+29	query_params	{ url: Str } -> Map Str [Str]
+30	redirect	{ to: Str } -> Response
+31	redirect_with	{ to: Str, code: Int } -> Response
+32	request	{ url: Str } -> Request
+33	request_header	{ req: Request, name: Str } -> Option Str
+34	response_ok_text	{ body: Str } -> Response
+35	response_status	{ code: Int, body: Str } -> Response
+36	segments	{ path: Str } -> [Str]
+37	server_error	{ body: Str } -> Response
+38	with_accept	{ req: Request, accept: Str } -> Request
+39	with_api_key	{ req: Request, name: Str, val: Str } -> Request
+40	with_basic	{ req: Request, username: Str, password: Str } -> Request
+41	with_bearer	{ req: Request, token: Str } -> Request
+42	with_content_type	{ req: Request, content_type: Str } -> Request
+43	with_header	{ req: Request, k: Str, v: Str } -> Request
+44	with_method	{ req: Request, val: Method } -> Request
+45	with_query	{ req: Request, params: 'a } with ToQuery 'a -> Request
+46	with_text	{ req: Request, val: Str } -> Request
+47	with_timeout	{ req: Request, ms: Int } -> Request

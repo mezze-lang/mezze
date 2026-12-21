@@ -4,7 +4,7 @@
 
 # async
 
-`std::effects::async` · 78 operations · 11 with a bench row · 11 with a number
+`std::effects::async` · 78 operations · 26 with a bench row · 11 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -17,9 +17,9 @@
 | `check_cancelled` | **UNMEASURED** | | | | |
 | `create_child` | **UNMEASURED** | | | | |
 | `fold_concurrent_ordered` | **UNMEASURED** | | | | |
-| `for_each_concurrent` | **UNMEASURED** | | | | |
+| `for_each_concurrent` | — | | | | called in asyncops, no number |
 | `get_reason` | **UNMEASURED** | | | | |
-| `go` | **UNMEASURED** | | | | |
+| `go` | — | | | | called in asyncops, no number |
 | `inspect` | **UNMEASURED** | | | | |
 | `is_cancelled` | 15 934 | 20000 | 0 | — | asyncops:2 |
 | `is_done` | 15 307 | 20000 | 0 | — | asyncops:3 |
@@ -31,15 +31,15 @@
 | `join_on_failure` | **UNMEASURED** | | | | |
 | `join_on_first` | **UNMEASURED** | | | | |
 | `join_on_success` | **UNMEASURED** | | | | |
-| `map_concurrent` | **UNMEASURED** | | | | |
-| `map_ok` | **UNMEASURED** | | | | |
+| `map_concurrent` | — | | | | called in asyncops, no number |
+| `map_ok` | — | | | | called in asyncops, no number |
 | `new` | **UNMEASURED** | | | | |
 | `on_cancel` | **UNMEASURED** | | | | |
 | `on_cancellation` | **UNMEASURED** | | | | |
 | `on_complete` | **UNMEASURED** | | | | |
-| `par_filter` | **UNMEASURED** | | | | |
-| `par_for_each` | **UNMEASURED** | | | | |
-| `par_map` | **UNMEASURED** | | | | |
+| `par_filter` | — | | | | called in asyncops, no number |
+| `par_for_each` | — | | | | called in asyncops, no number |
+| `par_map` | — | | | | called in asyncops, no number |
 | `park` | **UNMEASURED** | | | | |
 | `park_any` | **UNMEASURED** | | | | |
 | `park_until` | **UNMEASURED** | | | | |
@@ -52,7 +52,7 @@
 | `race` | **UNMEASURED** | | | | |
 | `recover` | **UNMEASURED** | | | | |
 | `remove_callback` | **UNMEASURED** | | | | |
-| `run` | **UNMEASURED** | | | | |
+| `run` | — | | | | called in asyncops, no number |
 | `runq_at` | **UNMEASURED** | | | | |
 | `runq_first` | **UNMEASURED** | | | | |
 | `runq_last` | **UNMEASURED** | | | | |
@@ -70,26 +70,26 @@
 | `settle` | **UNMEASURED** | | | | |
 | `settled_result` | 19 559 | 20000 | 0 | — | asyncops:9 |
 | `sleep` | **UNMEASURED** | | | | |
-| `spawn_task` | **UNMEASURED** | | | | |
+| `spawn_task` | — | | | | called in asyncops, no number |
 | `task_id` | **UNMEASURED** | | | | |
 | `throw_if_cancelled` | **UNMEASURED** | | | | |
 | `token` | **UNMEASURED** | | | | |
 | `try_all` | **UNMEASURED** | | | | |
 | `try_any` | **UNMEASURED** | | | | |
 | `try_await` | 17 691 | 20000 | 0 | — | asyncops:10 |
-| `try_join` | **UNMEASURED** | | | | |
-| `try_join3` | **UNMEASURED** | | | | |
-| `try_par_filter` | **UNMEASURED** | | | | |
-| `try_par_for_each` | **UNMEASURED** | | | | |
-| `try_par_map` | **UNMEASURED** | | | | |
+| `try_join` | — | | | | called in asyncops, no number |
+| `try_join3` | — | | | | called in asyncops, no number |
+| `try_par_filter` | — | | | | called in asyncops, no number |
+| `try_par_for_each` | — | | | | called in asyncops, no number |
+| `try_par_map` | — | | | | called in asyncops, no number |
 | `wait_on` | **UNMEASURED** | | | | |
 | `with_cancellation` | **UNMEASURED** | | | | |
-| `with_timeout` | **UNMEASURED** | | | | |
+| `with_timeout` | — | | | | called in asyncops, no number |
 | `yield_now` | 559 194 | 20000 | 27 | — | asyncops:11 |
 
-## Unmeasured (67 of 78)
+## Unmeasured (52 of 78)
 
-`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `fold_concurrent_ordered`, `for_each_concurrent`, `get_reason`, `go`, `inspect`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `map_concurrent`, `map_ok`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `par_filter`, `par_for_each`, `par_map`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `run`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `try_join`, `try_join3`, `try_par_filter`, `try_par_for_each`, `try_par_map`, `wait_on`, `with_cancellation`, `with_timeout`
+`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `fold_concurrent_ordered`, `get_reason`, `inspect`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `sleep`, `task_id`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
 
 ## Rows that bind to no declared op (16)
 

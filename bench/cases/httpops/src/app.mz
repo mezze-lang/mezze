@@ -68,66 +68,425 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "0 walk floor (fold)", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 1 then do
     let one = { x } -> do
+      let r = http::bad_request { body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "1 bad_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 bad_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "1 bad_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 2 then do
+    let one = { x } -> do
+      let r = http::body_bytes { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } } }
+      bytes::size { b = r }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "2 body_bytes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 body_bytes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 body_bytes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 3 then do
+    let one = { x } -> do
+      let r = http::body_json { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if result::is_ok { result = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "3 body_json", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 body_json", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 body_json", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 4 then do
+    let one = { x } -> do
+      let r = http::body_str { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if result::is_ok { result = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "4 body_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 body_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 body_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
+    let one = { x } -> do
+      let r = http::created { body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "5 created", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 created", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 created", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 6 then do
+    let one = { x } -> do
+      let r = http::delete_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "6 delete_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 delete_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 delete_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 7 then do
+    let one = { x } -> do
+      let r = http::get_content_length { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "7 get_content_length", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 get_content_length", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 get_content_length", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 8 then do
+    let one = { x } -> do
+      let r = http::get_content_type { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "8 get_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 get_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 get_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 9 then do
+    let one = { x } -> do
+      let r = http::get_header { resp = http::response_status { code = 200, body = int::to_str { n = x } }, name = int::to_str { n = x } }
+      if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "9 get_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 get_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 get_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 10 then do
+    let one = { x } -> do
+      let r = http::get_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "10 get_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 get_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 get_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 11 then do
+    let one = { x } -> do
+      let r = http::head_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "11 head_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 head_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 head_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
+    let one = { x } -> do
+      let r = http::incoming { method = if x % 2 == 0 then Get else Post, url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "12 incoming", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 incoming", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 incoming", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 13 then do
+    let one = { x } -> do
+      let r = http::is_client_error { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if r then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "13 is_client_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 is_client_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 is_client_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
+    let one = { x } -> do
+      let r = http::is_redirect { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if r then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "14 is_redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 is_redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 is_redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 15 then do
+    let one = { x } -> do
+      let r = http::is_server_error { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if r then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "15 is_server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 is_server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 is_server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 16 then do
+    let one = { x } -> do
+      let r = http::is_success { resp = http::response_status { code = 200, body = int::to_str { n = x } } }
+      if r then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "16 is_success", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 is_success", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 is_success", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 17 then do
+    let one = { x } -> do
+      let r = http::make_request { method = if x % 2 == 0 then Get else Post, url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "17 make_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 make_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 make_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 18 then do
+    let one = { x } -> do
       let r = http::match_path { pattern = "/users/:id/posts", path = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts" } }
       if option::is_some { opt = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "1 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "1 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "1 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 2 then do
+    report { name = "18 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 match_path", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 19 then do
+    let f = {} -> do
+      let r = http::no_content {}
+      r.status
+    thrice { f = f }
+    report { name = "19 no_content", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 no_content", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 no_content", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 20 then do
+    let one = { x } -> do
+      let r = http::not_found { body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "20 not_found", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 not_found", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 not_found", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 21 then do
+    let one = { x } -> do
+      let r = http::options_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "21 options_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 options_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 options_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 22 then do
+    let one = { x } -> do
+      let r = http::patch_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "22 patch_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 patch_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 patch_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 23 then do
     let one = { x } -> do
       let r = http::path_of { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "2 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "2 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "2 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 3 then do
+    report { name = "23 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 path_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 24 then do
+    let one = { x } -> do
+      let r = http::post_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "24 post_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 post_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 post_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 25 then do
+    let one = { x } -> do
+      let r = http::put_request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "25 put_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 put_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 put_request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 26 then do
     let one = { x } -> do
       let r = http::query_all { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" }, name = "e" }
       seq::size { xs = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "3 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "3 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "3 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 4 then do
+    report { name = "26 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 query_all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 27 then do
     let one = { x } -> do
       let r = http::query_of { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "4 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 5 then do
+    report { name = "27 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 query_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 28 then do
     let one = { x } -> do
       let r = http::query_param { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" }, name = "e" }
       if option::is_some { opt = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "5 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 6 then do
+    report { name = "28 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 query_param", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 29 then do
     let one = { x } -> do
       let r = http::query_params { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
       map::size { m = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "6 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 7 then do
+    report { name = "29 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 query_params", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 30 then do
+    let one = { x } -> do
+      let r = http::redirect { to = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "30 redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 redirect", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 31 then do
+    let one = { x } -> do
+      let r = http::redirect_with { to = int::to_str { n = x }, code = x }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "31 redirect_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 redirect_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 redirect_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 32 then do
+    let one = { x } -> do
+      let r = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "32 request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 request", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 33 then do
+    let one = { x } -> do
+      let r = http::request_header { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, name = int::to_str { n = x } }
+      if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "33 request_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 request_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 request_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 34 then do
+    let one = { x } -> do
+      let r = http::response_ok_text { body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "34 response_ok_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 response_ok_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 response_ok_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 35 then do
+    let one = { x } -> do
+      let r = http::response_status { code = x, body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "35 response_status", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 response_status", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 response_status", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 36 then do
     let one = { x } -> do
       let r = http::segments { path = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts" } }
       seq::size { xs = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "7 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 segments", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 37 then do
+    let one = { x } -> do
+      let r = http::server_error { body = int::to_str { n = x } }
+      r.status
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "37 server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 server_error", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 38 then do
+    let one = { x } -> do
+      let r = http::with_accept { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, accept = int::to_str { n = x } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "38 with_accept", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 with_accept", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 with_accept", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 39 then do
+    let one = { x } -> do
+      let r = http::with_api_key { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, name = int::to_str { n = x }, val = "e" }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "39 with_api_key", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 with_api_key", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 with_api_key", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 40 then do
+    let one = { x } -> do
+      let r = http::with_basic { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, username = int::to_str { n = x }, password = "e" }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "40 with_basic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 with_basic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 with_basic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 41 then do
+    let one = { x } -> do
+      let r = http::with_bearer { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, token = int::to_str { n = x } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "41 with_bearer", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 with_bearer", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 with_bearer", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 42 then do
+    let one = { x } -> do
+      let r = http::with_content_type { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, content_type = int::to_str { n = x } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "42 with_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 with_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 with_content_type", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 43 then do
+    let one = { x } -> do
+      let r = http::with_header { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, k = int::to_str { n = x }, v = "e" }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "43 with_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 with_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 with_header", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 44 then do
+    let one = { x } -> do
+      let r = http::with_method { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, val = if x % 2 == 0 then Get else Post }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "44 with_method", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 with_method", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 with_method", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 45 then do
+    let one = { x } -> do
+      let r = http::with_query { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, params = x }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "45 with_query", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 with_query", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 with_query", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 46 then do
+    let one = { x } -> do
+      let r = http::with_text { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, val = int::to_str { n = x } }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "46 with_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 with_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 with_text", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 47 then do
+    let one = { x } -> do
+      let r = http::with_timeout { req = http::request { url = str::concat { l = str::concat { l = "/users/", r = int::to_str { n = x } }, r = "/posts?page=2&e=1&tag=a&tag=b" } }, ms = x }
+      str::size { s = r.url }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "47 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

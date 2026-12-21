@@ -483,3 +483,12 @@ across an A/B and take the min, or interleave.
 - **Records steps 2-3** (a wrapper for a non-generic top-level loop also taken as a value; per-shape
   copies for call sites passing different field sets). Real compiler work for shapes no measured case
   has needed yet; step 1 (the common shape, 3 280 -> 426 ps) stays the landed part.
+
+**http, the builders (2026-12-21, later).** The generator now builds `Request` (`http::request { url }`
+from the element), `Response` (`response_status`) and `Method`, and reads results back through
+`r.url` / `r.status`: 47 pure kernels (was 7). The first sweep crashed 13 of them — **B-26**, a
+precompiled stdlib function split by the closed-world ParamScalarizer (fixed). After the fix: request
+and response constructors 21-26 ns (one record + `map::empty`), `with_*` 30-60 ns (a record copy +
+a header insert), `with_basic` 97 (base64), `with_query` 168, `body_json` 103 (a JSON parse of a
+short body), `is_*` / `get_header` a few ns over the constructor they are fed. `no_content` takes no
+argument and is hoisted (unconverged, as every zero-argument row).
