@@ -26,7 +26,12 @@ import org.junit.jupiter.api.Test
  *    runnable ones finish, the parked ones are delivered `ParkCancelled`, and an
  *    inner boundary never touches an outer one's tasks.
  */
-class CoopAsyncSchedulerTest {
+open class CoopAsyncSchedulerTest {
+
+    /** The scheduler under test: the Java task machine's `CoopAsync`, or (in a subclass) a scheduler
+     *  written in Mezze on fibers. Every program below runs under it. */
+    protected open val performer: String = "CoopAsync"
+    protected open val performerImport: String = ""
 
     @BeforeEach
     fun setUp() {
@@ -54,6 +59,7 @@ class CoopAsyncSchedulerTest {
         use std::effects::time::{ Time, SystemTime, MockTime }
         use std::datetime::{ test_clock_at, test_clock_advance, duration_millis, epoch }
         use std::result
+        $performerImport
     """.trimIndent()
 
     /** Two workers, three steps each, a yield between steps; stdout is the interleaving. */
@@ -76,7 +82,7 @@ class CoopAsyncSchedulerTest {
     @Test
     fun `CoopAsync is FIFO - two yielding workers interleave`() = assertEquals(
         listOf("a1", "b1", "a2", "b2", "a3", "b3", "end"),
-        lines(program(imports, twoWorkers, "perform Console, SystemTime, CoopAsync in program {}")),
+        lines(program(imports, twoWorkers, "perform Console, SystemTime, $performer in program {}")),
     )
 
     /** A userland scheduler: same ops as CoopAsync, LIFO `drive`. No native of its own. */
@@ -103,16 +109,19 @@ class CoopAsyncSchedulerTest {
     """.trimIndent()
 
     @Test
-    fun `a userland drive selector changes the order - LIFO runs b to completion first`() = assertEquals(
-        listOf("b1", "b2", "b3", "a1", "a2", "a3", "end"),
-        lines(program(imports, twoWorkers, lifo, "perform Console, LifoLoop in program {}")),
-    )
+    fun `a userland drive selector changes the order - LIFO runs b to completion first`() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(performer == "CoopAsync", "`drive` is the Java machine's hook")
+        assertEquals(
+            listOf("b1", "b2", "b3", "a1", "a2", "a3", "end"),
+            lines(program(imports, twoWorkers, lifo, "perform Console, LifoLoop in program {}")),
+        )
+    }
 
     @Test
     fun `await parks the awaiting task and resumes it with the value - nested`() = assertEquals(
         42L,
         eval(program(imports, """
-            perform SystemTime, CoopAsync in do
+            perform SystemTime, $performer in do
               let inner = Async.spawn { f = {} -> 20 }
               let outer = Async.spawn { f = {} -> result::get_or { result = await { p = inner }, def = -1 } + 22 }
               result::get_or { result = await { p = outer }, def = -1 }
@@ -123,7 +132,7 @@ class CoopAsyncSchedulerTest {
     fun `park on a predicate another task's progress makes true`() = assertEquals(
         listOf("spawned", "flip", "after"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let t = Async.spawn { f = {} -> do
                 yield_now {}
                 println { msg = "flip" }
@@ -139,7 +148,7 @@ class CoopAsyncSchedulerTest {
         listOf("end", "late", "out"),
         lines(program(imports, """
             perform Console in do
-              let r = perform SystemTime, CoopAsync in do
+              let r = perform SystemTime, $performer in do
                 let t = Async.spawn { f = {} -> do
                   yield_now {}
                   println { msg = "late" }
@@ -154,7 +163,7 @@ class CoopAsyncSchedulerTest {
     fun `a task parked forever is cancelled at scope teardown and sees ParkCancelled`() = assertEquals(
         listOf("end", "cancelled"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let never = Async.spawn { f = {} -> do
                 park { predicate = {} -> False }
                 1 }
@@ -169,13 +178,13 @@ class CoopAsyncSchedulerTest {
     fun `an inner boundary drives only its own tasks`() = assertEquals(
         listOf("u", "mid", "t"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let t = Async.spawn { f = {} -> do
                 yield_now {}
                 yield_now {}
                 println { msg = "t" }
                 {} }
-              let inner = perform SystemTime, CoopAsync in do
+              let inner = perform SystemTime, $performer in do
                 let u = Async.spawn { f = {} -> do
                   println { msg = "u" }
                   {} }
@@ -189,7 +198,7 @@ class CoopAsyncSchedulerTest {
     fun `cancel wakes a parked task with ParkCancelled`() = assertEquals(
         listOf("cancel-sent", "woke"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let t = Async.spawn { f = {} -> do
                 park { predicate = {} -> False }
                 println { msg = "woke" }
@@ -207,7 +216,7 @@ class CoopAsyncSchedulerTest {
         listOf("advanced", "timed-out=False"),
         lines(program(imports, """
             let clock = test_clock_at { i = epoch {} }
-            perform Console, MockTime { clock = clock }, CoopAsync in do
+            perform Console, MockTime { clock = clock }, $performer in do
               let t = Async.spawn { f = {} -> do
                 yield_now {}
                 test_clock_advance { c = clock, d = duration_millis { n = 150 } }
@@ -223,7 +232,7 @@ class CoopAsyncSchedulerTest {
         listOf("True"),
         lines(program(imports, """
             let clock = test_clock_at { i = epoch {} }
-            perform Console, MockTime { clock = clock }, CoopAsync in do
+            perform Console, MockTime { clock = clock }, $performer in do
               let t = Async.spawn { f = {} -> 1 }
               let r = park_until { predicate = {} -> is_done { p = t }, ms = 100 }
               println { msg = r.to_dbg {} }
@@ -245,7 +254,7 @@ class CoopAsyncSchedulerTest {
               yield_now {}
               println { msg = "after" }
               True }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               via { g = each }
               println { msg = "done" }
         """))
@@ -259,7 +268,7 @@ class CoopAsyncSchedulerTest {
     fun `await_all and race work under CoopAsync`() = assertEquals(
         listOf("all=[Ok { val = 1 }, Ok { val = 2 }]", "race=Ok { val = 10 }"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let a = Async.spawn { f = {} -> do
                 yield_now {}
                 1 }
@@ -279,7 +288,7 @@ class CoopAsyncSchedulerTest {
     fun `await inside a map over promises works - the native resumes`() = assertEquals(
         listOf("[10, 20]"),
         lines(program(imports, """
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let ps = [1, 2].map { f = { x } -> Async.spawn { f = {} -> x * 10 } }
               let rs = ps.map { f = { x } -> result::get_or { result = await { p = x }, def = -1 } }
               println { msg = rs.to_dbg {} }
@@ -296,7 +305,7 @@ class CoopAsyncSchedulerTest {
               println { msg = "${'$'}(name)${'$'}(int::to_str { n = x })" }
               yield_now {}
               x
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let a = Async.spawn { f = {} -> seq::map { xs = [1, 2, 3], f = { x } -> step { name = "a", x = x } } }
               let b = Async.spawn { f = {} -> seq::map { xs = [10, 20, 30], f = { x } -> step { name = "b", x = x } } }
               let ra = result::get_or { result = await { p = a }, def = [] }
@@ -311,7 +320,7 @@ class CoopAsyncSchedulerTest {
         lines(program(imports, """
             use std::collections::seq
             let settled = { p } -> result::get_or { result = await { p = p }, def = -1 }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let ps = seq::map { xs = [10, 20, 30], f = { x } -> Async.spawn { f = {} -> do
                 yield_now {}
                 x } }
@@ -334,7 +343,7 @@ class CoopAsyncSchedulerTest {
         listOf("2"),
         lines(program(imports, """
             use std::collections::seq
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let ps = [1, 2].map { f = { x } -> Async.spawn { f = {} -> x * 10 } }
               let sorter = { xs, cmp } -> seq::sort_by { xs = xs, cmp = cmp }
               let via = { g } -> g { xs = ps, cmp = { a, b } -> result::is_ok { result = await { p = a } } }
@@ -353,7 +362,7 @@ class CoopAsyncSchedulerTest {
         lines(program(imports, """
             use std::collections::iter
             let settled = { p } -> result::get_or { result = await { p = p }, def = -1 }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let ps = seq::map { xs = [10, 20, 30], f = { x } -> Async.spawn { f = {} -> do
                 yield_now {}
                 x } }
@@ -375,7 +384,7 @@ class CoopAsyncSchedulerTest {
             let worker = { name } -> iter::for_each { it = iter::range { start = 1, end = 3 }, f = { x } -> do
               println { msg = "${'$'}(name)${'$'}(int::to_str { n = x })" }
               yield_now {} }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let a = Async.spawn { f = {} -> worker { name = "a" } }
               let b = Async.spawn { f = {} -> worker { name = "b" } }
               await { p = a }
@@ -393,7 +402,7 @@ class CoopAsyncSchedulerTest {
         lines(program(imports, """
             use std::collections::list
             let settled = { p } -> result::get_or { result = await { p = p }, def = -1 }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let ps = seq::map { xs = [10, 20, 30], f = { x } -> Async.spawn { f = {} -> do
                 yield_now {}
                 x } }
@@ -432,7 +441,7 @@ class CoopAsyncSchedulerTest {
               finalize_scope = {} -> {},
               tag = {} -> "B",
             }
-            perform Console, SystemTime, CoopAsync, A in do
+            perform Console, SystemTime, $performer, A in do
               let t = perform B in Async.spawn { f = {} -> do
                 yield_now {}
                 Tag.tag {} }
@@ -456,7 +465,7 @@ class CoopAsyncSchedulerTest {
               finalize_scope = {} -> {},
               tag = {} -> "Y",
             }
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let x = perform X in Async.spawn { f = {} -> do
                 yield_now {}
                 yield_now {}
@@ -477,7 +486,7 @@ class CoopAsyncSchedulerTest {
         listOf("-1"),
         lines(program(imports, """
             let wrap = { cmp } -> { a, b } -> if cmp { a = a, b = b } then 0 - 1 else 1
-            perform Console, SystemTime, CoopAsync in do
+            perform Console, SystemTime, $performer in do
               let p = Async.spawn { f = {} -> 10 }
               let w = wrap { cmp = { a, b } -> result::is_ok { result = await { p = a } } }
               let r = w { a = p, b = p }
@@ -492,7 +501,7 @@ class CoopAsyncSchedulerTest {
     fun `a plain predicate that never holds is waited for until its deadline, not declared a deadlock`() = assertEquals(
         false,
         eval(program(imports, """
-            perform SystemTime, CoopAsync in park_until { predicate = {} -> False, ms = 60 }
+            perform SystemTime, $performer in park_until { predicate = {} -> False, ms = 60 }
         """)),
     )
 

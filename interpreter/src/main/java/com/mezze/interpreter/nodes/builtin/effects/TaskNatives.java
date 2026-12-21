@@ -49,6 +49,24 @@ public final class TaskNatives {
         return queue(args).at(n);
     }
 
+    // ---- userland schedulers: std::effects::async::fiber
+
+    @TruffleBoundary
+    public static Object runFibers(MezzeRecord args) {
+        if (!(args.getField("body") instanceof MezzeFunction body)) throw new MezzeGuestException("run_fibers: `body` must be a function");
+        if (!(args.getField("schedule") instanceof MezzeFunction schedule)) throw new MezzeGuestException("run_fibers: `schedule` must be a function");
+        return machine().runFibers(body, schedule, com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.topHandler());
+    }
+
+    @TruffleBoundary
+    public static Object fiberStep(MezzeRecord args) {
+        if (!(args.getField("fiber") instanceof TaskMachine.Task t)) throw new MezzeGuestException("step: expected a Fiber, got " + args.getField("fiber"));
+        return machine().step(t);
+    }
+
+    @TruffleBoundary public static Object takeReady(MezzeRecord args) { return machine().takeReady(); }
+    @TruffleBoundary public static Object waitForReady(MezzeRecord args) { return machine().waitForReady(); }
+
     @TruffleBoundary
     public static Object taskId(MezzeRecord args) {
         Object t = args.getField("t");

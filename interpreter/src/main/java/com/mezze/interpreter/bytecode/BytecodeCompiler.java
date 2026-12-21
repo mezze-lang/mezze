@@ -10176,7 +10176,7 @@ public final class BytecodeCompiler {
                         if (runner != null) throw new IllegalStateException("a perform may install at most one performer with a `run_body` hook");
                         runner = h;
                     }
-                    cont |= h.getContCapable();
+                    cont |= h.getContCapable() && !h.getHasRunHook();   // a cont-capable performer WITH a hook is its own scheduler
                 }
                 if (runner != null && cont) {
                     throw new IllegalStateException("a performer with a `run_body` hook and one whose ops use `cont` cannot share a perform: "

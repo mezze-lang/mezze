@@ -758,15 +758,18 @@ public final class AsyncNatives {
         MezzePromise p;
         while ((p = failed.poll()) != null) {
             if (p.observed) continue;
-            Object r = p.snapshotResult();
-            Object err;
-            if (r instanceof MezzeVariant v) err = v;
-            else if (r instanceof AbstractTruffleException t && !(t instanceof MezzeExitException)) err = createAsyncFailed(t.getMessage());
-            else if (r instanceof Throwable t) err = createAsyncFailed("internal error (a bug in Mezze): " + t);
-            else err = createAsyncFailed(r == null ? "Unknown error" : r.toString());
-            out.add(err);
+            out.add(failureValue(p.snapshotResult()));
         }
         return MezzeSeq.fromArray(out.toArray());
+    }
+
+    /** How a task failed, as the `AsyncError` Mezze sees: a guest failure by its message; a host
+     *  exception is a bug in Mezze and says so. */
+    public static Object failureValue(Object r) {
+        if (r instanceof MezzeVariant v) return v;
+        if (r instanceof AbstractTruffleException t && !(t instanceof MezzeExitException)) return createAsyncFailed(t.getMessage());
+        if (r instanceof Throwable t) return createAsyncFailed("internal error (a bug in Mezze): " + t);
+        return createAsyncFailed(r == null ? "Unknown error" : r.toString());
     }
 
     private static Object teardownReason() {
