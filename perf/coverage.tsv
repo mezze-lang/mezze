@@ -3839,3 +3839,5 @@ iter	fold_folder_performs_handler_per_call_NO_CHURN	533	1e6	20000000	itereffect:
 iter	map_stage_performs_then_sum_NO_CHURN	473	1e6	20000000	itereffect:3	2026-12-21
 effects	op_churned_tier_NO_CHURN	462	2e6	2000000	effectsurface:9	2026-12-21
 effects	install_per_iteration	12490	2e6	2000000	effectsurface:5	2026-12-21
+map	fold_fused_one_walk_200000	5875	200000	40000000	collfold:36	2026-12-21
+map	count_fused_one_walk_200000	8365	200000	40000000	collfold:40	2026-12-21

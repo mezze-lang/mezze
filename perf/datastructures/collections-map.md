@@ -66,7 +66,7 @@
 
 `flat_map`, `reduce`
 
-## Rows that bind to no declared op (90)
+## Rows that bind to no declared op (92)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -85,6 +85,7 @@ real; the name needs a home.
 | `map::count_capture_free` | 14 432 | collfold:40 |
 | `map::count_capture_free_small` | 6 302 | collfold:40 |
 | `map::count_capture_free_tiny` | 6 096 | collfold:40 |
+| `map::count_fused_one_walk_200000` | 8 365 | collfold:40 |
 | `map::diff_maps_200_entries` | 9 380 | mapops:6 |
 | `map::equals_200_entries` | 14 329 | mapops:8 |
 | `map::filter_200_entries` | 16 367 | mapops:9 |
@@ -97,6 +98,7 @@ real; the name needs a home.
 | `map::filter_then_size_shape_kept` | 29 166 | collfold:43 |
 | `map::filter_values_200_entries` | 19 028 | mapops:11 |
 | `map::find_200_entries` | 10 522 | mapops:12 |
+| `map::fold_fused_one_walk_200000` | 5 875 | collfold:36 |
 | `map::fold_real` | 9 963 | collfold:36 |
 | `map::fold_real_small` | 6 519 | collfold:36 |
 | `map::fold_real_tiny_20_entries` | 5 909 | collfold:36 |

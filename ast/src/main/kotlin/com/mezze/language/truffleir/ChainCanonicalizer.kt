@@ -946,8 +946,9 @@ object ChainCanonicalizer {
         if (fn.captureSlots.size != pLambda.captures.size) return null
         if (mExpr !is ReadLocalIR && mExpr !is ReadArgIR && mExpr !is ReadCaptureIR) return null
         // Outer-to-inner: the predicate runs on what the zip produced.
-        return FusedChainIR(mapCopy(mExpr, "keys_seq"),
-            listOf(StageIR.Filter(pLambda), StageIR.Zip(mapCopy(mExpr, "values_seq"))),
+        // The PAIRED copies: one trie walk fills both columns (MapNatives.keysSeqPaired).
+        return FusedChainIR(mapCopy(mExpr, "keys_seq_paired"),
+            listOf(StageIR.Filter(pLambda), StageIR.Zip(mapCopy(mExpr, "values_seq_paired"))),
             SinkIR.Count, node.src)
     }
 
@@ -1018,7 +1019,8 @@ object ChainCanonicalizer {
                 opKind = NativeHofNames.opOf(name),
             ))
         }
-        return FusedChainIR(copy("keys_seq"), listOf(StageIR.Zip(copy("values_seq"))), SinkIR.Fold(init, f), node.src)
+        // The PAIRED copies: one trie walk fills both columns (MapNatives.keysSeqPaired).
+        return FusedChainIR(copy("keys_seq_paired"), listOf(StageIR.Zip(copy("values_seq_paired"))), SinkIR.Fold(init, f), node.src)
     }
 
     /**

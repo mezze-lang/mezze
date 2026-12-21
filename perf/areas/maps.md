@@ -135,7 +135,26 @@ rows WARMUP-DOMINATED; the before row carried no such flag, so the comparison is
 perfectly like for like — the direction and size are not in doubt.)
 
 **Still owed from step 1:** `map_values` (+18-24%) and `filter`, which build a map and so
-need more than a counting sink. At 200 000 entries everything here now sits on the cost
+need more than a counting sink.
+
+## Step 4 built: one trie walk for both copies (2026-12-21)
+
+The fused fold and count zip `keys_seq` with `values_seq`, two walks of the same trie. They now emit a PAIRED
+pair (`keys_seq_paired` / `values_seq_paired`, compiler-emitted only): whichever runs first walks once
+(`LongTrieMapStorage.columnsLongOrNull`, an arraycopy of each node's keys and unboxed values) and leaves the
+other column for the second on its thread, keyed by the map's identity. A map without unboxed Int values just
+copies as before. `collfold`, ps/elem, min of 3, checksums equal:
+
+| | before | after |
+|---|---|---|
+| k36 fold, 200 000 entries | 7 350 | **5 875** (-20%) |
+| k40 count, 200 000 entries | 10 163 | **8 365** (-18%) |
+| k36 fold, 2 000 entries | 6 965 | 7 612 |
+| k40 count, 2 000 entries | 6 905 | 7 135 |
+
+The 2 000 rows are inside this kernel's own noise (two IDENTICAL builds measured 6 970 and 7 558 the same
+hour); the 20-entry rows are noise at that size. Java `HashMap` by entry is 2 195, so a fused fold at 200 000
+is now 2.7x it, from 4.5x on 2026-12-18. At 200 000 entries everything here now sits on the cost
 of the two copies.
 
 ## `map_values`: priced, one route tried and REVERTED (2026-12-19)
