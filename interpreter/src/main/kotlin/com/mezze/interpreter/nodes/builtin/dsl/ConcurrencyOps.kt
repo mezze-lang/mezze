@@ -12,8 +12,8 @@ import com.mezze.language.truffleir.SlotKind
  * (2026-12-20) found these per element in `bench/cases/stmops` and `atomops`: `atom::deref`
  * 7.7 ns, `stm::deref` 10.2 ns a call. The record forms stay registered in NativeDispatch.
  *
- * Not here: `atom_reset` / `atom_swap` / `atom_swap_with` call guest watchers and need a call
- * node; `atom_cas` is three objects to a Bool (no shape yet).
+ * `atom_reset` / `atom_swap` were left out (guest watchers "need a call node") until 2026-12-21: an
+ * uncached IndirectCallNode behind the boundary serves (`atom_swap_with` still record-ABI); `atom_cas` is three objects to a Bool (no shape yet).
  *
  * MEZZE_NO_TYPED_CONC=1 at run time = the A side (the typed registrations; the scalar-ABI
  * declarations stay, so A is the generic scalar call, not the record call).
@@ -130,6 +130,14 @@ object ConcurrencyOps {
     private fun refNeqT(l: Any, r: Any): Boolean = l !== r
 
     // atom_cas (3 objects -> Bool) and waitgroup_wait_timeout ((O, L) -> Bool), with their shapes.
+    // reset / swap (2026-12-21): the guest calls (watchers, swap's f) go through an uncached
+    // IndirectCallNode behind the boundary. MEZZE_NO_TYPED_ATOM2=1 at run time = the A side.
+    private val ATOM_RESET = NativeOp("__native_atom_reset",
+        listOf(Param("atom", SlotKind.OBJECT), Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomResetT(a.obj(0), a.obj(1)) }
+    private val ATOM_SWAP = NativeOp("__native_atom_swap",
+        listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomSwapT(a.obj(0), a.obj(1)) }
     private val ATOM_CAS = NativeOp("__native_atom_cas",
         listOf(Param("atom", SlotKind.OBJECT), Param("expected", SlotKind.OBJECT), Param("new", SlotKind.OBJECT)), SlotKind.BOOLEAN,
     ) { a -> ConcurrencyNatives.atomCasT(a.obj(0), a.obj(1), a.obj(2)) }
@@ -156,6 +164,10 @@ object ConcurrencyOps {
         TypedNativeHandlers.registerOO("__native_agent_error", ConcurrencyNatives::agentErrorT)
         TypedNativeHandlers.registerOOO("__native_agent_restart", ConcurrencyNatives::agentRestartT)
         TypedNativeHandlers.registerOOOB("__native_atom_cas", ConcurrencyNatives::atomCasT)
+        if (System.getenv("MEZZE_NO_TYPED_ATOM2") == null) {
+            TypedNativeHandlers.registerOOO("__native_atom_reset", ConcurrencyNatives::atomResetT)
+            TypedNativeHandlers.registerOOO("__native_atom_swap", ConcurrencyNatives::atomSwapT)
+        }
         TypedNativeHandlers.registerOLB("__native_waitgroup_wait_timeout", ConcurrencyNatives::waitgroupWaitTimeoutT)
         TypedNativeHandlers.registerOO("__native_promise_inspect", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseInspectT)
         TypedNativeHandlers.registerOO("__native_promise_await_result", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseAwaitResultT)

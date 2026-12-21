@@ -3625,3 +3625,7 @@ http	query_param_findpairs_typed	217619	200	20000	httpops:5	2026-12-21
 http	query_all_foldpairs	276701	200	20000	httpops:3	2026-12-21
 http	query_all_foldpairs_typed	239596	200	20000	httpops:3	2026-12-21
 http	query_params_typed	542172	200	20000	httpops:6	2026-12-21
+atom	reset_typed	4992	1200	20000	atomops:6	2026-12-21
+atom	swap_typed	27495	1200	20000	atomops:7	2026-12-21
+atom	reset_record_samebuild	6444	1200	20000	atomops:6	2026-12-21
+atom	swap_record_samebuild	30286	1200	20000	atomops:7	2026-12-21

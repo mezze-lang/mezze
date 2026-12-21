@@ -302,4 +302,24 @@ class AtomModuleTest {
         """)
         assertEquals(10L, result)
     }
+
+    /** reset and swap call their watchers (typed path since 2026-12-21: an uncached call node). */
+    @Test
+    fun `reset and swap run the watcher with the new value`() {
+        val result = eval("""
+            use std::effects::async::atom::{atom, deref, reset, swap, add_watch}
+
+            let counter = atom {val = 0}
+            let seen = atom {val = 0}
+            let step = 5
+            add_watch {atom = counter, key = "w", f = {key, old, new} -> do
+              reset {atom = seen, val = deref {atom = seen} * 100 + new}
+              {}}
+            reset {atom = counter, val = 10}
+            swap {atom = counter, f = {current} -> current + step}
+            deref {atom = seen}
+        """)
+        // 0*100+10 = 10, then 10*100+15 = 1015
+        assertEquals(1015L, result)
+    }
 }

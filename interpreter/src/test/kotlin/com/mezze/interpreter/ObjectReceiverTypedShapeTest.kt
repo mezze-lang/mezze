@@ -448,4 +448,11 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOLO("__native_string_repeat"))
         for (n in listOf("encode", "decode")) assertNotNull(TypedNativeHandlers.lookupOO("__native_url_${n}_component"), n)
     }
+
+    /** atom reset / swap: guest calls (watchers, f) through an uncached IndirectCallNode (2026-12-21). */
+    @Test
+    fun `atom reset and swap are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_reset"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_swap"))
+    }
 }

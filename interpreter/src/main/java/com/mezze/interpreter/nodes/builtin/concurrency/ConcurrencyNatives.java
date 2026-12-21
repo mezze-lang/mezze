@@ -596,11 +596,40 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomReset(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
+        return resetBody(getAtom(args, "atom"), getField(args, "val"), callNode);
+    }
+
+    private static Object resetBody(MezzeAtom atom, Object value, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "reset");
-        Object value = getField(args, "val");
         atom.reset(value, callNode);
         return value;  // Return the new value
+    }
+
+    /**
+     * The scalar-ABI forms of reset and swap (OOO, ConcurrencyOps). They were kept on the record
+     * path because watchers and swap's function are guest calls that "need a call node"; behind
+     * this boundary the record path's IndirectCallNode is itself a runtime call, so the uncached
+     * one is the same call — without the per-call argument record.
+     */
+    @TruffleBoundary
+    public static Object atomResetT(Object atom, Object val) {
+        return resetBody(asAtom(atom), val, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    @TruffleBoundary
+    public static Object atomSwapT(Object atom, Object f) {
+        if (!(f instanceof MezzeFunction fn)) throw new NativeTypeMismatchException("Expected a function for field 'f'");
+        return swapBody(asAtom(atom), fn, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static MezzeAtom asAtom(Object value) {
+        if (value instanceof MezzeAtom atom) return atom;
+        if (value instanceof MezzeRecord rec) {
+            for (int i = 0; i < rec.getShape().getFieldCount(); i++) {
+                if (rec.getField(i) instanceof MezzeAtom atom) return atom;
+            }
+        }
+        throw new NativeTypeMismatchException("Expected Atom for field 'atom'");
     }
 
     /**
@@ -636,9 +665,11 @@ public final class ConcurrencyNatives {
     @TruffleBoundary
     public static Object atomSwapFunc(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         // Plain swap: total, returns the new value directly. Must not be validated.
-        MezzeAtom atom = getAtom(args, "atom");
+        return swapBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    private static Object swapBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "swap");
-        MezzeFunction f = getFunction(args, "f");
         Object oldVal;
         Object newVal;
         do {

@@ -443,3 +443,11 @@ case / trim / reverse OO, replace / replace_all OOOO, repeat OLO; boundaried, A/
 277 -> 218, query_all 277 -> 240, query_params 687 -> 558. Net query_param 3.8x, query_all 3.5x.
 strops per-character rows unchanged (they call each op once per pass, so its ABI is noise there);
 match_path flat at ~445 (it re-`prepare`s the pattern every call — the route table prepares once).
+
+**atom reset / swap typed (2026-12-21).** Left record-ABI because watchers and swap's `f` are guest
+calls that "need a call node"; behind the native's boundary the record path's IndirectCallNode is a
+runtime call anyway, so `IndirectCallNode.getUncached()` serves. Same build, A/B by
+`MEZZE_NO_TYPED_ATOM2`: reset 6.4 -> 5.0 ns, swap 30.3 -> 27.5 (the guest call dominates swap);
+deref control 2.87 / 2.83. (The 17.9 / 38.6 in the first atom sweep were an older build.) A new
+AtomModuleTest checks a watcher actually runs on both paths — the old watch test's watcher was a
+no-op and could not tell.
