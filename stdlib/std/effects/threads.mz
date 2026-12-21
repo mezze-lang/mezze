@@ -1,0 +1,35 @@
+## Threads: who creates the threads code runs on.
+##
+## A scheduler that runs fibers on several threads at once starts them through this effect, so the
+## program picks the kind of thread where it installs the scheduler:
+##
+##   perform VirtualThreads, ParallelFibers { workers = 4 } in main {}
+##
+## A started thread runs `f` under the handlers in force where it was started, and inside a
+## userland scheduler's loop it works for that scheduler (it can `step` its fibers).
+
+## A running thread, from `Threads.start`.
+pub newtype Thread = __NativeThread
+
+effect Threads where {
+  ## Run `f` on a new thread.
+  start: { f: {} -> {} <...> } -> Thread <Threads>,
+  ## Wait for a thread to finish; what it threw is rethrown here.
+  join: { t: Thread } -> {} <Threads>,
+}
+
+let start_thread: { f: {} -> {} <...>, virtual: Bool } -> Thread <...> = { f, virtual } ->
+  __native_thread_start { f = f, virtual = virtual }
+let join_thread: { t: Thread } -> {} = { t } -> __native_thread_join { t = t }
+
+## JVM virtual threads: cheap to make and to park, scheduled by the JVM onto a few OS threads.
+impl Threads for VirtualThreads where {
+  start = { f } -> start_thread { f = f, virtual = True },
+  join = { t } -> join_thread { t = t },
+}
+
+## OS (platform) threads: one kernel thread each.
+impl Threads for OSThreads where {
+  start = { f } -> start_thread { f = f, virtual = False },
+  join = { t } -> join_thread { t = t },
+}

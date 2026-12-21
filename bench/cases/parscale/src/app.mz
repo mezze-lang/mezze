@@ -1,0 +1,42 @@
+## A copy of the CoopAsync case under ParallelFibers { workers = 4 } on VirtualThreads: the fiber scheduler
+## on four threads (std::effects::async::fiber + std::effects::threads), to compare against LoomAsync.
+use std::effects::log::{ Console, println }
+use std::effects::async::fiber::{ ParallelFibers }
+use std::effects::threads::{ VirtualThreads }
+use std::effects::async::{ Async, await, yield_now }
+use std::effects::args::{ SystemArgs, argv }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_millis }
+use std::collections::seq
+use std::int
+
+## N tasks all park on one gate promise; the gate yields once, so it completes only
+## after every waiter has run and parked. Reports the wall time from first spawn to
+## gate completion, i.e. spawn + park of N live tasks.
+let spawn_waiters: { i: Int, n: Int, gate: Promise Int } -> {} <Async> = { i, n, gate } ->
+  match i < n is
+    True -> do
+      let _w = Async.spawn { f = {} -> match await { p = gate } is
+        Ok { val } -> val
+        Err { ... } -> 0 }
+      spawn_waiters { i = i + 1, n = n, gate = gate }
+    False -> {}
+
+let run: { n: Int } -> Int <Async, Time> = { n } -> do
+  let t0 = monotonic {}
+  let gate = Async.spawn { f = {} -> do
+    yield_now {}
+    1 }
+  spawn_waiters { i = 0, n = n, gate = gate }
+  let _g = await { p = gate }
+  let t1 = monotonic {}
+  duration_to_millis { d = t1 } - duration_to_millis { d = t0 }
+
+let main = {} -> perform Console, SystemTime, SystemArgs in do
+  let n = match seq::get { xs = argv {}, i = 0 } is
+    Some { val } -> match int::from_str { s = val } is
+      Some { val = v } -> v
+      None -> 1000
+    None -> 1000
+  let ms = perform VirtualThreads, ParallelFibers { workers = 4 } in run { n = n }
+  println { msg = "n=$(n.to_str {}) spawn+park ms=$(ms.to_str {})" }

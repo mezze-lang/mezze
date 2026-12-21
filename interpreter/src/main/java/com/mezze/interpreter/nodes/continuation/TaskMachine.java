@@ -121,6 +121,15 @@ public final class TaskMachine {
         boolean migrating;
         /** The handlers it pushed itself, taken off the thread when it suspended (detachTaskPushes). */
         Object[] pushes;
+        /** Userland: the thread waiting in `step` for this fiber's carrier, and whether it has handed back. */
+        volatile Thread stepper;
+        volatile boolean stepDone;
+        /** Userland: a step of this fiber has not finished its bookkeeping yet (any thread). A second
+         *  step meanwhile is `Busy`, and `requeue` puts the fiber back in the ready set when it ends. */
+        boolean inStep, requeue;
+        /** Userland: handed to a scheduler by `take_ready` and not stepped since — it sits in that
+         *  scheduler's own queue, so it is neither ready nor parked, and not lost. */
+        boolean held;
         /** BDSL suspension (the default; off with MEZZE_BDSL_PARK=0): the innermost suspended root, resumed with the
          *  park's outcome, and the suspended roots above it, innermost on top. */
         com.oracle.truffle.api.bytecode.ContinuationResult leaf;
@@ -226,11 +235,17 @@ public final class TaskMachine {
          *  ({@link #waitForReady}). A carrier never dispatches here: when its fiber parks or ends it
          *  hands control back to the thread stepping it. */
         final boolean userland;
-        /** The thread inside {@link #step}, and whether the fiber it stepped has given control back. */
-        volatile Thread stepper;
-        volatile boolean stepDone;
         /** Userland: fibers made under this boundary that have not ended (the body included). */
         int live;
+        /** Userland: fibers being stepped right now, by any scheduler thread. Nothing is a deadlock while one runs. */
+        int running;
+        /** Userland: fibers `take_ready` handed out that have not been stepped since (in some scheduler's queue). */
+        int held;
+        /** Userland: several scheduler threads may step this boundary's fibers (`Threads`), so its
+         *  bookkeeping is taken under this lock. The Java machine's boundaries are one-baton and never lock. */
+        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        /** Userland: scheduler threads idle in `wait_for_ready`, woken when a fiber becomes ready. */
+        final java.util.Set<Thread> idlers = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Boundary(MezzeRecord handler, Object[] stall) { this(handler, stall, false); }
         Boundary(MezzeRecord handler, Object[] stall, boolean userland) {
             this.stallAfterNanos = (Long) stall[0]; this.stallHook = (MezzeFunction) stall[1];
@@ -271,8 +286,10 @@ public final class TaskMachine {
             // n-th carrier cost n steps and 100k parked tasks took minutes. A plain virtual thread that
             // enters the context itself takes the per-thread path once.
             truffleContext = env.getContext();
-            thread = Thread.ofVirtual().name("mezze-coop-" + (++carriersMinted)).unstarted(this);
-            allCarriers.add(this);
+            synchronized (allCarriers) {
+                thread = Thread.ofVirtual().name("mezze-coop-" + (++carriersMinted)).unstarted(this);
+                allCarriers.add(this);
+            }
         }
         @Override public void run() {
             Object prevContext = truffleContext.enter(null);
@@ -317,6 +334,8 @@ public final class TaskMachine {
 
     private final ArrayDeque<Boundary> boundaries = new ArrayDeque<>();
     private final ArrayDeque<Carrier> idle = new ArrayDeque<>();
+    /** Carriers for USERLAND boundaries, which several scheduler threads hand fibers to at once. */
+    private final java.util.concurrent.ConcurrentLinkedDeque<Carrier> userlandIdle = new java.util.concurrent.ConcurrentLinkedDeque<>();
     private final ArrayList<Carrier> allCarriers = new ArrayList<>();
     private int carriersMinted;
     private volatile boolean closing;
@@ -336,7 +355,12 @@ public final class TaskMachine {
     static void signalled(Task t) {
         t.signalled = true;
         Boundary b = t.owner;
-        if (b != null) { b.signalled.add(t); wakeIdler(b); }
+        if (b == null) return;
+        b.signalled.add(t);
+        // A scheduler thread of this same boundary woke it (a fiber it is stepping settled a promise):
+        // that thread takes it on its next `take_ready`. Waking another would move the fiber to it.
+        if (b.userland && SCHEDULING.get() == b) return;
+        wakeIdler(b);
     }
 
     static Object callWith(MezzeFunction fn, MezzeRecord arg) { return callWithImpl(fn, arg); }
@@ -368,9 +392,13 @@ public final class TaskMachine {
         t.scope = HandlerChainRegistry.lookupScopeVar();
         t.spawnedFn = f;
         p.machineTask = t;                             // cancel reaches the machine through the task (no hook object per spawn)
-        if (b.userland) b.live++;
-        if (foreign) { b.inbox.add(t); wakeIdler(b); } // a Loom task / HTTP handler spawning under this boundary: the step queues it
-        else b.ready.addLast(t);
+        if (foreign) { lock(b); if (b.userland) b.live++; unlock(b); b.inbox.add(t); wakeIdler(b); return p; }   // a Loom task / HTTP handler spawning under this boundary: the step queues it
+        lock(b);
+        boolean more;
+        try { if (b.userland) b.live++; b.ready.addLast(t); more = b.ready.size() > 1; } finally { unlock(b); }
+        // The thread running the spawner takes the next ready fiber itself; another is woken only for a
+        // fiber beyond that one, so a spawn and await stays on one thread.
+        if (b.userland && more && !b.idlers.isEmpty()) wakeOne(b);
         return p;
     }
 
@@ -446,9 +474,15 @@ public final class TaskMachine {
 
 
     private void cancelParked(Task t, Object reason) {
-        if (t.state != PARKED || t.owner == null) return;
-        removeParked(t.owner, t);              // by index: a shift here corrupted every later index
-        deliver(t.owner, t, parkCancelled(reason));
+        Boundary b = t.owner;
+        if (b == null) return;
+        lock(b);
+        try {
+            if (t.state != PARKED) return;
+            removeParked(b, t);              // by index: a shift here corrupted every later index
+            deliver(b, t, parkCancelled(reason));
+        } finally { unlock(b); }
+        if (b.userland) wakeIdler(b);
     }
 
     /** A parked task gets its outcome: the machine's own tasks become runnable and receive it on
@@ -548,8 +582,8 @@ public final class TaskMachine {
 
     private void releaseIdleCarriers() {
         Carrier c;
-        while ((c = idle.pollFirst()) != null) {
-            allCarriers.remove(c);
+        while ((c = idle.pollFirst()) != null || (c = userlandIdle.pollFirst()) != null) {
+            synchronized (allCarriers) { allCarriers.remove(c); }
             c.assigned = POISON;
             LockSupport.unpark(c.thread);
         }
@@ -618,7 +652,24 @@ public final class TaskMachine {
     private static void wakeIdler(Boundary b) {
         Thread i = b.idler;
         if (i != null) LockSupport.unpark(i);
+        if (b.userland) wakeOne(b);
     }
+
+    /** Userland: ONE idle scheduler thread, for one more fiber to run. Waking them all made each spawn
+     *  a stampede that found nothing (spawn+await 4.3 us on four workers, measured). */
+    private static void wakeOne(Boundary b) {
+        java.util.Iterator<Thread> it = b.idlers.iterator();
+        if (it.hasNext()) LockSupport.unpark(it.next());
+    }
+
+    /** Userland: every idle scheduler thread — everything has ended, and each must see `Finished`. */
+    private static void wakeAll(Boundary b) {
+        for (Thread t : b.idlers) LockSupport.unpark(t);
+    }
+
+    /** Userland boundaries are stepped by any number of threads: their bookkeeping is locked. */
+    private static void lock(Boundary b) { if (b.userland) b.lock.lock(); }
+    private static void unlock(Boundary b) { if (b.userland) b.lock.unlock(); }
 
     private void finish(Boundary b) {
         b.finished = true;
@@ -630,6 +681,15 @@ public final class TaskMachine {
     /** The userland boundary whose scheduler runs on this thread (`run_fibers` nesting). */
     private static final ThreadLocal<Boundary> SCHEDULING = new ThreadLocal<>();
 
+    /** The userland scheduler this thread works for, to hand to a thread it starts (`Threads.start`):
+     *  a worker started from a scheduler's loop steps the same scheduler's fibers. */
+    public static Object currentScheduling() { return SCHEDULING.get(); }
+    public static Object installScheduling(Object scheduler) {
+        Object prev = SCHEDULING.get();
+        SCHEDULING.set((Boundary) scheduler);
+        return prev;
+    }
+
     private static Boundary scheduling(String what) {
         Boundary b = SCHEDULING.get();
         if (b == null) throw new MezzeGuestException(what + " outside a userland scheduler: it is for the `schedule` function `run_fibers` calls");
@@ -637,9 +697,9 @@ public final class TaskMachine {
     }
 
     /** A carrier gives control back to the thread stepping its fiber. */
-    private static void handBack(Boundary b) {
-        Thread s = b.stepper;
-        b.stepDone = true;
+    private static void handBack(Task t) {
+        Thread s = t.stepper;
+        t.stepDone = true;
         if (s != null) LockSupport.unpark(s);
     }
 
@@ -688,10 +748,15 @@ public final class TaskMachine {
     @TruffleBoundary
     public Object takeReady() {
         Boundary b = scheduling("take_ready");
-        drainInbox(b);
-        wakeParked(b, HandlerChainRegistry.state());
-        Object[] out = b.ready.toArray();
-        b.ready.clear();
+        Object[] out;
+        lock(b);
+        try {
+            drainInbox(b);
+            wakeParked(b, HandlerChainRegistry.state());
+            out = b.ready.toArray();
+            b.ready.clear();
+            for (Object o : out) { Task t = (Task) o; if (!t.held) { t.held = true; b.held++; } }
+        } finally { unlock(b); }
         return com.mezze.datastructures.seq.MezzeSeq.fromArray(out);
     }
 
@@ -704,31 +769,50 @@ public final class TaskMachine {
     public Object step(Task t) {
         Boundary b = scheduling("step");
         if (t.owner != b) throw new MezzeGuestException("step: this fiber belongs to another scheduler");
-        switch (t.state) {
-            case RUNNING: return fiberStep("FiberBusy", null);
-            case DONE: return fiberStep("FiberDone", null);
-            case FAILED: return fiberStep("FiberFailed", AsyncNatives.failureValue(t.failure));
-            case PARKED: return fiberStep("FiberParked", null);
-            default: break;
+        lock(b);
+        try {
+            switch (t.state) {
+                case RUNNING: return fiberStep("FiberBusy", null);
+                case DONE: return fiberStep("FiberDone", null);
+                case FAILED: return fiberStep("FiberFailed", AsyncNatives.failureValue(t.failure));
+                case PARKED: return fiberStep("FiberParked", null);
+                default: break;
+            }
+            if (t.held) { t.held = false; b.held--; }
+            if (t.inStep) { t.requeue = true; return fiberStep("FiberBusy", null); }   // woken before its last step finished: back in the ready set when it has
+            b.ready.remove(t);                         // stepped before `take_ready` handed it over: it runs now
+            t.inStep = true;
+            t.state = RUNNING;
+            b.running++;
+        } finally { unlock(b); }
+        try {
+            return FIBER_INLINE && t.carrier == null ? stepInline(b, t) : stepOnCarrier(b, t);
+        } finally {
+            boolean wakeOne = false, finished = false;
+            lock(b);
+            try {
+                t.inStep = false;
+                b.running--;
+                if (t.requeue) { t.requeue = false; if (t.state == RUNNABLE) { b.ready.addLast(t); wakeOne = true; } }
+                finished = b.live == 0;               // every idle scheduler thread must now see `Finished`
+            } finally { unlock(b); }
+            if (finished) wakeAll(b); else if (wakeOne) wakeOne(b);
         }
-        b.ready.remove(t);                             // stepped before `take_ready` handed it over: it runs now
-        if (FIBER_INLINE && t.carrier == null) return stepInline(b, t);
-        return stepOnCarrier(b, t);
     }
 
     /** The fiber runs on a carrier while this thread waits for it to park or end. */
     private Object stepOnCarrier(Boundary b, Task t) {
-        b.stepper = Thread.currentThread();
-        b.stepDone = false;
+        t.stepper = Thread.currentThread();
+        t.stepDone = false;
         give(t);
         long start = System.nanoTime();
         long deadline = spinNanos > 0 ? start + spinNanos : 0;
-        while (!b.stepDone) {
+        while (!t.stepDone) {
             if (closing) throw new MachineClosed();
             if (deadline != 0 && System.nanoTime() < deadline) { Thread.onSpinWait(); continue; }
-            LockSupport.park(b);
+            LockSupport.park(t);
         }
-        b.stepper = null;
+        t.stepper = null;
         switch (t.state) {
             case DONE: return fiberStep("FiberDone", null);
             case FAILED: return fiberStep("FiberFailed", AsyncNatives.failureValue(t.failure));
@@ -746,34 +830,63 @@ public final class TaskMachine {
     public Object waitForReady() {
         Boundary b = scheduling("wait_for_ready");
         HandlerChainRegistry.EffectState es = HandlerChainRegistry.state();
+        Thread me = Thread.currentThread();
         while (true) {
-            drainInbox(b);
-            wakeParked(b, es);
-            if (!b.ready.isEmpty()) return fiberWait("FiberWoke");
-            boolean bodyEnded = b.body.state == DONE || b.body.state == FAILED;
-            if (b.parked.isEmpty()) {
-                if (b.live == 0) return fiberWait("FiberFinished");
-                throw new MezzeGuestException("the scheduler dropped " + b.live + " fiber(s): "
-                    + (bodyEnded ? "" : "the perform's body included; ")
-                    + "none is ready or parked, so nothing would ever run them again");
-            }
-            if (bodyEnded) {
-                if (!b.abandoning && b.teardownRounds++ < TEARDOWN_ROUNDS) {
-                    Object cancelled = parkCancelled(scopeTeardown());
-                    for (Task t : new ArrayList<>(b.parked)) { removeParked(b, t); deliver(b, t, cancelled); }
+            long wait;
+            lock(b);
+            try {
+                drainInbox(b);
+                wakeParked(b, es);
+                if (!b.ready.isEmpty()) return fiberWait("FiberWoke");
+                boolean bodyEnded = b.body.state == DONE || b.body.state == FAILED;
+                if (b.held > 0) {
+                    // another scheduler thread holds fibers it has taken and will step: nothing to decide here
+                } else if (b.running == 0 && b.parked.isEmpty()) {
+                    if (b.live == 0) return fiberWait("FiberFinished");
+                    throw new MezzeGuestException("the scheduler dropped " + b.live + " fiber(s): "
+                        + (bodyEnded ? "" : "the perform's body included; ")
+                        + "none is ready, running or parked, so nothing would ever run them again");
+                }
+                else if (bodyEnded && b.running == 0 && !b.parked.isEmpty()) {
+                    if (!b.abandoning && b.teardownRounds++ < TEARDOWN_ROUNDS) {
+                        Object cancelled = parkCancelled(scopeTeardown());
+                        for (Task t : new ArrayList<>(b.parked)) { removeParked(b, t); deliver(b, t, cancelled); }
+                        continue;
+                    }
+                    if (b.failure == null) b.failure = new MezzeGuestException(
+                        "scope teardown: " + b.parked.size() + " fiber(s) kept parking after being cancelled "
+                        + TEARDOWN_ROUNDS + " times — a fiber's cleanup must not wait on the scope it is leaving");
+                    abandonParked(b);
                     continue;
                 }
-                if (b.failure == null) b.failure = new MezzeGuestException(
-                    "scope teardown: " + b.parked.size() + " fiber(s) kept parking after being cancelled "
-                    + TEARDOWN_ROUNDS + " times — a fiber's cleanup must not wait on the scope it is leaving");
-                abandonParked(b);
-                continue;
-            }
+                if (b.held == 0 && b.running == 0 && b.inbox.isEmpty()) {
+                    // Nothing runs anywhere and nothing is ready: the one provable deadlock is every parked
+                    // fiber waiting on an empty set. Anything else waits for an event ("never guess").
+                    boolean allUnsatisfiable = true;
+                    for (Task t : b.parked) if (!unsatisfiable(t.parkedOn)) { allUnsatisfiable = false; break; }
+                    if (allUnsatisfiable) {
+                        StringBuilder sb = new StringBuilder("deadlock: ").append(b.parked.size())
+                            .append(b.parked.size() == 1 ? " task is parked" : " tasks are parked")
+                            .append(" on an empty wait set, which nothing can ever satisfy —");
+                        for (Task t : b.parked) sb.append(' ').append(t).append(" on ").append(describe(t.parkedOn));
+                        if (b.failure == null) b.failure = new MezzeGuestException(sb.toString());
+                        abandonParked(b);
+                        continue;
+                    }
+                }
+                // Wait for a signal, a new ready fiber, the nearest deadline, or the plain-predicate poll.
+                wait = !b.plain.isEmpty() ? b.pollNanos : 1_000_000L;
+                if (!b.plain.isEmpty()) b.pollNanos = Math.min(b.pollNanos * 2, 20_000_000L);
+                Task soonest = b.deadlines.peek();
+                if (soonest != null) wait = Math.max(1_000L, Math.min(wait, soonest.deadlineAt - System.nanoTime()));
+                b.idlers.add(me);
+                b.idler = me;
+            } finally { unlock(b); }
             try {
-                blockOrDeadlock(b);
-            } catch (Throwable deadlock) {
-                if (b.failure == null) b.failure = deadlock;
-                abandonParked(b);
+                if (b.inbox.isEmpty() && b.signalled.isEmpty()) LockSupport.parkNanos(this, wait);
+            } finally {
+                b.idlers.remove(me);
+                if (b.idler == me) b.idler = null;
             }
         }
     }
@@ -841,7 +954,8 @@ public final class TaskMachine {
         t.carrier = null;
         if (t.migrating) { t.migrating = false; return stepOnCarrier(b, t); }
         if (!suspended) {
-            b.live--;
+            lock(b);
+            try { b.live--; } finally { unlock(b); }
             if (t.promise != null) {
                 if (t.state == DONE) t.promise.complete(t.result); else { t.promise.fail(t.failure); b.failedTasks.add(t.promise); }
             } else if (t.state == FAILED && b.failure == null) {
@@ -875,7 +989,7 @@ public final class TaskMachine {
         t.owner.stallReported = false;
         Carrier c = t.carrier;
         if (c == null) {
-            c = idle.pollFirst();
+            c = t.owner.userland ? userlandIdle.pollFirst() : idle.pollFirst();
             if (c == null) { if (env == null) env = com.mezze.interpreter.runtime.MezzeContext.get(null).getEnv(); c = new Carrier(env); c.thread.start(); }
             t.carrier = c;
             t.turn = TURN_TASK;
@@ -930,9 +1044,14 @@ public final class TaskMachine {
         } else if (t.state == FAILED && b.failure == null) {
             b.failure = t.failure;                     // the body's failure is the perform's, rethrown on the entry thread
         }
-        if (b.userland && !suspended) b.live--;
-        idle.addFirst(mine);                           // LIFO, so dispatch hands THIS carrier the next fresh task: no thread switch at all
-        if (b.userland) { me.current = null; handBack(b); return; }
+        if (b.userland) {
+            lock(b);
+            try { if (!suspended) b.live--; } finally { unlock(b); }
+            userlandIdle.addFirst(mine);
+        } else {
+            idle.addFirst(mine);                       // LIFO, so dispatch hands THIS carrier the next fresh task: no thread switch at all
+        }
+        if (b.userland) { me.current = null; handBack(t); return; }
         Object[] bodyChain = HandlerChainRegistry.installTaskChain(es, b.body.chain);   // the step's Mezze calls (predicates, the stall report) see the boundary's handlers
         try {
             dispatch(b, null, es);
@@ -1011,25 +1130,30 @@ public final class TaskMachine {
         t.waitOn = false;
         if (yield) {                                   // ready by construction: straight behind the others, no parked-list round trip
             t.deliver = parkReady(0);
-            t.state = RUNNABLE;
-            b.ready.addLast(t);
+            lock(b);
+            try { t.state = RUNNABLE; b.ready.addLast(t); } finally { unlock(b); }
         } else {
-            t.state = PARKED;
-            addParked(b, t, request);
+            lock(b);
+            try { t.state = PARKED; addParked(b, t, request); } finally { unlock(b); }
             // The event may have landed between the pre-check and the registration (a foreign thread
             // settling the promise, a signal on the queue): nobody will signal again, so look once more.
             int nowReady = readyIndex(request);
             if (nowReady >= 0) {
-                removeParked(b, t);
-                t.state = RUNNING;
-                t.parkedOn = null;
-                return parkReady(nowReady);
+                lock(b);
+                try {
+                    if (t.state == PARKED) {               // not woken by another thread meanwhile
+                        removeParked(b, t);
+                        t.state = RUNNING;
+                        t.parkedOn = null;
+                        return parkReady(nowReady);
+                    }
+                } finally { unlock(b); }
             }
         }
         if (b.userland) {
             // A fiber that cannot suspend (a pinned native between the park and its boundary) keeps
             // its carrier: control goes back to the scheduler, and its next `step` hands it the turn.
-            handBack(b);
+            handBack(t);
             awaitTurn(t, TURN_TASK, this);
         } else {
             boolean sameChain = HandlerChainRegistry.installedTaskChain(es) == b.body.chain;
@@ -1670,17 +1794,22 @@ public final class TaskMachine {
                 if (b.ready.isEmpty()) return parkReady(0);
             }
             t.deliver = parkReady(0);
-            t.state = RUNNABLE;
-            b.ready.addLast(t);
+            lock(b);
+            try { t.state = RUNNABLE; b.ready.addLast(t); } finally { unlock(b); }
             return null;
         }
-        t.state = PARKED;
-        addParked(b, t, request);
+        lock(b);
+        try { t.state = PARKED; addParked(b, t, request); } finally { unlock(b); }
         int nowReady = readyIndex(request);
         if (nowReady >= 0) {
-            removeParked(b, t);
-            t.state = RUNNING;
-            return parkReady(nowReady);
+            lock(b);
+            try {
+                if (t.state == PARKED) {                   // not woken by another thread meanwhile
+                    removeParked(b, t);
+                    t.state = RUNNING;
+                    return parkReady(nowReady);
+                }
+            } finally { unlock(b); }
         }
         return null;
     }
