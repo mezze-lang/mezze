@@ -386,6 +386,11 @@ short-circuit sink (`ANY` / `ALL` / `FIND` / `FIND_INDEX` / `NONE`) takes a Bool
 either mint `{a, b} -> cmp(a, b) != 0` (no rewrite mints a FunctionIR today) and read that pair's
 result back, or add an Int-returning short-circuit kind through `classifyPredicateMode` and the
 loop emitter. Multi-hour emitter work for one op at ~16.7 ns/elem — deferred.
+**The cheap half, done 2026-12-21:** `compareSeqs` (and `binarySearchBy`) called the comparator through
+`callNode.call` with an `{a, b}` record per element (`prepareArgsComparator`); through `ScalarCall`
+like the other comparator natives: 15.5 -> 11.9 ns an element, old binary vs new, same kernel. The rest
+is the callback itself (two `<` through the Ord dictionary per element) — the fused-sink design above is
+what removes it, still deferred.
 
 ## time — 2026-12-20
 

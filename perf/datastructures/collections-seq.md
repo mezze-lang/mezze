@@ -137,7 +137,7 @@
 
 `equal_range`
 
-## Rows that bind to no declared op (34)
+## Rows that bind to no declared op (35)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -147,6 +147,7 @@ real; the name needs a home.
 |---|---|---|
 | `seq::any_let_in_predicate` | 953 | collfold:16 |
 | `seq::any_plain` | 196 | collfold:15 |
+| `seq::compare_scalarcall` | 11 907 | seqops:12 |
 | `seq::count_if_in_predicate` | 936 | collfold:18 |
 | `seq::count_if_in_predicate_vs_java_452` | 963 | collfold:18 |
 | `seq::count_if_predicate_called` | 752 | collfold:18 |
