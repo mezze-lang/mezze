@@ -267,6 +267,8 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 |---|---|---|---|---|
 | `MakeLambda` | local closure capturing i, called at once — kernel total, control 419 | 4 766 |  | mechsurface:2 |
 | `MakeLambda` | closure stored in a record field, called through it — kernel total, control 419 | 4 666 |  | mechsurface:3 |
+| `MakeLambda` | local closure only ever called directly — NOT BUILT since 2026-12-21 (was 4 933) — kernel total, control 422 | 638 |  | mechsurface:2 |
+| `MakeLambda` | local closure never used — NOT BUILT since 2026-12-21 (was 4 444) — kernel total | 635 |  | mechsurface:9 |
 | `MakeLambdaByHash` | **UNMEASURED** | | | no emit site found |
 
 ## Strings and interpolation (1 of 4 numbered)

@@ -10,6 +10,8 @@
 ##   5 MakeSeq + SeqSize      a literal [i, i, i]: its size used, its element not
 ##   6 MakeSeqWithSpread      [...base, i] over a 3-element base, its last element read back
 ##   7 SeqGet, prebuilt       an element of a range built once outside the loop (element i == i)
+##   8 call, top-level        the same loop calling a top-level function instead of a local closure
+##   9 MakeLambda, unused     the closure built every iteration and never called
 use std::collections::seq
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
@@ -73,6 +75,20 @@ let k_prebuilt = { n } -> do
   let go = { i, acc } -> if i <= 0 then acc else go { i = i - 1, acc = acc + got { o = seq::get { xs = base, i = i } } }
   go { i = n, acc = 0 }
 
+## Two splits of kernel 2's cost: the same loop calling a TOP-LEVEL function instead of a local closure (k8),
+## and the closure built but never called (k9).
+let plus = { x, j } -> x + j
+
+let k_toplevel_call = { n } -> do
+  let go = { i, acc } -> if i <= 0 then acc else go { i = i - 1, acc = acc + plus { x = 0, j = i } }
+  go { i = n, acc = 0 }
+
+let k_lambda_unused = { n } -> do
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let f = { x } -> x + i
+    go { i = i - 1, acc = acc + i }
+  go { i = n, acc = 0 }
+
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
@@ -94,4 +110,6 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
   else if k == 4 then run { name = "4 seq literal, get  ", n = n, f = {} -> k_seq_get { n = n } }
   else if k == 5 then run { name = "5 seq literal, size ", n = n, f = {} -> k_seq_size { n = n } }
   else if k == 6 then run { name = "6 seq spread, get   ", n = n, f = {} -> k_spread { n = n } }
+  else if k == 8 then run { name = "8 top-level call   ", n = n, f = {} -> k_toplevel_call { n = n } }
+  else if k == 9 then run { name = "9 lambda, unused    ", n = n, f = {} -> k_lambda_unused { n = n } }
   else run { name = "7 seq get, prebuilt ", n = n, f = {} -> k_prebuilt { n = n } }

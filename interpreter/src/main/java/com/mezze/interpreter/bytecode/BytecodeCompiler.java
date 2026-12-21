@@ -2822,7 +2822,9 @@ public final class BytecodeCompiler {
             // blocks that shadow don't corrupt the outer scope.
             java.util.List<Integer> localAddedSlots = new java.util.ArrayList<>();
             java.util.Map<Integer, NodeIR> savedShadows = new java.util.HashMap<>();
-            for (StmtIR s : blk.getStmts()) {
+            java.util.List<StmtIR> blkStmts = blk.getStmts();
+            for (int si = 0; si < blkStmts.size(); si++) {
+                StmtIR s = blkStmts.get(si);
                 if (s instanceof StmtIR.Let l) {
                     // A `let` in Mezze IR is a WriteLocal to the let's
                     // slot; the AST compiler models it that way too.
@@ -2839,6 +2841,31 @@ public final class BytecodeCompiler {
                     // Detected via entryTopLevelLets (populated by
                     // compileEntryFn); empty for ordinary function bodies.
                     final boolean topLevel = entryTopLevelLets.containsKey(l);
+                    // A LAMBDA ONLY EVER CALLED: every use is a non-tail call the devirtualization below turns
+                    // into a direct call with the captures passed in front, so the closure itself is never read.
+                    // Building it anyway allocated a MezzeFunction per iteration in a loop — mechsurface k2
+                    // 4 766 ps against a 419 loop (LambdaUses). Record the binding for the devirtualization and
+                    // emit nothing. NOT conditioned on `debug`: that flag means "source attached", true for every
+                    // built app, and the decision is a function of the IR alone, so a debugger's reparse makes the
+                    // same one (a debugger shows such a local as unset — the one visible difference).
+                    // The target must resolve NOW: the devirtualization falls back to an indirect call that
+                    // READS the local when it does not, and the local would be empty.
+                    if (!topLevel && l.getValue() instanceof MakeLambdaIR mlOnly
+                            && resolveCallTarget(mlOnly.getFunctionHash()) != null
+                            // NOT a recursive lambda (it captures its own slot), and no OTHER statement of the
+                            // block — before it too: two lets may name each other — uses the slot.
+                            && mlOnly.getCaptures().stream().noneMatch(c -> c.getSlot() == l.getSlot())
+                            && com.mezze.language.truffleir.LambdaUses.onlyCalledDirectly(
+                                    l.getSlot(), otherStmts(blkStmts, si), blk.getResult())) {
+                        int slot = l.getSlot();
+                        if (currentLetInits.containsKey(slot)) {
+                            savedShadows.put(slot, currentLetInits.get(slot));
+                        }
+                        currentLetInits.put(slot, l.getValue());
+                        localAddedSlots.add(slot);
+                        localLambdas.put(slot, mlOnly);
+                        continue;
+                    }
                     // A lambda-valued let is clamped to its head line so a
                     // breakpoint inside the function body does not resolve to
                     // the declaration that encloses it — see
@@ -10310,6 +10337,13 @@ public final class BytecodeCompiler {
      * one-field {@code Some} and an empty {@code None} (or a wildcard), so a
      * match this does not fully understand falls back to the generic path.
      */
+    /** Every statement of a block but the one at [skip]. */
+    private static java.util.List<StmtIR> otherStmts(java.util.List<StmtIR> stmts, int skip) {
+        java.util.List<StmtIR> out = new java.util.ArrayList<>(stmts.size() - 1);
+        for (int k = 0; k < stmts.size(); k++) if (k != skip) out.add(stmts.get(k));
+        return out;
+    }
+
     private boolean tryEmitFusedNativeMapGetMatch(MatchIR m, MezzeBytecodeRootNodeGen.Builder b,
                                                   int argCount, BytecodeLocal[] localMap) {
         NodeIR scrutinee = m.getScrutinee();
