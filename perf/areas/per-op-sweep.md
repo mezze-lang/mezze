@@ -402,3 +402,5 @@ agent 22.9, send 166 (it schedules async work); all seven agent natives record-A
 Then typed (OO/OOO, boundaried `…T` bodies): deref 8.6 -> 2.9, has_error 8.9 -> 3.1, agent_error
 8.3 -> 3.1, restart 18.4 -> 7.9, agent 22.9 -> 14.5. `await_agent` (blocks) and `send` (schedules
 the callback) stay record-ABI.
+sample `scripted` 51.6 -> 16.8 ns: the per-call `key + "/" + op` string key became a `Cursor(key, op)`
+record (51.6 -> 20.4 on the generic scalar path) and `scripted_next` went typed OLLO (-> 16.8).

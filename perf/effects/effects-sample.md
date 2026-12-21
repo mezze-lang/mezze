@@ -23,6 +23,16 @@
 
 `default_config`, `default_size`, `frequency`, `list_of`, `resize`
 
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `sample::scripted_typed` | 16 797 | sampleops:4 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `sample::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

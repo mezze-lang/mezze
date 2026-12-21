@@ -4,33 +4,33 @@
 
 # filesystem
 
-`std::effects::filesystem` · 19 operations · 0 with a bench row · 0 with a number
+`std::effects::filesystem` · 19 operations · 14 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `append_bytes` | **UNMEASURED** | | | | |
-| `append_text` | **UNMEASURED** | | | | |
-| `create_directories` | **UNMEASURED** | | | | |
-| `create_exclusive` | **UNMEASURED** | | | | |
-| `delete_recursive` | **UNMEASURED** | | | | |
-| `ensure_directory` | **UNMEASURED** | | | | |
-| `exists` | **UNMEASURED** | | | | |
-| `file_size` | **UNMEASURED** | | | | |
-| `is_directory` | **UNMEASURED** | | | | |
-| `is_file` | **UNMEASURED** | | | | |
+| `append_bytes` | — | | | | called in filesystemops, no number |
+| `append_text` | — | | | | called in filesystemops, no number |
+| `create_directories` | — | | | | called in filesystemops, no number |
+| `create_exclusive` | — | | | | called in filesystemops, no number |
+| `delete_recursive` | — | | | | called in filesystemops, no number |
+| `ensure_directory` | — | | | | called in filesystemops, no number |
+| `exists` | — | | | | called in filesystemops, no number |
+| `file_size` | — | | | | called in filesystemops, no number |
+| `is_directory` | — | | | | called in filesystemops, no number |
+| `is_file` | — | | | | called in filesystemops, no number |
 | `lines` | **UNMEASURED** | | | | |
-| `read_text` | **UNMEASURED** | | | | |
-| `read_text_or` | **UNMEASURED** | | | | |
+| `read_text` | — | | | | called in filesystemops, no number |
+| `read_text_or` | — | | | | called in filesystemops, no number |
 | `watch` | **UNMEASURED** | | | | |
 | `with_lines` | **UNMEASURED** | | | | |
 | `with_read` | **UNMEASURED** | | | | |
 | `with_write` | **UNMEASURED** | | | | |
-| `write_text` | **UNMEASURED** | | | | |
-| `write_text_mkdirs` | **UNMEASURED** | | | | |
+| `write_text` | — | | | | called in filesystemops, no number |
+| `write_text_mkdirs` | — | | | | called in filesystemops, no number |
 
-## Unmeasured (19 of 19)
+## Unmeasured (5 of 19)
 
-`append_bytes`, `append_text`, `create_directories`, `create_exclusive`, `delete_recursive`, `ensure_directory`, `exists`, `file_size`, `is_directory`, `is_file`, `lines`, `read_text`, `read_text_or`, `watch`, `with_lines`, `with_read`, `with_write`, `write_text`, `write_text_mkdirs`
+`lines`, `watch`, `with_lines`, `with_read`, `with_write`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `filesystem::set`) are NOT counted here — the scan looks for

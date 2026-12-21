@@ -29,25 +29,34 @@ public final class ScriptNatives {
      * program on the Engine: one program's reads advanced another's position.
      */
     private static final class State {
-        final ConcurrentHashMap<String, AtomicLong> cursors = new ConcurrentHashMap<>();
+        final ConcurrentHashMap<Cursor, AtomicLong> cursors = new ConcurrentHashMap<>();
     }
 
+    /** (row key, operation): a record key, not the `key + "/" + op` string it replaced. */
+    private record Cursor(long key, long op) {}
+
     @TruffleBoundary
-    private static ConcurrentHashMap<String, AtomicLong> cursors() {
+    private static ConcurrentHashMap<Cursor, AtomicLong> cursors() {
         return com.mezze.interpreter.runtime.MezzeContext.get(null)
             .nativeState(State.class, State::new).cursors;
     }
 
     @TruffleBoundary
     public static Object next(MezzeRecord args) {
-        MezzeSeq values = seq(args, "values");
-        long key = integer(args, "key");
-        long op = integer(args, "op");
+        return nextT(seq(args, "values"), integer(args, "key"), integer(args, "op"));
+    }
+
+    /** The scalar-ABI form (OLLO, RandomOps); the record form above delegates here. */
+    @TruffleBoundary
+    public static Object nextT(Object v, long key, long op) {
+        if (!(v instanceof MezzeSeq values)) {
+            throw new NativeTypeMismatchException("'values' must be a sequence, got " + (v == null ? "null" : v.getClass().getSimpleName()));
+        }
         int n = values.size();
         if (n == 0) {
             throw new NativeTypeMismatchException("a scripted operation was given no values to hand out");
         }
-        long call = cursors().computeIfAbsent(key + "/" + op, k -> new AtomicLong()).getAndIncrement();
+        long call = cursors().computeIfAbsent(new Cursor(key, op), k -> new AtomicLong()).getAndIncrement();
         return values.get((int) (call % n));
     }
 
