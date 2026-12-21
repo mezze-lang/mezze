@@ -9510,7 +9510,14 @@ public final class BytecodeCompiler {
         // shift so `leftIsParam` picks up the correct slot when captures
         // are present. Simpler: adjust the check below to also accept
         // ReadLocal(paramSlot).
-        var outer = matchBinaryOpAgainstConstOrCapture(body, caps, paramSlot);
+        // A COMPARISON SHAPE IS A LONG SHAPE. Its peel is emitted as an inline long
+        // compare (and FusedLongPipeline takes its right-hand side as a long child), so
+        // it is only sound when the element IS an Int. `http::segments`' `{ x } -> x != ""`
+        // lowers in the stdlib to an InlineBinaryOp(NEQ, StringLit) that Shape A′ took:
+        // every call died in FusedLongPipeline with a String in its long `filterCmpRhs`
+        // (NonLongPredicateFusionTest). Any other element kind calls the predicate.
+        boolean paramLong = fnIR.getParamSlots().get(0) == SlotKind.LONG;
+        var outer = paramLong ? matchBinaryOpAgainstConstOrCapture(body, caps, paramSlot) : null;
         if (outer == null) {
             // Shape F: general catch-all for any capture-free single-param
             // predicate lambda whose body couldn't be classified inline.

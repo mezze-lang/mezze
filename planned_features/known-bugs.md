@@ -11,6 +11,21 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-25 — `http::segments` in a caller's chain crashed every built app (FIXED 2026-12-21)
+
+`seq::size { xs = http::segments { path = "/users/7/posts" } }` died in a built or `mez dev` app
+with `UnsupportedSpecializationException: FusedLongPipeline … [String …]`. The PRECOMPILED stdlib
+lowers `segments`' `{ x } -> x != ""` to an `InlineBinaryOp(NEQ, StringLit)`, and
+`classifyUnaryPredicateLambda`'s Shape A′ (any parameter-free right-hand side) took it as an Int
+comparison; the chain went to FusedLongPipeline with `""` in its long `filterCmpRhs`. Any filter /
+take_while / drop_while predicate comparing a non-Int element the same way was exposed. Fixed: a
+comparison shape is accepted only when the predicate's parameter slot is LONG; any other element
+calls the predicate (Shape F). The interpreter harness CANNOT reproduce it — it compiles the
+stdlib from source, where the same predicate is a native call — so `NonLongPredicateFusionTest`
+passes either way and documents that; `BuiltAppStrFilterFusionTest` (mez build, run the jar) fails
+without the fix with the exact exception and passes with it. Found by the generated
+`bench/cases/httpops`.
+
 ### B-24 — every zero-parameter native ran on the record ABI (FIXED 2026-12-20)
 
 `CallNativeIR.isScalarABI` was DERIVED — `argKinds.isNotEmpty()` — and a native with no
