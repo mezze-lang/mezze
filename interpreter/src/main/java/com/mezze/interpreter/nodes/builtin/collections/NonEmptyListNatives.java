@@ -358,7 +358,7 @@ public final class NonEmptyListNatives {
         Object[] arr = list.getElements().clone();
         if (arr.length <= 1) return list;
         for (Object elem : arr) {
-            if (!(elem instanceof Long || elem instanceof Double || elem instanceof String)) {
+            if (!(elem instanceof Long || elem instanceof java.math.BigInteger || elem instanceof Double || elem instanceof String)) {
                 throw new IllegalStateException(
                     "__native_nel_sort reached a " + (elem == null ? "null" : elem.getClass().getName())
                     + " element: this native sorts only the directly comparable elements"
@@ -367,7 +367,7 @@ public final class NonEmptyListNatives {
                     + " compiler bug, not a program error.");
             }
         }
-        java.util.Arrays.sort(arr);
+        com.mezze.interpreter.values.BigInts.sortDirect(arr);   // a grown Int sorts by Int order
         return new MezzeNonEmptyList(arr);
     }
 

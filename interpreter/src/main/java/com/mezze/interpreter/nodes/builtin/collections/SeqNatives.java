@@ -791,7 +791,8 @@ public final class SeqNatives {
         // ClassCastException from inside TimSort.
         Object[] arr = seq.toArray();
         for (Object elem : arr) {
-            if (!(elem instanceof String)) {
+            // A seq of Ints that holds a GROWN Int is object-tier too: Longs and BigIntegers.
+            if (!(elem instanceof String || elem instanceof Long || elem instanceof java.math.BigInteger)) {
                 throw new IllegalStateException(
                     "__native_seq_sort reached a " + (elem == null ? "null" : elem.getClass().getName())
                     + " element: this native sorts only the directly comparable elements"
@@ -800,7 +801,7 @@ public final class SeqNatives {
                     + " compiler bug, not a program error.");
             }
         }
-        Arrays.sort(arr);
+        com.mezze.interpreter.values.BigInts.sortDirect(arr);
         return MezzeSeq.fromArray(arr);
     }
 

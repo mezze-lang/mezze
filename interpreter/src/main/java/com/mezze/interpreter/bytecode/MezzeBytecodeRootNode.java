@@ -5263,6 +5263,34 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             return MezzeVariant.some(acc);
         }
 
+        /**
+         * THE GROWING Int: an operand that grew past 64 bits — `seq::contains { x = int_max + 1 }` makes the
+         * comparison value one — matches none of the long-typed forms above. The chain runs in Int form.
+         */
+        @Specialization
+        @TruffleBoundary
+        public static Object doBigOperand(
+                int config, int extraOps, long[] extraLits,
+                Object source,
+                Object mapOperand, Object filterPreRhs,
+                Object filterCmpRhs, Object sinkPredPreRhs,
+                Object sinkPredCmpRhs, Object foldInit,
+                Object takeLimit) {
+            java.util.Iterator<?> it;
+            int n;
+            if (source instanceof MezzeSeq<?> seq) {
+                it = seq.iterator();
+                n = seq.size();
+            } else {
+                com.mezze.datastructures.list.MezzeList<?> list = (com.mezze.datastructures.list.MezzeList<?>) source;
+                it = list.iterator();
+                n = Integer.MAX_VALUE;
+            }
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, com.mezze.interpreter.values.BigInts.sat(takeLimit));
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofIterator(it, n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+        }
+
         public static boolean isLongStorage(MezzeSeq<?> seq) {
             return seq.getStorage() instanceof com.mezze.datastructures.seq.LongSeqStorage;
         }
@@ -5335,6 +5363,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofRange(start, n), mapOperand,
                         filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
             }
+        }
+
+        /** As FusedLongPipeline.doBigOperand: an operand (or bound) that grew past 64 bits. */
+        @Specialization
+        @TruffleBoundary
+        public static Object doBigOperand(
+                int config, int extraOps, long[] extraLits,
+                Object start, Object end,
+                Object mapOperand, Object filterPreRhs,
+                Object filterCmpRhs, Object sinkPredPreRhs,
+                Object sinkPredCmpRhs, Object foldInit,
+                Object takeLimit) {
+            long s = com.mezze.interpreter.values.BigInts.sat(start), e = com.mezze.interpreter.values.BigInts.sat(end);
+            int n = (int) Math.max(0, Math.min(Integer.MAX_VALUE, e - s));
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, com.mezze.interpreter.values.BigInts.sat(takeLimit));
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofRange(s, n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
         }
 
         static Object rangeLong(

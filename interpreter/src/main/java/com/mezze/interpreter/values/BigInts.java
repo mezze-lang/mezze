@@ -144,6 +144,24 @@ public final class BigInts {
         return (Long) v;   // not an Int: the cast reports it as before
     }
 
+    /** Int order across both forms (a Long and a BigInteger do not compare as Comparables). */
+    public static final java.util.Comparator<Object> ORDER = BigInts::compare;
+
+    /**
+     * Sort elements that are directly comparable. When any is a grown Int, every element is an Int (the seq is
+     * one type) and they sort by {@link #ORDER}; otherwise by their natural order, as before.
+     */
+    @TruffleBoundary
+    public static void sortDirect(Object[] arr) {
+        for (Object e : arr) {
+            if (e instanceof BigInteger) {
+                java.util.Arrays.sort(arr, ORDER);
+                return;
+            }
+        }
+        java.util.Arrays.sort(arr);
+    }
+
     @TruffleBoundary
     public static Object abs(Object a) {
         if (a instanceof Long x) return x == Long.MIN_VALUE ? BigInteger.valueOf(x).negate() : (Object) Math.abs(x);

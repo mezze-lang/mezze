@@ -86,8 +86,8 @@ final class FlpBig {
 
     @TruffleBoundary
     static Object eval(int config, int extraOps, long[] extraLits, Source src,
-                       long mapOperand, long filterPreRhs, long filterCmpRhs,
-                       long sinkPredPreRhs, long sinkPredCmpRhs, long foldInit) {
+                       Object mapOperand, Object filterPreRhs, Object filterCmpRhs,
+                       Object sinkPredPreRhs, Object sinkPredCmpRhs, Object foldInit) {
         int sinkKind      = config & 0xF;
         int mapOp         = ((config >> 4) & 0xF) - 1;
         int filterPreOp   = ((config >> 8) & 0xF) - 1;
@@ -111,7 +111,7 @@ final class FlpBig {
                 Object fv = filterPreOp >= 0 ? op(filterPreOp, v, filterPreRhs) : v;
                 if (!cmp(filterCmpOp, fv, filterCmpRhs)) continue;
             }
-            if (mapOp >= 0) v = op(mapOp, v, selfMap ? v : (Object) mapOperand);
+            if (mapOp >= 0) v = op(mapOp, v, selfMap ? v : mapOperand);
             if (extraOps != 0) v = extraMaps(extraOps, extraLits, v);
             if (!filterFirst && filterCmpOp >= 0) {
                 Object fv = filterPreOp >= 0 ? op(filterPreOp, v, filterPreRhs) : v;

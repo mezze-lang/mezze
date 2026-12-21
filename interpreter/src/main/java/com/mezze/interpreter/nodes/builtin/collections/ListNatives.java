@@ -534,7 +534,7 @@ public final class ListNatives {
                     + " so this is a compiler bug, not a program error.");
             }
         }
-        java.util.Arrays.sort(arr);
+        com.mezze.interpreter.values.BigInts.sortDirect(arr);   // a grown Int sorts by Int order
         return MezzeList.of(arr);
     }
 
