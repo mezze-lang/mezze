@@ -50,6 +50,7 @@ public final class TaskNatives {
     }
 
     @TruffleBoundary public static Object takeReady(MezzeRecord args) { return machine().takeReady(); }
+    @TruffleBoundary public static Object fifoLoop(MezzeRecord args) { return machine().fifoLoop(); }
     @TruffleBoundary public static Object waitForReady(MezzeRecord args) { return machine().waitForReady(); }
 
 }

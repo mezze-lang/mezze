@@ -243,7 +243,7 @@ public final class TaskMachine {
         int held;
         /** Userland: several scheduler threads may step this boundary's fibers (`Threads`), so its
          *  bookkeeping is taken under this lock. The Java machine's boundaries are one-baton and never lock. */
-        final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        final OwnedLock lock = new OwnedLock();
         /** Userland: scheduler threads idle in `wait_for_ready`, woken when a fiber becomes ready. */
         final java.util.Set<Thread> idlers = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Boundary(MezzeRecord handler, Object[] stall) { this(handler, stall, false); }
@@ -667,8 +667,51 @@ public final class TaskMachine {
         for (Thread t : b.idlers) LockSupport.unpark(t);
     }
 
+    /** A ReentrantLock that can name its owner (debugging a stuck scheduler: MEZZE_FIBER_LOCK_DEBUG=1
+     *  prints the owner's stack when the lock has been held for 5 s). */
+    static final class OwnedLock extends java.util.concurrent.locks.ReentrantLock {
+        Thread owner() { return getOwner(); }
+    }
+    private static final boolean LOCK_DEBUG = System.getenv("MEZZE_FIBER_LOCK_DEBUG") != null;
+    private static final java.util.Set<OwnedLock> WATCHED = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final java.util.Set<Thread> WORKERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static long EARLY;
+    static {
+        if (LOCK_DEBUG) {
+            Thread w = new Thread(() -> {
+                java.util.Map<OwnedLock, Long> since = new java.util.HashMap<>();
+                int tick = 0;
+                while (true) {
+                    try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
+                    if (++tick % 10 == 0) {
+                        StringBuilder sb = new StringBuilder("[fiber-workers] " + WORKERS.size() + " threads\n");
+                        for (Thread wt : WORKERS) {
+                            sb.append("  ").append(wt).append(' ').append(wt.getState()).append('\n');
+                            StackTraceElement[] st = wt.getStackTrace();
+                            for (int i = 0; i < Math.min(st.length, 14); i++) sb.append("      at ").append(st[i]).append('\n');
+                        }
+                        System.err.print(sb);
+                    }
+                    for (OwnedLock l : WATCHED) {
+                        Thread o = l.owner();
+                        if (o == null) { since.remove(l); continue; }
+                        long t0 = since.computeIfAbsent(l, k -> System.nanoTime());
+                        if (System.nanoTime() - t0 > 5_000_000_000L) {
+                            StringBuilder sb = new StringBuilder("[fiber-lock] held 5s by " + o + " (" + o.getState() + "), queued=" + l.getQueueLength() + "\n");
+                            for (StackTraceElement e : o.getStackTrace()) sb.append("    at ").append(e).append('\n');
+                            System.err.print(sb);
+                            since.put(l, System.nanoTime());
+                        }
+                    }
+                }
+            }, "fiber-lock-watchdog");
+            w.setDaemon(true);
+            w.start();
+        }
+    }
+
     /** Userland boundaries are stepped by any number of threads: their bookkeeping is locked. */
-    private static void lock(Boundary b) { if (b.userland) b.lock.lock(); }
+    private static void lock(Boundary b) { if (b.userland) { if (LOCK_DEBUG) WATCHED.add(b.lock); b.lock.lock(); } }
     private static void unlock(Boundary b) { if (b.userland) b.lock.unlock(); }
 
     private void finish(Boundary b) {
@@ -680,6 +723,7 @@ public final class TaskMachine {
 
     /** The userland boundary whose scheduler runs on this thread (`run_fibers` nesting). */
     private static final ThreadLocal<Boundary> SCHEDULING = new ThreadLocal<>();
+    private static final Object EMPTY_FIBERS = com.mezze.datastructures.seq.MezzeSeq.fromArray(new Object[0]);
 
     /** The userland scheduler this thread works for, to hand to a thread it starts (`Threads.start`):
      *  a worker started from a scheduler's loop steps the same scheduler's fibers. */
@@ -714,6 +758,7 @@ public final class TaskMachine {
         Object[] stall = PENDING_STALL.get(); PENDING_STALL.remove();
         if (stall == null) stall = stallHooksOf(handler);
         Boundary b = new Boundary(handler, stall, true);
+        if (LOCK_DEBUG) WATCHED.add(b.lock);
         b.reportLost = PENDING_LOST.get() != null; PENDING_LOST.remove();
         boundaries.push(b);
         if (handler != null) b.prevForHandler = openByHandler.put(handler, b);
@@ -753,6 +798,7 @@ public final class TaskMachine {
         try {
             drainInbox(b);
             wakeParked(b, HandlerChainRegistry.state());
+            if (b.ready.isEmpty()) return EMPTY_FIBERS;
             out = b.ready.toArray();
             b.ready.clear();
             for (Object o : out) { Task t = (Task) o; if (!t.held) { t.held = true; b.held++; } }
@@ -771,6 +817,12 @@ public final class TaskMachine {
         if (t.owner != b) throw new MezzeGuestException("step: this fiber belongs to another scheduler");
         lock(b);
         try {
+            if (t.held) { t.held = false; b.held--; }   // stepped, whatever the answer: no scheduler holds it now
+            if (LOCK_DEBUG && (t.state != RUNNABLE || t.inStep) && (++EARLY % 200_000) == 0) {
+                System.err.println("[fiber-step] early return #" + EARLY + ": " + t + " id=" + t.id + " state=" + t.state + " inStep=" + t.inStep
+                    + " requeue=" + t.requeue + " carrier=" + (t.carrier != null) + " leaf=" + (t.leaf != null) + " | live=" + b.live + " held=" + b.held
+                    + " running=" + b.running + " ready=" + b.ready.size() + " parked=" + b.parked.size() + " body=" + b.body.state);
+            }
             switch (t.state) {
                 case RUNNING: return fiberStep("FiberBusy", null);
                 case DONE: return fiberStep("FiberDone", null);
@@ -778,7 +830,6 @@ public final class TaskMachine {
                 case PARKED: return fiberStep("FiberParked", null);
                 default: break;
             }
-            if (t.held) { t.held = false; b.held--; }
             if (t.inStep) { t.requeue = true; return fiberStep("FiberBusy", null); }   // woken before its last step finished: back in the ready set when it has
             b.ready.remove(t);                         // stepped before `take_ready` handed it over: it runs now
             t.inStep = true;
@@ -802,6 +853,7 @@ public final class TaskMachine {
 
     /** The fiber runs on a carrier while this thread waits for it to park or end. */
     private Object stepOnCarrier(Boundary b, Task t) {
+        if (LOCK_DEBUG) { WORKERS.add(Thread.currentThread()); if (t.carrier != null) WORKERS.add(t.carrier.thread); }
         t.stepper = Thread.currentThread();
         t.stepDone = false;
         give(t);
@@ -821,6 +873,44 @@ public final class TaskMachine {
     }
 
     /**
+     * The stdlib's FIFO scheduling loop, run natively: exactly `fiber::fifo` (take what is ready, step
+     * each in order, wait when nothing is) without a Mezze call per turn. A FASTER PATH UNDER THE SAME
+     * API — the Mezze loop stays the template (FifoCoop), and the CoopAsync scheduler suite runs
+     * under both. Several threads may run it over one boundary (ParallelFibers).
+     */
+    @TruffleBoundary
+    public Object fifoLoop() {
+        Boundary b = scheduling("fifo");
+        if (LOCK_DEBUG) WORKERS.add(Thread.currentThread());
+        ArrayDeque<Task> queue = new ArrayDeque<>();
+        long spins = 0;
+        while (true) {
+            lock(b);
+            try {
+                drainInbox(b);
+                wakeParked(b, HandlerChainRegistry.state());
+                Task r;
+                while ((r = b.ready.pollFirst()) != null) {
+                    if (!r.held) { r.held = true; b.held++; }
+                    queue.addLast(r);
+                }
+            } finally { unlock(b); }
+            Task t = queue.pollFirst();
+            if (LOCK_DEBUG && (++spins % 100_000) == 0) {
+                System.err.println("[fiber-fifo] " + Thread.currentThread() + " turn " + spins + ": next=" + (t == null ? "none" : t + " id=" + t.id + " state=" + t.state + " inStep=" + t.inStep + " requeue=" + t.requeue)
+                    + " | live=" + b.live + " held=" + b.held + " running=" + b.running + " ready=" + b.ready.size() + " parked=" + b.parked.size()
+                    + " body=" + b.body.state + " teardown=" + b.teardownRounds + " abandoning=" + b.abandoning);
+                for (Task pt : b.parked) System.err.println("     parked " + pt + " id=" + pt.id + " state=" + pt.state + " on " + describe(pt.parkedOn));
+            }
+            if (t != null) { step(t); continue; }
+            if (awaitReady(b)) {
+                if (LOCK_DEBUG) System.err.println("[fiber-fifo] " + Thread.currentThread() + " sees Finished: live=" + b.live + " held=" + b.held + " running=" + b.running + " body=" + b.body.state);
+                return MezzeRecord.empty();
+            }
+        }
+    }
+
+    /**
      * Nothing is ready: wait until something is (`Woke`), or report `Finished` once the body and
      * every fiber have ended. After the body ends, fibers still parked are cancelled
      * (`CancelScopeTeardown`, at most {@link #TEARDOWN_ROUNDS} times) so their cleanup runs when
@@ -828,21 +918,34 @@ public final class TaskMachine {
      */
     @TruffleBoundary
     public Object waitForReady() {
-        Boundary b = scheduling("wait_for_ready");
+        return awaitReady(scheduling("wait_for_ready")) ? noPayload("FiberFinished") : noPayload("FiberWoke");
+    }
+
+    /** {@link #waitForReady}'s answer as a boolean — true when everything has ended. The native loop
+     *  uses this, never an identity test on the cached variant (two threads may each make one). */
+    private boolean awaitReady(Boundary b) {
         HandlerChainRegistry.EffectState es = HandlerChainRegistry.state();
         Thread me = Thread.currentThread();
+        long idleSince = LOCK_DEBUG ? System.nanoTime() : 0;
         while (true) {
             long wait;
+            if (LOCK_DEBUG && System.nanoTime() - idleSince > 2_000_000_000L) {
+                idleSince = System.nanoTime();
+                System.err.println("[fiber-wait] " + me + " idle 2s: live=" + b.live + " held=" + b.held + " running=" + b.running
+                    + " parked=" + b.parked.size() + " ready=" + b.ready.size() + " inbox=" + b.inbox.size()
+                    + " signalled=" + b.signalled.size() + " body=" + b.body.state + " teardown=" + b.teardownRounds);
+                for (Task pt : b.parked) System.err.println("   parked " + pt + " state=" + pt.state + " on " + describe(pt.parkedOn) + " held=" + pt.held + " inStep=" + pt.inStep);
+            }
             lock(b);
             try {
                 drainInbox(b);
                 wakeParked(b, es);
-                if (!b.ready.isEmpty()) return fiberWait("FiberWoke");
+                if (!b.ready.isEmpty()) return false;
                 boolean bodyEnded = b.body.state == DONE || b.body.state == FAILED;
                 if (b.held > 0) {
                     // another scheduler thread holds fibers it has taken and will step: nothing to decide here
                 } else if (b.running == 0 && b.parked.isEmpty()) {
-                    if (b.live == 0) return fiberWait("FiberFinished");
+                    if (b.live == 0) return true;
                     throw new MezzeGuestException("the scheduler dropped " + b.live + " fiber(s): "
                         + (bodyEnded ? "" : "the perform's body included; ")
                         + "none is ready, running or parked, so nothing would ever run them again");
@@ -966,14 +1069,31 @@ public final class TaskMachine {
         return fiberStep("FiberParked", null);
     }
 
+    /** The payload-free results, made once: values are immutable, and a lookup of the tag by name
+     *  on every step was a hash-map read per scheduling turn (JFR, ParallelFibers spawn+await). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, Object> NO_PAYLOAD = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static Object fiberStep(String tag, Object err) {
+        if (err == null) return noPayload(tag);
         var registry = MezzeVariant.TagRegistry.getGlobal();
-        int t = registry.getOrCreateTag(tag);
-        if (err == null) return MezzeVariant.noPayload(registry, t);
-        return MezzeVariant.singlePayload(registry, t, MezzeRecord.fromFields(new String[]{"err"}, new Object[]{err}));
+        return MezzeVariant.singlePayload(registry, registry.getOrCreateTag(tag), MezzeRecord.fromFields(new String[]{"err"}, new Object[]{err}));
     }
 
-    private static Object fiberWait(String tag) {
+    private static Object fiberWait(String tag) { return noPayload(tag); }
+
+    private static volatile Object FIBER_PARKED, FIBER_DONE, FIBER_BUSY, FIBER_WOKE, FIBER_FINISHED;   // racy init makes equal twins: never compared by identity
+    private static Object noPayload(String tag) {
+        // The five tags this machine answers with, in plain static fields (no map read at all).
+        switch (tag) {
+            case "FiberParked": { Object v = FIBER_PARKED; if (v == null) FIBER_PARKED = v = makeNoPayload(tag); return v; }
+            case "FiberDone": { Object v = FIBER_DONE; if (v == null) FIBER_DONE = v = makeNoPayload(tag); return v; }
+            case "FiberBusy": { Object v = FIBER_BUSY; if (v == null) FIBER_BUSY = v = makeNoPayload(tag); return v; }
+            case "FiberWoke": { Object v = FIBER_WOKE; if (v == null) FIBER_WOKE = v = makeNoPayload(tag); return v; }
+            case "FiberFinished": { Object v = FIBER_FINISHED; if (v == null) FIBER_FINISHED = v = makeNoPayload(tag); return v; }
+            default: return NO_PAYLOAD.computeIfAbsent(tag, TaskMachine::makeNoPayload);
+        }
+    }
+    private static Object makeNoPayload(String tag) {
         var registry = MezzeVariant.TagRegistry.getGlobal();
         return MezzeVariant.noPayload(registry, registry.getOrCreateTag(tag));
     }
@@ -992,6 +1112,7 @@ public final class TaskMachine {
             c = t.owner.userland ? userlandIdle.pollFirst() : idle.pollFirst();
             if (c == null) { if (env == null) env = com.mezze.interpreter.runtime.MezzeContext.get(null).getEnv(); c = new Carrier(env); c.thread.start(); }
             t.carrier = c;
+            if (LOCK_DEBUG) WORKERS.add(c.thread);
             t.turn = TURN_TASK;
             c.assigned = t;
             LockSupport.unpark(c.thread);

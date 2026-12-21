@@ -105,13 +105,17 @@ impl Async for FifoCoop where {
       ParkCancelled { reason } -> False,
 }
 
+## `fifo`, run natively: the same loop with no Mezze call per turn. A faster path under the same
+## API, used by `ParallelFibers`; the CoopAsync scheduler suite runs under both.
+pub let fifo_native: {} -> {} <Async> = {} -> __native_fiber_fifo_loop {}
+
 ## `workers` scheduler threads (this one and `workers - 1` started through `Threads`), each running
 ## the FIFO loop over the same fibers: fibers run in parallel, and a fiber another thread is
 ## stepping is `FiberBusy` to the rest.
 pub let fifo_workers: { workers: Int } -> {} <Async, Threads> = { workers } -> do
   let others = seq::map { xs = seq::range { start = 1, end = workers }, f = { x } ->
-    Threads.start { f = {} -> fifo { queue = deque::empty {} } } }
-  fifo { queue = deque::empty {} }
+    Threads.start { f = {} -> fifo_native {} } }
+  fifo_native {}
   seq::for_each { xs = others, f = { x } -> Threads.join { t = x } }
 
 ## Fibers on `workers` threads at once, the threads made by the `Threads` performer installed beside
