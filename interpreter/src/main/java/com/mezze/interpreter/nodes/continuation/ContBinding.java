@@ -90,6 +90,49 @@ public final class ContBinding {
         return target;
     }
 
+    /**
+     * `deadline_after { ms }`: a predicate that holds once the monotonic clock passes a point fixed
+     * when it was made. Closure values: [Long nanos]. The task machine recognises the shared call
+     * target and puts a park that waits on it in its deadline heap, so the timeout wakes the task
+     * on time instead of being polled; anyone else just calls it.
+     */
+    public static MezzeFunction deadlineAfterMillis(long ms) {
+        long at = System.nanoTime() + Math.max(0L, ms) * 1_000_000L;
+        return new MezzeFunction(deadlineTarget(), "deadline", new Object[]{at});
+    }
+
+    /** The monotonic nanos a deadline predicate holds from, or 0 for any other predicate. */
+    public static long deadlineOf(Object predicate) {
+        if (predicate instanceof MezzeFunction f && f.getCallTarget() == MezzeLanguage.get(null).deadlineTarget) {
+            return (Long) f.getClosureValues()[0];
+        }
+        return 0L;
+    }
+
+    private static RootCallTarget deadlineTarget() {
+        MezzeLanguage language = MezzeLanguage.get(null);
+        RootCallTarget cached = language.deadlineTarget;
+        if (cached != null) return cached;
+        return buildDeadline(language);
+    }
+
+    @TruffleBoundary
+    private static synchronized RootCallTarget buildDeadline(MezzeLanguage language) {
+        if (language.deadlineTarget != null) return language.deadlineTarget;
+        FrameDescriptor fd = FrameDescriptor.newBuilder().build();
+        MezzeNode body = new MezzeNode() {
+            @Override public Object execute(VirtualFrame frame) {
+                return nowNanos() - (Long) frame.getArguments()[0] >= 0;   // [nanos, argRecord]
+            }
+        };
+        RootCallTarget target = new MezzeRootNode(language, fd, body, "deadline", 1, 1, new int[0]).getCallTarget();
+        language.deadlineTarget = target;
+        return target;
+    }
+
+    @TruffleBoundary
+    private static long nowNanos() { return System.nanoTime(); }
+
     public static Object contRecord() {
         MezzeLanguage language = MezzeLanguage.get(null);
         Object cached = language.contRecord;

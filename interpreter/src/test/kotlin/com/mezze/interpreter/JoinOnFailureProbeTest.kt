@@ -43,7 +43,7 @@ class JoinOnFailureProbeTest {
               }
               1
 
-            perform LoomAsync in main {}
+            perform SystemTime, LoomAsync in main {}
         """
         assertEquals(1L, eval(source))
     }

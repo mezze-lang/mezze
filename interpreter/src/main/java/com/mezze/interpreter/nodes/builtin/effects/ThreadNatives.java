@@ -35,24 +35,35 @@ public final class ThreadNatives {
     public static Object start(MezzeRecord args) {
         if (!(args.getField("f") instanceof MezzeFunction f)) throw new MezzeGuestException("Threads.start: `f` must be a function");
         boolean virtual = Boolean.TRUE.equals(args.getField("virtual"));
-        HandlerChainEntry[] chain = HandlerChainRegistry.snapshotHandlerChainEntries();
-        Object scope = HandlerChainRegistry.lookupScopeVar();
-        Object scheduler = TaskMachine.currentScheduling();
-        TruffleContext context = MezzeContext.get(null).getEnv().getContext();
         Object[] cv = f.getClosureValues();
         Object[] full = new Object[cv.length + 1];
         System.arraycopy(cv, 0, full, 0, cv.length);
         full[cv.length] = MezzeRecord.empty();
         var target = f.getCallTarget();
+        return startHere(() -> IndirectCallNode.getUncached().call(target, full), virtual);
+    }
+
+    /** Start a thread that runs {@code work} under the handlers, scope and userland scheduler in force
+     *  HERE, inside the context it enters itself. */
+    @TruffleBoundary
+    public static MezzeThread startHere(Runnable work, boolean virtual) {
+        return startWith(work, virtual, HandlerChainRegistry.snapshotHandlerChainEntries(),
+            HandlerChainRegistry.lookupScopeVar(), TaskMachine.currentScheduling());
+    }
+
+    /** Start a thread that runs {@code work} under the given handlers, scope and userland scheduler. */
+    @TruffleBoundary
+    public static MezzeThread startWith(Runnable work, boolean virtual, HandlerChainEntry[] chain, Object scope, Object scheduler) {
+        TruffleContext context = MezzeContext.get(null).getEnv().getContext();
         MezzeThread handle = new MezzeThread();
         Runnable body = () -> {
             Object prevContext = context.enter(null);
             boolean installed = false;
             try {
                 if (scope != null) HandlerChainRegistry.restoreScopeVar(scope);
-                if (chain.length > 0) { HandlerChainRegistry.installHandlerChainEntries(chain); installed = true; }
+                if (chain != null && chain.length > 0) { HandlerChainRegistry.installHandlerChainEntries(chain); installed = true; }
                 if (scheduler != null) TaskMachine.installScheduling(scheduler);
-                IndirectCallNode.getUncached().call(target, full);
+                work.run();
             } catch (Throwable t) {
                 handle.failure = t;
             } finally {
@@ -69,6 +80,11 @@ public final class ThreadNatives {
     @TruffleBoundary
     public static Object join(MezzeRecord args) {
         if (!(args.getField("t") instanceof MezzeThread h)) throw new MezzeGuestException("Threads.join: expected a Thread, got " + args.getField("t"));
+        return joinThread(h);
+    }
+
+    @TruffleBoundary
+    public static Object joinThread(MezzeThread h) {
         boolean interrupted = false;
         while (true) {
             try { h.thread.join(); break; }

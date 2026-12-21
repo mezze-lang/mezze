@@ -62,6 +62,9 @@ class StressScalingTest {
     private fun linear(what: String, n: Int, gen: (Int) -> String, steps: Boolean = true) {
         assertTimeoutPreemptively(Duration.ofSeconds(300)) {
             work(gen(n)) // the classes loaded, the stdlib read: what the first check alone pays
+            // Every identifier of every size interned: the lexer's name table is process-wide, and the
+            // size that happens to cross its resize threshold would otherwise pay for doubling it.
+            MezzeParser().parseParsedModule(gen(8 * n), "warm.mz")
             val sizes = listOf(n, 2 * n, 4 * n, 8 * n)
             val ws = sizes.map { work(gen(it)) }
             fun check(name: String, xs: List<Long>) {

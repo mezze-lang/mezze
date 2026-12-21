@@ -120,7 +120,9 @@ pub let fifo_workers: { workers: Int } -> {} <Async, Threads> = { workers } -> d
 
 ## Fibers on `workers` threads at once, the threads made by the `Threads` performer installed beside
 ## it: `perform VirtualThreads, ParallelFibers { workers = 4 } in …`. A spawn is a fiber, not a new
-## thread, so a million tasks cost memory, not threads.
+## thread, so a million tasks cost memory, not threads. `workers` bounds the fibers RUNNING Mezze code:
+## a fiber blocked in a call that holds its thread (a pinned native, `blocking`, a host wait) keeps
+## that thread and hands its worker slot to a new thread, Go-style, so the others keep running.
 impl Async for ParallelFibers { workers: Int } where {
   run_body = { body } -> run_fibers { body = body, schedule = {} -> fifo_workers { workers = workers } },
   spawn = { f } -> new_fiber { f = f },

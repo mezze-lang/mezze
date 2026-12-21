@@ -2585,9 +2585,10 @@ public final class BytecodeCompiler {
             // A park inside this native's callback cannot yield through the native's Java frames:
             // pin the thread for the call, so such a park blocks its carrier instead.
             b.beginBlock();
-            // Stepped in place by a userland scheduler, the fiber moves to a carrier first: a park
-            // under the pin blocks the thread, and the scheduler's must stay free.
-            emitWithSuspendPropagation(b::emitMigrateIfInline, b);
+            // Stepped in place by a userland scheduler's native loop, the fiber keeps this thread and
+            // the loop moves to a new one (TaskMachine.handOffScheduler): a park under the pin blocks
+            // the thread, and the scheduler must keep running. Nothing yields here.
+            b.emitMigrateIfInline();
             BytecodeLocal slot = b.createLocal();
             b.emitPinNative(1);
             b.beginTryFinally(() -> b.emitPinNative(-1));
@@ -2623,6 +2624,36 @@ public final class BytecodeCompiler {
         else if (call instanceof CallNativeIR cn) { args.add(cn.getArg()); args.addAll(cn.getArgs()); }
         else return true;
         for (NodeIR a : args) if (argMaySuspend(a)) return true;
+        return false;
+    }
+
+    /** Whether any lambda a fused chain runs (in its source, stages or sink) may suspend. The
+     *  stages and the sink hold their lambdas as plain fields (the IR walker leaves them alone, so
+     *  the chain keeps its exact lambda types); every NodeIR-typed field of each is judged. */
+    private boolean chainLambdasMaySuspend(FusedChainIR chain) {
+        boolean[] any = {false};
+        com.mezze.language.truffleir.IRWalkKt.forEachChildIR(chain, child -> {
+            if (!any[0] && argMaySuspend(child)) any[0] = true;
+            return kotlin.Unit.INSTANCE;
+        });
+        if (any[0]) return true;
+        for (Object stage : chain.getStages()) if (partMaySuspend(stage)) return true;
+        return partMaySuspend(chain.getSink());
+    }
+
+    private boolean partMaySuspend(Object part) {
+        if (part == null) return false;
+        for (Class<?> c = part.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || !NodeIR.class.isAssignableFrom(f.getType())) continue;
+                try {
+                    f.setAccessible(true);
+                    if (argMaySuspend((NodeIR) f.get(part))) return true;
+                } catch (ReflectiveOperationException | RuntimeException e) {
+                    return true;   // cannot tell: assume it may, which only costs the fused fast path
+                }
+            }
+        }
         return false;
     }
 
@@ -3062,7 +3093,10 @@ public final class BytecodeCompiler {
             // BDSL suspension: the fused loop calls its callbacks from a Java op, where a park cannot
             // yield; a chain whose callbacks may suspend runs as its original native call instead,
             // which pins the thread for the call (see emitNode).
-            boolean suspendingChain = BDSL_PARK && chain.getFallback() != null && chainCallbacksMaySuspend(chain.getFallback());
+            // The chain's OWN lambdas count too, not just the fallback's: the canonicalizer fuses
+            // across `let`s, so a fold's fallback can be pure while a fused `map` stage awaits.
+            boolean suspendingChain = BDSL_PARK && chain.getFallback() != null
+                && (chainCallbacksMaySuspend(chain.getFallback()) || chainLambdasMaySuspend(chain));
             if (!suspendingChain && emitCanonicalIterChain(chain, b, argCount, localMap)) return;
             // The emitter can't handle this chain (complex fold body,
             // un-classifiable predicate, etc.). Fall back to the original
@@ -10625,7 +10659,9 @@ public final class BytecodeCompiler {
         // wildcard/record shape never reaches this branch (its emit
         // recurses without calling here); the refutable shapes do.
         if (idx >= cases.size()) {
-            b.emitNonExhaustiveMatch();
+            b.beginNonExhaustiveMatch();
+            b.emitLoadLocal(scrutineeLocal);
+            b.endNonExhaustiveMatch();
             return;
         }
         CaseIR c = cases.get(idx);

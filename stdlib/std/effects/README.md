@@ -80,7 +80,8 @@ The effect has five operations; a scheduler implements them.
 
 | Performer | Notes |
 |-----------|-------|
-| `LoomAsync`, `LoomAsyncWith { max_concurrent, on_lost_failure }` | a virtual thread per task (the usual choice) |
+| `LoomAsync`, `LoomAsyncWith { max_concurrent, on_lost_failure }` | the usual choice: tasks are fibers on one virtual-thread worker per CPU core (`ParallelFibers` underneath); `max_concurrent` caps how many tasks are in flight at once |
+| `ParallelFibers { workers }` (`std::effects::async::fiber`, with a `Threads` performer) | fibers on `workers` threads; a fiber blocked in a thread-holding call hands its slot on (Go-style) |
 | `OSThreadAsync`, `OSThreadAsyncWith { pool_size, on_lost_failure }` | a platform thread per task, for CPU-bound parallel work |
 | `CoopAsync`, `CoopAsyncWith { on_stall, on_lost_failure }` | every task on one thread in a repeatable order; needs a `Time` performer |
 | `FifoCoop` (`std::effects::async::fiber`) | `CoopAsync`'s behaviour with its scheduling loop written in Mezze: the template for your own |
@@ -90,7 +91,7 @@ Any `impl Async for …` is a scheduler too. To choose the ORDER tasks run in, w
 
 | Piece | Notes |
 |-------|-------|
-| `run_body = { body } -> …` | impl-only performer field: the performer takes over its perform's body (`LoomAsync` runs it on a virtual thread) |
+| `run_body = { body } -> …` | impl-only performer field: the performer takes over its perform's body (`LoomAsync` runs it as the first fiber on a virtual thread) |
 | `run_fibers { body, schedule }` | the body becomes the first fiber; `schedule`, a Mezze loop, runs them all |
 | `new_fiber { f }` | a scheduler's `spawn`: the new fiber reaches `take_ready`, the caller gets its `Promise` |
 | `take_ready {}` | fibers spawned or woken since the last call (woken in O(1), never polled) |

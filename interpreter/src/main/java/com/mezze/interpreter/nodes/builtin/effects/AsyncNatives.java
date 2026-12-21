@@ -1045,16 +1045,20 @@ public final class AsyncNatives {
         HandlerChainEntry[] chain = HandlerChainRegistry.snapshotHandlerChainEntries();
         Object scope = HandlerChainRegistry.lookupScopeVar();
         Object[] out = new Object[1];
+        Object[] lost = new Object[1];
         Throwable[] thrown = new Throwable[1];
+        Object[] pending = com.mezze.interpreter.nodes.continuation.TaskMachine.takePendingRequests();
         Thread body = MezzeContext.get(node).getEnv().newTruffleThreadBuilder(() -> {
             boolean installed = false;
             try {
+                com.mezze.interpreter.nodes.continuation.TaskMachine.installPendingRequests(pending);
                 if (scope != null) HandlerChainRegistry.restoreScopeVar(scope);
                 if (chain.length > 0) { HandlerChainRegistry.installHandlerChainEntries(chain); installed = true; }
                 out[0] = IndirectCallNode.getUncached().call(target, full);
             } catch (Throwable t) {
                 thrown[0] = t;
             } finally {
+                lost[0] = com.mezze.interpreter.nodes.continuation.TaskMachine.takeLostRaw();
                 if (installed) HandlerChainRegistry.clearHandlerChain();
             }
         }).virtual(true).build();
@@ -1065,6 +1069,7 @@ public final class AsyncNatives {
             catch (InterruptedException e) { interrupted = true; body.interrupt(); }
         }
         if (interrupted) Thread.currentThread().interrupt();
+        com.mezze.interpreter.nodes.continuation.TaskMachine.putLostRaw(lost[0]);
         // An operation whose handler aborts cannot unwind frames on another thread: the body hands
         // it back, and it is performed again HERE, where the perform blocks it ends really are —
         // as `await` does for a Loom task (dispatchUnhandledOp).

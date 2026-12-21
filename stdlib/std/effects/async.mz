@@ -419,8 +419,6 @@ effect Async where {
 
 # The host's record of a perform block's tasks: what `initialize_scope` opens and `finalize_scope` cancels and/or waits on.
 newtype PromiseTracker = __NativePromiseTracker
-let async_init_scope: {} -> PromiseTracker = {} -> __native_async_init_scope {}
-let async_finalize_scope: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope { tracker = tracker }
 let async_init_scope_os: {} -> PromiseTracker = {} -> __native_async_init_scope_os {}
 let async_finalize_scope_os: { tracker: PromiseTracker } -> {} = { tracker } -> __native_async_finalize_scope_os { tracker = tracker }
 # Finish the block's tasks (`cancel`: cancel then wait; otherwise wait) and answer how each task that
@@ -442,23 +440,55 @@ let report_lost: { lost: [AsyncError], to: Option ({ err: AsyncError } -> {} <..
         f { err = x }
         report_lost { lost = rest, to = to }
 
-# initialize_scope / finalize_scope bracket the perform block: they track its tasks.
-## A virtual thread per task: millions of cheap tasks. The usual choice.
+# A LoomAsync task cancelled while it waits stops there (as a virtual thread's interrupt did): the
+# wait does not return, and the task's promise reads `AsyncCancelled`.
+let cancelled_while_waiting: { reason: CancelReason } -> 'a = { reason } -> __native_cancelled_while_waiting { reason = reason }
+
+## A predicate that holds once `ms` milliseconds have passed, counted from now. Wait on it beside
+## another predicate for a timeout: the task machine wakes the task when it holds, without polling.
+pub let deadline_after: { ms: Int } -> ({} -> Bool) = { ms } -> __native_deadline_after { ms = ms }
+
+# LoomAsync's scheduler: the FIFO fiber loop on one virtual thread per JVM scheduler thread.
+# (Inline, not a top-level `{} -> …`: reading one of those runs it.)
+let loom_run: { body: {} -> 'a <...> } -> 'a <Async, ...> = { body } ->
+  run_on_virtual_thread { f = {} -> fibers_here { body = body, schedule = {} -> fifo_workers_here { workers = 0 } } }
+let fibers_here: { body: {} -> 'a <...>, schedule: {} -> {} <...> } -> 'a <Async, ...> = { body, schedule } ->
+  __native_fiber_run { body = body, schedule = schedule }
+let fifo_workers_here: { workers: Int } -> {} <Async> = { workers } -> __native_fiber_fifo_workers { workers = workers }
+let new_limit: { permits: Int } -> LoomLimit = { permits } -> __native_semaphore_new { permits = permits }
+
+# A task that runs only while it holds one of the block's permits (`max_concurrent`).
+let with_permit: { sem: Option LoomLimit, f: {} -> 'a <...> } -> 'a <...> = { sem, f } -> match sem is
+  None -> f {}
+  Some { val } -> __native_semaphore_with_permit { sem = val, f = f }
+newtype LoomLimit = __NativeSemaphore
+
+## Tasks on virtual threads: millions of cheap tasks, running in parallel. The usual choice.
+## Each task is a fiber, run by one virtual thread per core (as many as the JVM runs virtual
+## threads on), so a spawn costs memory and no thread, and a task that waits holds none.
+## A call that holds its thread (a socket, a driver) steps off its worker with `blocking`;
+## the stdlib's I/O performers already do this.
 ## At the end of the block, tasks still running are cancelled and waited for; one in a
 ## long computation with no wait in it is waited for until it ends.
-## `LoomAsync`'s body runs on a virtual thread too, not on the OS thread that reached the
-## perform: an `await` inside it is then a JVM switch between virtual threads, not an OS park.
 let run_on_virtual_thread: { f: {} -> 'a <...> } -> 'a <...> = { f } -> __native_run_on_virtual_thread { f = f }
 
 impl Async for LoomAsync where {
-  run_body = { body } -> run_on_virtual_thread { f = body },
-  initialize_scope = {} -> async_init_scope {},
-  finalize_scope = {} -> async_finalize_scope { tracker = scope },
-  spawn = { f } -> __native_async_spawn_tracked { f = f, max_concurrent = 0, tracker = scope },
-  await = { p } -> __native_promise_await_result { p = p },
+  run_body = { body } -> loom_run { body = body },
+  spawn = { f } -> spawn_task { f = f },
+  await = { p } -> match inspect { p = p } is
+    PromiseCompleted { val } -> Ok { val = val }
+    PromiseFailed { err } -> Err { error = err }
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+      ParkReady { which } -> settled_result { p = p }
+      ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> __native_async_park_until { predicate = predicate },
-  park_until = { predicate, ms } -> __native_async_park_until_deadline { predicate = predicate, ms = ms },
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+    ParkReady { which } -> {}
+    ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
+  park_until = { predicate, ms } ->
+    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] }, set = WaitDefault } is
+      ParkReady { which } -> which == 0
+      ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
 }
 
 ## `LoomAsync` running at most `max_concurrent` tasks at once (0 means no limit).
@@ -468,19 +498,27 @@ impl Async for LoomAsync where {
 ##   perform Console, LoomAsyncWith { max_concurrent = 0,
 ##     on_lost_failure = Some { val = { err } -> println { msg = "a task failed unseen: $(err.to_dbg {})" } } } in …
 impl Async for LoomAsyncWith { max_concurrent: Int, on_lost_failure: Option ({ err: AsyncError } -> {} <...>) } where {
-  run_body = { body } -> run_on_virtual_thread { f = body },
-  initialize_scope = {} -> async_init_scope {},
-  finalize_scope = {} -> report_lost { lost = async_finalize_scope_lost { tracker = scope, cancel = True }, to = on_lost_failure },
-  spawn = { f } ->
-    __native_async_spawn_tracked {
-      f = f,
-      max_concurrent = max_concurrent,
-      tracker = scope,
-    },
-  await = { p } -> __native_promise_await_result { p = p },
+  initialize_scope = {} -> do
+    __native_coop_request_lost { on_lost_failure = on_lost_failure }
+    let limit: Option LoomLimit = if max_concurrent > 0 then Some { val = new_limit { permits = max_concurrent } } else None
+    limit,
+  finalize_scope = {} -> report_lost { lost = coop_take_lost {}, to = on_lost_failure },
+  run_body = { body } -> loom_run { body = body },
+  spawn = { f } -> spawn_task { f = {} -> with_permit { sem = scope, f = f } },
+  await = { p } -> match inspect { p = p } is
+    PromiseCompleted { val } -> Ok { val = val }
+    PromiseFailed { err } -> Err { error = err }
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+      ParkReady { which } -> settled_result { p = p }
+      ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> __native_async_park_until { predicate = predicate },
-  park_until = { predicate, ms } -> __native_async_park_until_deadline { predicate = predicate, ms = ms },
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+    ParkReady { which } -> {}
+    ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
+  park_until = { predicate, ms } ->
+    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] }, set = WaitDefault } is
+      ParkReady { which } -> which == 0
+      ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
 }
 
 ## A platform thread per task: CPU-bound work running in parallel.

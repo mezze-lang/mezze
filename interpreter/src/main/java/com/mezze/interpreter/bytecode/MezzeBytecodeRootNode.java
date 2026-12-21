@@ -5537,9 +5537,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         @TruffleBoundary
         @InliningCutoff
-        public static Object doThrow() {
+        public static Object doThrow(Object scrutinee) {
+            String what = scrutinee == null ? "null" : scrutinee.getClass().getSimpleName()
+                + (scrutinee instanceof com.mezze.interpreter.values.MezzeVariant v ? " " + v.getConstructorName() : "");
             throw new RuntimeException("Non-exhaustive match: no variant tag matched — "
-                    + "typechecker exhaustiveness guarantee violated");
+                    + "typechecker exhaustiveness guarantee violated (the value was a " + what + ")");
         }
     }
 
@@ -7088,16 +7090,17 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
-    /** Before a pinning native call: a fiber stepped IN PLACE by a userland scheduler yields
-     *  {@code TaskMachine.MIGRATE}, and `step` resumes it on a carrier, where the native may block
-     *  its thread. Anywhere else, nothing. */
+    /** Before a pinning native call: a fiber stepped IN PLACE by a userland scheduler's native loop
+     *  keeps this thread for the call, and the loop continues on a new one
+     *  ({@code TaskMachine.handOffScheduler}). Anywhere else, nothing. Never a suspension. */
     @Operation
     public static final class MigrateIfInline {
         @Specialization
         public static Object doCheck() {
-            return com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.mustMigrate()
-                ? com.mezze.interpreter.nodes.continuation.TaskMachine.MIGRATE
-                : MezzeRecord.empty();
+            if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.mustMigrate()) {
+                com.mezze.interpreter.nodes.continuation.TaskMachine.handOffScheduler();
+            }
+            return MezzeRecord.empty();
         }
     }
 

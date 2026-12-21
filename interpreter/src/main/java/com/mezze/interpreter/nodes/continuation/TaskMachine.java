@@ -119,6 +119,17 @@ public final class TaskMachine {
         Carrier carrier;
         /** Stepped in place, it reached a pinning call and yielded {@link #MIGRATE}: `step` resumes it on a carrier. */
         boolean migrating;
+        /** Stepped in place, it reached a pinning call and kept the thread while the scheduler's loop
+         *  moved to a new one ({@link #handOffScheduler}): it may block here until its step ends. */
+        boolean handedOff;
+        /** Handed off and waiting on its own thread (a host-level wait): parked like any task, but its
+         *  outcome goes to this thread, not to the ready set. */
+        volatile Thread blockedThread;
+        volatile Object blockedDeliver;
+        /** A cancel that arrived while it was not parked (not started yet, running, between waits):
+         *  its next wait ends at once with it, as a thread's interrupt flag does for a thread per task.
+         *  Written and taken under the boundary lock. */
+        Object pendingCancel;
         /** The handlers it pushed itself, taken off the thread when it suspended (detachTaskPushes). */
         Object[] pushes;
         /** Userland: the thread waiting in `step` for this fiber's carrier, and whether it has handed back. */
@@ -244,6 +255,12 @@ public final class TaskMachine {
         /** Userland: several scheduler threads may step this boundary's fibers (`Threads`), so its
          *  bookkeeping is taken under this lock. The Java machine's boundaries are one-baton and never lock. */
         final OwnedLock lock = new OwnedLock();
+        /** Userland native loop: threads in the loop beyond those it should have (a thread that handed the
+         *  loop off came back to it); a loop thread that may retire, retires. */
+        int surplus;
+        /** Loop threads started by hand-offs, joined (or abandoned to `Finished`) at the end. */
+        final java.util.List<com.mezze.interpreter.nodes.builtin.effects.ThreadNatives.MezzeThread> extraLoops =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         /** Userland: scheduler threads idle in `wait_for_ready`, woken when a fiber becomes ready. */
         final java.util.Set<Thread> idlers = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Boundary(MezzeRecord handler, Object[] stall) { this(handler, stall, false); }
@@ -407,6 +424,16 @@ public final class TaskMachine {
     /** True on a thread that is a carrier running one of the machine's tasks. */
     public static boolean onCarrier() { return currentTask() != null; }
 
+    /** Who holds a lock taken here: the running machine task (it may resume on another thread), else the thread. */
+    public static Object currentTaskOrThread() {
+        Task w = WAKING.get();
+        if (w != null) return w.foreign != null ? w.foreign.thread : w;
+        Task t = currentTask();
+        return t != null ? t : Thread.currentThread();
+    }
+    /** The parked task whose wait is being re-checked on this thread (see tryWake). */
+    private static final ThreadLocal<Task> WAKING = new ThreadLocal<>();
+
     /**
      * A Java-level wait by code running ON A CARRIER — a Loom-style promise await, a sleep, a
      * backoff loop — must not block the thread: it holds the baton, and every other task of the
@@ -418,7 +445,7 @@ public final class TaskMachine {
     public static void javaWait(java.util.function.BooleanSupplier ready) {
         Task t = currentTask();
         if (t == null) throw new IllegalStateException("javaWait off a carrier");
-        while (!ready.getAsBoolean()) t.machine.park(new ParkRequest(ready, null));
+        while (!ready.getAsBoolean()) cancelledHostWait(t.machine.park(new ParkRequest(ready, null)));
     }
 
     /** A host-level await of a promise on a carrier: the task parks on the PROMISE, so an idle
@@ -426,7 +453,30 @@ public final class TaskMachine {
     public static void awaitPromiseOnCarrier(MezzePromise p) {
         Task t = currentTask();
         if (t == null) throw new IllegalStateException("awaitPromiseOnCarrier off a carrier");
-        while (!p.isDone()) t.machine.park(new ParkRequest(p, null));
+        while (!p.isDone()) cancelledHostWait(t.machine.park(new ParkRequest(p, null)));
+    }
+
+    /** The task stopped because it was cancelled while it waited: carries why, so its promise settles
+     *  as CANCELLED (what `await` reads as `AsyncCancelled`), not as a failure. */
+    public static final class TaskCancelled extends java.util.concurrent.CancellationException {
+        public final Object reason;
+        public TaskCancelled(Object reason) { super("cancelled while waiting"); this.reason = reason; }
+    }
+
+    /** A task ended by throwing: cancelled (its promise reads cancelled, nothing is lost) or failed. */
+    private static void settleFailed(Boundary b, MezzePromise p, Throwable failure) {
+        if (failure instanceof TaskCancelled tc) { p.cancel(tc.reason); return; }
+        p.fail(failure);
+        b.failedTasks.add(p);
+    }
+
+    /** A host-level wait (a lock, a latch, a promise) whose task was cancelled stops waiting, as the
+     *  thread-per-task path does on interrupt: re-parking would ignore the cancel, and scope teardown
+     *  would give up on the task after {@link #TEARDOWN_ROUNDS} rounds. */
+    private static void cancelledHostWait(Object outcome) {
+        if (outcome instanceof MezzeVariant v && v.getTag() == tagCancelled()) {
+            throw new TaskCancelled(v.getPayloadFieldByName("reason"));
+        }
     }
 
     /**
@@ -479,19 +529,29 @@ public final class TaskMachine {
     public static boolean waitOnQueue(WaitQueue q, java.util.function.BooleanSupplier test, long deadlineNanos) {
         Task t = currentTask();
         if (t == null) throw new IllegalStateException("waitOnQueue off a carrier");
-        while (!test.getAsBoolean()) {
+        if (test.getAsBoolean()) return true;
+        while (true) {
             if (deadlineNanos != 0 && System.nanoTime() - deadlineNanos >= 0) return false;
-            t.machine.park(new ParkRequest(new QueueWait(q, test, deadlineNanos), null));
+            QueueWait w = new QueueWait(q, test, deadlineNanos);
+            cancelledHostWait(t.machine.park(new ParkRequest(w, null)));
+            // The test may TAKE what it checks (a permit, the lock): once it held for the waker, it is
+            // ours. Testing again would take a second one, or fail and park with nothing left to wake it.
+            if (w.passed) return true;
         }
-        return true;
     }
 
     /** The request `waitOnQueue` parks on: registered with {@code queue}, woken by its signal or
      *  the deadline; {@code getAsBoolean} is the re-check. */
     static final class QueueWait implements java.util.function.BooleanSupplier {
         final WaitQueue queue; final java.util.function.BooleanSupplier test; final long at;
+        /** The test held once (and may have taken what it tested for): the wait is over. */
+        volatile boolean passed;
         QueueWait(WaitQueue queue, java.util.function.BooleanSupplier test, long at) { this.queue = queue; this.test = test; this.at = at; }
-        @Override public boolean getAsBoolean() { return test.getAsBoolean() || (at != 0 && System.nanoTime() - at >= 0); }
+        @Override public boolean getAsBoolean() {
+            if (passed) return true;
+            if (test.getAsBoolean()) { passed = true; return true; }
+            return at != 0 && System.nanoTime() - at >= 0;
+        }
     }
 
     /** A time-based host wait: the idle fallback parks only until the nearest deadline. */
@@ -519,7 +579,10 @@ public final class TaskMachine {
         if (b == null) return;
         lock(b);
         try {
-            if (t.state != PARKED) return;
+            if (t.state != PARKED) {
+                if (t.state != DONE && t.state != FAILED && t.pendingCancel == null) t.pendingCancel = reason;
+                return;
+            }
             removeParked(b, t);              // by index: a shift here corrupted every later index
             deliver(b, t, parkCancelled(reason));
         } finally { unlock(b); }
@@ -529,6 +592,14 @@ public final class TaskMachine {
     /** A parked task gets its outcome: the machine's own tasks become runnable and receive it on
      *  their next turn; a foreign parker receives it on its own thread at once. */
     private static void deliver(Boundary b, Task t, Object outcome) {
+        Thread blocked = t.blockedThread;
+        if (blocked != null) {                         // a handed-off fiber waiting on its own thread
+            t.state = RUNNING;
+            b.running++;                               // running again from this instant (every caller holds the lock)
+            t.blockedDeliver = outcome;
+            LockSupport.unpark(blocked);
+            return;
+        }
         if (t.foreign != null) {
             t.state = DONE;
             t.foreign.deliver = outcome;
@@ -568,6 +639,17 @@ public final class TaskMachine {
             if (b != null) return b;
         }
         return null;
+    }
+
+    /** The cancel that came while {@code t} was not parked, taken: its wait's outcome. */
+    private static Object takePendingCancel(Boundary b, Task t) {
+        if (t.pendingCancel == null) return null;      // racy read; the registration re-checks under the lock
+        lock(b);
+        try {
+            Object c = t.pendingCancel;
+            t.pendingCancel = null;
+            return c == null ? null : parkCancelled(c);
+        } finally { unlock(b); }
     }
 
     /** Cancellation of a machine promise, from the promise itself (no per-spawn hook object). */
@@ -878,7 +960,9 @@ public final class TaskMachine {
             b.running++;
         } finally { unlock(b); }
         try {
-            return FIBER_INLINE && t.carrier == null ? stepInline(b, t) : stepOnCarrier(b, t);
+            // In place only under the native loop, which can move to another thread when the fiber
+            // must keep this one (handOffScheduler); a scheduler written in Mezze cannot.
+            return FIBER_INLINE && t.carrier == null && IN_NATIVE_LOOP.get() == b ? stepInline(b, t) : stepOnCarrier(b, t);
         } finally {
             boolean wakeOne = false, finished = false;
             lock(b);
@@ -920,10 +1004,73 @@ public final class TaskMachine {
      * under both. Several threads may run it over one boundary (ParallelFibers).
      */
     @TruffleBoundary
-    public Object fifoLoop() {
+    public Object fifoLoop() { return fifoLoop(true); }
+
+    /** The native loop's thread, per boundary: steps fibers in place (see {@link #step}). */
+    private static final ThreadLocal<Boundary> IN_NATIVE_LOOP = new ThreadLocal<>();
+    /** This thread handed its loop off during the step it is finishing. */
+    private static final ThreadLocal<Boolean> HANDED_OFF = new ThreadLocal<>();
+    /** The native loop's own queue on this thread (fibers it took from the ready set). */
+    private static final ThreadLocal<ArrayDeque<Task>> LOOP_QUEUE = new ThreadLocal<>();
+
+    /**
+     * A fiber stepped in place reached a call that pins its thread (a native with a callback that may
+     * park, a blocking call): the FIBER keeps this thread for the rest of its step, and the scheduler's
+     * loop continues on a new one. Nothing yields, so no caller has to propagate anything. When this
+     * thread comes back to the loop there is one loop thread too many, and one that may retire does.
+     */
+    @TruffleBoundary
+    public static void handOffScheduler() {
+        Boundary b = IN_NATIVE_LOOP.get();
+        Task t = currentTask();
+        if (b == null || t == null || t.owner != b) return;
+        HandlerChainRegistry.EffectState es = HandlerChainRegistry.state();
+        es.inlineFiber = false;                        // once per step: this thread is the fiber's now
+        t.handedOff = true;
+        HANDED_OFF.set(Boolean.TRUE);
+        ArrayDeque<Task> mine = LOOP_QUEUE.get();      // what this loop took and has not run: back to the others
+        if (mine != null && !mine.isEmpty()) {
+            lock(b);
+            try { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } }
+            finally { unlock(b); }
+        }
+        TaskMachine m = t.machine;
+        b.extraLoops.add(com.mezze.interpreter.nodes.builtin.effects.ThreadNatives.startWith(() -> {
+            try { m.fifoLoop(false); }
+            catch (Throwable e) { if (b.failure == null) b.failure = e; wakeAll(b); }
+        }, true, b.body.chain, b.body.scope, b));
+    }
+
+    /** At the end of a native-loop scheduler: wait for the loop threads hand-offs started. */
+    @TruffleBoundary
+    public void joinExtraLoops() {
         Boundary b = scheduling("fifo");
+        java.util.List<com.mezze.interpreter.nodes.builtin.effects.ThreadNatives.MezzeThread> ts;
+        synchronized (b.extraLoops) { ts = new ArrayList<>(b.extraLoops); }
+        for (var th : ts) {
+            try { com.mezze.interpreter.nodes.builtin.effects.ThreadNatives.joinThread(th); } catch (Throwable ignored) { /* recorded in b.failure */ }
+        }
+    }
+
+    /** {@code anchor}: a thread whose caller waits for the loop to end (the `schedule` function's own,
+     *  one a `Threads` performer started); it never retires. */
+    @TruffleBoundary
+    public Object fifoLoop(boolean anchor) {
+        Boundary b = scheduling("fifo");
+        Boundary prevLoop = IN_NATIVE_LOOP.get();
+        IN_NATIVE_LOOP.set(b);
+        try { return fifoLoopIn(b, anchor); } finally { IN_NATIVE_LOOP.set(prevLoop); }
+    }
+
+    private Object fifoLoopIn(Boundary b, boolean anchor) {
         if (LOCK_DEBUG) WORKERS.add(Thread.currentThread());
         ArrayDeque<Task> queue = new ArrayDeque<>();
+        ArrayDeque<Task> prevQueue = LOOP_QUEUE.get();
+        LOOP_QUEUE.set(queue);
+        try { return fifoLoopRun(b, anchor, queue); } finally { LOOP_QUEUE.set(prevQueue); }
+    }
+
+    private Object fifoLoopRun(Boundary b, boolean anchor, ArrayDeque<Task> queue) {
         long spins = 0;
         while (true) {
             lock(b);
@@ -943,7 +1090,25 @@ public final class TaskMachine {
                     + " body=" + b.body.state + " teardown=" + b.teardownRounds + " abandoning=" + b.abandoning);
                 for (Task pt : b.parked) System.err.println("     parked " + pt + " id=" + pt.id + " state=" + pt.state + " on " + describe(pt.parkedOn));
             }
-            if (t != null) { step(t); continue; }
+            if (t != null) {
+                step(t);
+                if (HANDED_OFF.get() != null) {          // the loop has a new thread: one of us is now surplus
+                    HANDED_OFF.remove();
+                    lock(b);
+                    try { b.surplus++; } finally { unlock(b); }
+                }
+                if (!anchor && b.surplus > 0) {
+                    boolean retire = false;
+                    lock(b);
+                    try { if (b.surplus > 0) { b.surplus--; retire = true; } } finally { unlock(b); }
+                    if (retire) {
+                        for (Task q; (q = queue.pollFirst()) != null; ) { lock(b); try { if (q.held) { q.held = false; b.held--; } if (q.state == RUNNABLE && !b.ready.contains(q)) b.ready.addLast(q); } finally { unlock(b); } }
+                        wakeOne(b);
+                        return MezzeRecord.empty();
+                    }
+                }
+                continue;
+            }
             if (awaitReady(b)) {
                 if (LOCK_DEBUG) System.err.println("[fiber-fifo] " + Thread.currentThread() + " sees Finished: live=" + b.live + " held=" + b.held + " running=" + b.running + " body=" + b.body.state);
                 return MezzeRecord.empty();
@@ -1027,7 +1192,19 @@ public final class TaskMachine {
                 b.idler = me;
             } finally { unlock(b); }
             try {
-                if (b.inbox.isEmpty() && b.signalled.isEmpty()) LockSupport.parkNanos(this, wait);
+                if (b.inbox.isEmpty() && b.signalled.isEmpty()) {
+                    Task outer = currentTask();
+                    if (outer != null && outer.owner != b && outer.carrier != null && outer.carrier.truffleContext != null) {
+                        // This loop runs INSIDE a task of another scheduler (`perform LoomAsync` in a
+                        // CoopAsync task): park that task through its own machine, so its siblings take
+                        // their turns — one of them may be what a fiber here waits on.
+                        long until = System.nanoTime() + wait;
+                        outer.machine.park(new ParkRequest((java.util.function.BooleanSupplier) () ->
+                            !b.inbox.isEmpty() || !b.signalled.isEmpty() || !b.ready.isEmpty() || System.nanoTime() - until >= 0, null));
+                    } else {
+                        LockSupport.parkNanos(this, wait);
+                    }
+                }
             } finally {
                 b.idlers.remove(me);
                 if (b.idler == me) b.idler = null;
@@ -1090,6 +1267,7 @@ public final class TaskMachine {
             es.pins = prevPins;
             es.bdslHandleDepth = prevHandles;
             es.inlineFiber = prevInline;
+            t.handedOff = false;
             me.current = prevCurrent;
             HandlerChainRegistry.restoreScopeVar(es, prevScope);
             HandlerChainRegistry.restoreTaskChain(prev);
@@ -1101,7 +1279,7 @@ public final class TaskMachine {
             lock(b);
             try { b.live--; } finally { unlock(b); }
             if (t.promise != null) {
-                if (t.state == DONE) t.promise.complete(t.result); else { t.promise.fail(t.failure); b.failedTasks.add(t.promise); }
+                if (t.state == DONE) t.promise.complete(t.result); else settleFailed(b, t.promise, t.failure);
             } else if (t.state == FAILED && b.failure == null) {
                 b.failure = t.failure;
             }
@@ -1202,7 +1380,7 @@ public final class TaskMachine {
         if (suspended) {
             // parked (or re-queued by a yield) holding its continuation, not this thread
         } else if (t.promise != null) {
-            if (t.state == DONE) t.promise.complete(t.result); else { t.promise.fail(t.failure); b.failedTasks.add(t.promise); }
+            if (t.state == DONE) t.promise.complete(t.result); else settleFailed(b, t.promise, t.failure);
         } else if (t.state == FAILED && b.failure == null) {
             b.failure = t.failure;                     // the body's failure is the perform's, rethrown on the entry thread
         }
@@ -1274,9 +1452,10 @@ public final class TaskMachine {
             if (which >= 0) return parkReady(which);
             // (the child settled its promise, so this is unreachable; fall through to a real park)
         }
+        boolean yield = isYield(request);
+        if (!yield) { Object c = takePendingCancel(b, t); if (c != null) return c; }
         HandlerChainRegistry.EffectState es = t.carrier.es;
         if (t.carrier.truffleContext == null) return parkInPlace(t, request);   // a fiber stepped on its scheduler's thread
-        boolean yield = isYield(request);
         if (!yield && request.on instanceof MezzeVariant on0 && on0.getTag() == tagOnPredicates()) {
             // A predicate that already holds: nothing to wait for, return without a dispatch, the way
             // a thread-per-task performer's park does. (A promise wait is not re-checked here: the
@@ -1296,7 +1475,11 @@ public final class TaskMachine {
             try { t.state = RUNNABLE; b.ready.addLast(t); } finally { unlock(b); }
         } else {
             lock(b);
-            try { t.state = PARKED; addParked(b, t, request); } finally { unlock(b); }
+            try {
+                Object c = t.pendingCancel;            // a cancel that came after the check above, before PARKED
+                if (c != null) { t.pendingCancel = null; t.parkedOn = null; return parkCancelled(c); }
+                t.state = PARKED; addParked(b, t, request);
+            } finally { unlock(b); }
             // The event may have landed between the pre-check and the registration (a foreign thread
             // settling the promise, a signal on the queue): nobody will signal again, so look once more.
             int nowReady = readyIndex(request);
@@ -1339,19 +1522,46 @@ public final class TaskMachine {
      * sibling fiber could end would never end, and is reported instead of hanging.
      */
     private Object parkInPlace(Task t, ParkRequest request) {
-        if (request.on instanceof QueueWait || (request.on instanceof MezzePromise p && p.machineTask instanceof Task c && c.owner == t.owner)) {
-            throw new MezzeGuestException("a fiber stepped by a userland scheduler blocked in a native on something only another "
-                + "fiber of the same scheduler can release (" + describe(request) + "); this native must be marked as a "
-                + "suspension point (NATIVES_THAT_WAIT_ON_THE_MACHINE) — a bug in Mezze");
+        // A fiber stepped in place reached a wait under a pin (a host-level wait: a sleep, a lock, a
+        // latch, a promise, a park in a native's callback). The scheduler's loop moves to another
+        // thread, and the fiber waits on this one AS A PARKED TASK: wakeups, cancels, teardown and the
+        // deadlock verdict all see it; its outcome comes straight back here.
+        if (!t.handedOff) handOffScheduler();
+        Boundary b = t.owner;
+        t.parkedOn = request;
+        t.parkEpoch++;
+        t.signalled = false;
+        t.waitOn = false;
+        t.blockedDeliver = null;
+        t.blockedThread = Thread.currentThread();
+        lock(b);
+        try {
+            Object c = t.pendingCancel;                // a cancel that came before this wait
+            if (c != null) { t.pendingCancel = null; t.blockedThread = null; t.parkedOn = null; return parkCancelled(c); }
+            b.running--;                               // waiting, not running: a verdict may now be taken
+            t.state = PARKED;
+            addParked(b, t, request);
+            int now = readyIndex(request);             // the registration race, as in park()
+            if (now >= 0 && t.state == PARKED) { removeParked(b, t); deliver(b, t, parkReady(now)); }
+        } finally { unlock(b); }
+        wakeOne(b);                                    // the verdict may have changed
+        Object d;
+        try {
+            while ((d = t.blockedDeliver) == null) {
+                if (closing) throw new MachineClosed();
+                LockSupport.parkNanos(this, 1_000_000L);
+            }
+        } finally {
+            lock(b);
+            try {
+                if (t.state == PARKED) { removeParked(b, t); b.running++; t.state = RUNNING; }   // left without an outcome (closing)
+                t.blockedThread = null;
+            } finally { unlock(b); }
+            t.blockedDeliver = null;
+            t.parkedOn = null;
         }
-        long backoff = 20_000L;
-        int which;
-        while ((which = readyIndex(request)) < 0) {
-            if (closing) throw new MachineClosed();
-            LockSupport.parkNanos(this, backoff);
-            backoff = Math.min(backoff * 2, 1_000_000L);
-        }
-        return parkReady(which);
+        if (d == ABANDON) throw new BoundaryAbandoned();
+        return d;
     }
 
     /**
@@ -1428,7 +1638,7 @@ public final class TaskMachine {
             me.current = parent;
         }
         child.carrier = null;
-        if (child.state == DONE) child.promise.complete(child.result); else { child.promise.fail(child.failure); child.owner.failedTasks.add(child.promise); }
+        if (child.state == DONE) child.promise.complete(child.result); else settleFailed(child.owner, child.promise, child.failure);
     }
 
     /** Thrown through a parked carrier when its context is disposed, so the thread exits. */
@@ -1484,7 +1694,13 @@ public final class TaskMachine {
 
     /** Re-check one parked task; deliver and unindex it when its wait holds. */
     private boolean tryWake(Boundary b, Task t, HandlerChainRegistry.EffectState es) {
-        int which = needsChain(t.parkedOn) ? readyIndexUnderChain(t, es) : readyIndex(t.parkedOn);
+        // The parker's wait is re-checked HERE, on whatever thread runs this; a check that takes what
+        // it tests for (`try_lock`) takes it for the parker, so for its length the parker is "current".
+        Task prevWaking = WAKING.get();
+        WAKING.set(t);
+        int which;
+        try { which = needsChain(t.parkedOn) ? readyIndexUnderChain(t, es) : readyIndex(t.parkedOn); }
+        finally { if (prevWaking == null) WAKING.remove(); else WAKING.set(prevWaking); }
         if (which < 0) return false;
         removeParked(b, t);
         deliver(b, t, parkReady(which));
@@ -1540,6 +1756,15 @@ public final class TaskMachine {
         if (pr.on instanceof Deadline d) return d.at;
         if (pr.on instanceof PromiseOrDeadline pd) return pd.at;
         if (pr.on instanceof QueueWait qw) return qw.at;
+        if (pr.on instanceof MezzeVariant v && v.getTag() == tagOnPredicates()) {   // the soonest `deadline_after` among them
+            Object payload = v.getPayloadFieldByName("fs");
+            long at = 0;
+            for (int i = 0, n = seqSize(payload); i < n; i++) {
+                long d = ContBinding.deadlineOf(seqAt(payload, i));
+                if (d != 0 && (at == 0 || d - at < 0)) at = d;
+            }
+            return at;
+        }
         return 0;
     }
 
@@ -1601,7 +1826,7 @@ public final class TaskMachine {
         int n = seqSize(payload);
         for (int i = 0; i < n; i++) {
             Object f = seqAt(payload, i);
-            if (f != ContBinding.readyPredicate() && ContBinding.queueOf(f) == null) return true;
+            if (f != ContBinding.readyPredicate() && ContBinding.queueOf(f) == null && ContBinding.deadlineOf(f) == 0) return true;
         }
         return false;
     }
@@ -1730,6 +1955,28 @@ public final class TaskMachine {
 
     @TruffleBoundary
     public static void requestLostFailures() { PENDING_LOST.set(Boolean.TRUE); }
+
+    /** What a perform's `initialize_scope` asked of the boundary its body will open (a stall report,
+     *  lost failures), taken off this thread to hand to the thread the body runs on. */
+    @TruffleBoundary
+    public static Object[] takePendingRequests() {
+        Object[] r = { PENDING_STALL.get(), PENDING_LOST.get() };
+        PENDING_STALL.remove(); PENDING_LOST.remove();
+        return r;
+    }
+
+    @TruffleBoundary
+    public static void installPendingRequests(Object[] r) {
+        if (r[0] != null) PENDING_STALL.set((Object[]) r[0]);
+        if (r[1] != null) PENDING_LOST.set((Boolean) r[1]);
+    }
+
+    /** The lost failures the body's boundary left on ITS thread, moved to the perform's (`finalize_scope` reads them there). */
+    @TruffleBoundary
+    public static Object takeLostRaw() { Object l = LOST.get(); LOST.remove(); return l; }
+
+    @TruffleBoundary
+    public static void putLostRaw(Object l) { if (l != null) LOST.set(l); }
 
     /** The lost failures of the boundary that just finished on this thread (an empty list if none). */
     @TruffleBoundary
@@ -1928,7 +2175,7 @@ public final class TaskMachine {
         }
         child.carrier = null;
         if (!suspended) {
-            if (child.state == DONE) child.promise.complete(child.result); else { child.promise.fail(child.failure); child.owner.failedTasks.add(child.promise); }
+            if (child.state == DONE) child.promise.complete(child.result); else settleFailed(child.owner, child.promise, child.failure);
         }
         return suspended;
     }
@@ -2024,6 +2271,7 @@ public final class TaskMachine {
 
     private static final String[] WHICH = {"which"}, REASON = {"reason"};
     private static volatile int TAG_READY = -1, TAG_CANCELLED = -1, TAG_IMMEDIATELY = -1, TAG_ON_PROMISES = -1;
+    private static int tagCancelled() { int t = TAG_CANCELLED; if (t < 0) TAG_CANCELLED = t = MezzeVariant.TagRegistry.getGlobal().getOrCreateTag("ParkCancelled"); return t; }
     private static int tagImmediately() { int t = TAG_IMMEDIATELY; if (t < 0) TAG_IMMEDIATELY = t = MezzeVariant.TagRegistry.getGlobal().getOrCreateTag("Immediately"); return t; }
     private static volatile int TAG_ON_PREDICATES = -1;
     private static int tagOnPredicates() { int t = TAG_ON_PREDICATES; if (t < 0) TAG_ON_PREDICATES = t = MezzeVariant.TagRegistry.getGlobal().getOrCreateTag("OnPredicates"); return t; }

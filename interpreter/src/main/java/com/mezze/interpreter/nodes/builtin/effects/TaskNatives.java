@@ -51,6 +51,37 @@ public final class TaskNatives {
 
     @TruffleBoundary public static Object takeReady(MezzeRecord args) { return machine().takeReady(); }
     @TruffleBoundary public static Object fifoLoop(MezzeRecord args) { return machine().fifoLoop(); }
+
+    /**
+     * `LoomAsync`'s scheduler: the FIFO loop on `workers` virtual threads at once (this one and
+     * `workers - 1` started here), `0` meaning one per thread the JVM schedules virtual threads on.
+     * The same loop `ParallelFibers` runs, its threads made by the runtime instead of a `Threads`
+     * performer: LoomAsync IS virtual threads.
+     */
+    @TruffleBoundary
+    public static Object fifoWorkers(MezzeRecord args) {
+        long asked = (Long) args.getField("workers");
+        int n = asked > 0 ? (int) asked : defaultWorkers();
+        TaskMachine m = machine();
+        ThreadNatives.MezzeThread[] others = new ThreadNatives.MezzeThread[n - 1];
+        for (int i = 0; i < others.length; i++) others[i] = ThreadNatives.startHere(() -> m.fifoLoop(false), true);
+        Throwable first = null;
+        try { m.fifoLoop(true); } catch (Throwable t) { first = t; }
+        for (ThreadNatives.MezzeThread t : others) {
+            try { ThreadNatives.joinThread(t); } catch (Throwable e) { if (first == null) first = e; }
+        }
+        m.joinExtraLoops();
+        if (first != null) throw TaskNatives.<RuntimeException>rethrow(first);
+        return MezzeRecord.empty();
+    }
+
+    private static int defaultWorkers() {
+        String p = System.getProperty("jdk.virtualThreadScheduler.parallelism");
+        return Math.max(1, p != null ? Integer.parseInt(p) : Runtime.getRuntime().availableProcessors());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> T rethrow(Throwable t) throws T { throw (T) t; }
     @TruffleBoundary public static Object waitForReady(MezzeRecord args) { return machine().waitForReady(); }
 
 }

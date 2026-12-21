@@ -242,9 +242,10 @@ exceptions and early return are all handlers written this way.
 ## Your own scheduler
 
 `Async` is an effect like any other, so the scheduler that runs tasks is a
-handler too. Three ship with the standard library: `LoomAsync` (a virtual
-thread per task), `OSThreadAsync` (an OS thread per task) and `CoopAsync`
-(every task on one thread, taking turns in a repeatable order). A fourth,
+handler too. Three ship with the standard library: `LoomAsync` (tasks share
+one virtual thread per CPU core, the usual choice), `OSThreadAsync` (an OS
+thread per task) and `CoopAsync` (every task on one thread, taking turns in a
+repeatable order). A fourth,
 `FifoCoop`, behaves like `CoopAsync` but its scheduling loop is written in
 Mezze, as an example of writing your own.
 
@@ -296,7 +297,10 @@ A call that holds its thread, like a socket read, a database query or a
 subprocess, would hold the scheduler's thread with it. Wrap it in
 `blocking { f = {} -> … }` and the fiber steps off the scheduler for the call,
 so the others keep running. The standard library's socket, HTTP client,
-SQLite and stdin performers already do this.
+SQLite and stdin performers already do this. Under `LoomAsync` and
+`ParallelFibers` such a fiber keeps its thread and hands its scheduler slot to
+a fresh one, as Go does, so a worker count limits the tasks running Mezze
+code, not the ones waiting on the outside world.
 
 ## The row can be a variable
 

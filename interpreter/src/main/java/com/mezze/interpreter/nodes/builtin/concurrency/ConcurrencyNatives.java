@@ -751,13 +751,43 @@ public final class ConcurrencyNatives {
 
     public static Object stmQueue(MezzeRecord args) { return STM_WAIT_QUEUE; }
 
+    /**
+     * A reentrant lock held by a TASK, not a thread: a task that parks while holding it may resume on
+     * another thread (a fiber on another scheduler worker, a carrier after a migration) and must still
+     * be the one that unlocks. Off the task machine the holder is the thread, as before.
+     */
     public static class MezzeMutex {
         public final com.mezze.interpreter.nodes.continuation.WaitQueue waitQueue = new com.mezze.interpreter.nodes.continuation.WaitQueue();
-        private final ReentrantLock lock = new ReentrantLock();
-        public void lock() { lock.lock(); }
-        public void lockInterruptibly() throws InterruptedException { lock.lockInterruptibly(); }
-        public void unlock() { lock.unlock(); waitQueue.signal(); }
-        public boolean tryLock() { return lock.tryLock(); }
+        private final AtomicReference<Object> owner = new AtomicReference<>();
+        private int holds;                             // written only by the owner
+        private static Object me() { return com.mezze.interpreter.nodes.continuation.TaskMachine.currentTaskOrThread(); }
+        public boolean tryLock() {
+            Object m = me();
+            if (owner.get() == m) { holds++; return true; }
+            if (owner.compareAndSet(null, m)) { holds = 1; return true; }
+            return false;
+        }
+        public void lock() {
+            boolean interrupted = false;
+            while (true) {
+                try { lockInterruptibly(); break; } catch (InterruptedException e) { interrupted = true; }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+        public void lockInterruptibly() throws InterruptedException {
+            if (tryLock()) return;
+            synchronized (this) {
+                while (!tryLock()) wait();
+            }
+        }
+        public void unlock() {
+            if (owner.get() != me()) throw new IllegalMonitorStateException("this mutex is not held by the current task");
+            if (--holds > 0) return;
+            owner.set(null);
+            synchronized (this) { notifyAll(); }
+            waitQueue.signal();
+        }
+        public boolean isHeldByCurrentTask() { return owner.get() == me(); }
         @Override public String toString() { return "<mutex>"; }
     }
 
@@ -1739,9 +1769,10 @@ public final class ConcurrencyNatives {
         MezzeMutex mutex = getMutex(args, "mutex");
         MezzeFunction f = getFunction(args, "f");
         // Interruptibly so Async.cancel actually reaches tasks blocked
-        // on with_lock.
+        // on with_lock. A task on the machine parks instead of blocking its thread.
         try {
-            mutex.lockInterruptibly();
+            if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(mutex.waitQueue, mutex::tryLock, 0);
+            else mutex.lockInterruptibly();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new CancellationException("Mutex with_lock cancelled");
@@ -1756,7 +1787,7 @@ public final class ConcurrencyNatives {
     @TruffleBoundary
     public static boolean mutexIsHeldByCurrentThread(MezzeRecord args) {
         MezzeMutex mutex = getMutex(args, "mutex");
-        return mutex.lock.isHeldByCurrentThread();
+        return mutex.isHeldByCurrentTask();
     }
 
     // ==================== Additional Semaphore Functions ====================

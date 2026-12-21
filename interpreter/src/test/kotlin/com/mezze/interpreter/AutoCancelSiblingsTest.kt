@@ -95,6 +95,54 @@ class AutoCancelSiblingsTest {
         assertEquals(0L, eval(source))
     }
 
+    @Test
+    fun `a cancel sent before the task first waits ends that wait under LoomAsync`() {
+        // The cancel reaches `slow` before it has parked (it has not even started): the machine
+        // keeps it, as a thread's interrupt flag does, and `slow`'s first wait ends cancelled.
+        val source = """
+            use std::effects::async::{ Async, LoomAsync, sleep, cancel, await, CancelReason }
+            use std::effects::async::atom::{ atom, deref, reset }
+            use std::effects::time::{ Time, SystemTime }
+
+            perform SystemTime in perform LoomAsync in do
+              let counter = atom { val = 0 }
+              let slow = {} -> do
+                sleep { ms = 50 }
+                reset { atom = counter, val = 1 }
+                0
+              let p = Async.spawn { f = slow }
+              cancel { p = p, reason = CancelSiblingFailed { at = 0 } }
+              await { p = p }
+              sleep { ms = 150 }
+              deref { atom = counter }
+        """.trimIndent()
+        assertEquals(0L, eval(source))
+    }
+
+    @Test
+    fun `a cancel sent before the task first waits ends that wait under CoopAsync`() {
+        // The cancel reaches `slow` before it has parked (it has not even started): the machine
+        // keeps it, as a thread's interrupt flag does, and `slow`'s first wait ends cancelled.
+        val source = """
+            use std::effects::async::{ Async, CoopAsync, sleep, cancel, await, CancelReason }
+            use std::effects::async::atom::{ atom, deref, reset }
+            use std::effects::time::{ Time, SystemTime }
+
+            perform SystemTime in perform CoopAsync in do
+              let counter = atom { val = 0 }
+              let slow = {} -> do
+                sleep { ms = 50 }
+                reset { atom = counter, val = 1 }
+                0
+              let p = Async.spawn { f = slow }
+              cancel { p = p, reason = CancelSiblingFailed { at = 0 } }
+              await { p = p }
+              sleep { ms = 150 }
+              deref { atom = counter }
+        """.trimIndent()
+        assertEquals(0L, eval(source))
+    }
+
     // ─── join with success — both effects observable ────────────────────────
 
     @Test

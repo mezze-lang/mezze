@@ -33,6 +33,20 @@ open class CoopAsyncSchedulerTest {
     protected open val performer: String = "CoopAsync"
     protected open val performerImport: String = ""
 
+    /** True when the scheduler promises one fixed interleaving. `ParallelFibers` does not: a fiber
+     *  that hands its thread off (Go-style) runs beside the worker, so only the lines and the
+     *  orderings the program itself forces are checked. */
+    protected open val fixedOrder: Boolean = true
+
+    /** [expected] exactly under a fixed-order scheduler; otherwise the same lines in any order,
+     *  with each pair in [forced] (a line the program makes happen before another) in order. */
+    private fun assertLines(expected: List<String>, actual: List<String>, vararg forced: Pair<String, String>) {
+        if (fixedOrder) { assertEquals(expected, actual); return }
+        assertEquals(expected.sorted(), actual.sorted(), "lines (any order): $actual")
+        for ((a, b) in forced)
+            assertTrue(actual.indexOf(a) < actual.indexOf(b)) { "$a must print before $b: $actual" }
+    }
+
     @BeforeEach
     fun setUp() {
         com.mezze.language.typechecker.ModuleResolver.clearCache()
@@ -184,7 +198,7 @@ open class CoopAsyncSchedulerTest {
     )
 
     @Test
-    fun `an inner boundary drives only its own tasks`() = assertEquals(
+    fun `an inner boundary drives only its own tasks`() = assertLines(
         listOf("u", "mid", "t"),
         lines(program(imports, """
             perform Console, SystemTime, $performer in do
@@ -201,6 +215,7 @@ open class CoopAsyncSchedulerTest {
               println { msg = "mid" }
               await { p = t }
         """)),
+        "u" to "mid",
     )
 
     @Test
@@ -307,7 +322,7 @@ open class CoopAsyncSchedulerTest {
     /** Two tasks each `map` with a yield per element: the loops interleave element by
      *  element, each resuming at its own index — the heap state is per native call. */
     @Test
-    fun `two tasks yielding inside map interleave element by element`() = assertEquals(
+    fun `two tasks yielding inside map interleave element by element`() = assertLines(
         listOf("a1", "b10", "a2", "b20", "a3", "b30", "a=[1, 2, 3] b=[10, 20, 30]"),
         lines(program(imports, """
             let step = { name, x } -> do
@@ -321,6 +336,8 @@ open class CoopAsyncSchedulerTest {
               let rb = result::get_or { result = await { p = b }, def = [] }
               println { msg = "a=${'$'}(ra.to_dbg {}) b=${'$'}(rb.to_dbg {})" }
         """)),
+        "a1" to "a2", "a2" to "a3", "b10" to "b20", "b20" to "b30",
+        "a3" to "a=[1, 2, 3] b=[10, 20, 30]", "b30" to "a=[1, 2, 3] b=[10, 20, 30]",
     )
 
     @Test
@@ -386,7 +403,7 @@ open class CoopAsyncSchedulerTest {
     )
 
     @Test
-    fun `two tasks yielding inside iter for_each interleave`() = assertEquals(
+    fun `two tasks yielding inside iter for_each interleave`() = assertLines(
         listOf("a1", "b1", "a2", "b2", "end"),
         lines(program(imports, """
             use std::collections::iter
@@ -400,6 +417,7 @@ open class CoopAsyncSchedulerTest {
               await { p = b }
               println { msg = "end" }
         """)),
+        "a1" to "a2", "b1" to "b2", "a2" to "end", "b2" to "end",
     )
 
     /** C4 for the rest of seq and for list, on one shared indexed driver. */
