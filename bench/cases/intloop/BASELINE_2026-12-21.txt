@@ -1,0 +1,9 @@
+# intloop baseline BEFORE the growing Int (beb21b56e + install, n = 1 000 000, 20 reps, min of 3 runs), ps per element and checksum
+k1 tail-loop sum        452   sum=499999500000
+k2 mul-add-mod loop    2931   sum=359800
+k3 seq::fold (range)     66   sum=499999500000
+k4 seq::sum (seq)       655   sum=499999500000
+k5 map then sum         175   sum=1000000000000
+k6 record-carried fold  759   sum=500000500001
+k7 list fold           1272   sum=499999500000
+k8 map fold (values)   2022   sum=499999500000
