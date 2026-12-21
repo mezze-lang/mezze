@@ -11,6 +11,17 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-27 — a JVM fatal error (libgraal stack overflow) under `async::par_map`, seen ONCE (OPEN, 2026-12-21)
+
+`bench/cases/asyncops` kernel 12 (`par_map` over 20 000 Ints under LoomAsync, `asyncops 12 20000 200`,
+capped: -Xmx4g, ActiveProcessorCount=4, SerialGC, -Xss64m) died 0.66 s in with
+`Internal Error (jvmciRuntime.cpp:994) … Fatal error in JVMCI shared library`; the libjvmci log reads
+`StackOverflowError: Enabling the yellow zone of the stack did not make any stack space available`, on
+thread `ForkJoinPool-1-worker-4` (_thread_in_native, 64 MB stack). Not reproduced in 3 reruns at 5 reps
+(all fine, ~9 µs a spawned element). Early in the run, so probably a compilation entered on a worker
+thread while it was deep. parallel is PAUSED by the user, so it is recorded, not chased: rerun
+`asyncops 12 20000 200` several times when parallel resumes; a second sighting makes it a repro.
+
 ### B-26 — a stdlib function called with a literal record crashed every built app (FIXED 2026-12-21)
 
 `http::is_success { resp = { status = 200, … } }` (and `get_header`, `with_header`, `is_*_error`,
