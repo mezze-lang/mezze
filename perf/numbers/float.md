@@ -26,7 +26,7 @@
 
 `from_nat`
 
-## Rows that bind to no declared op (14)
+## Rows that bind to no declared op (16)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -38,6 +38,8 @@ real; the name needs a home.
 | `float::clamp_typed` | 1 002 | floatops:2 |
 | `float::from_int_200` | 878 | floatops:3 |
 | `float::from_str_200` | 34 116 | floatops:4 |
+| `float::from_str_invalid` | 47 899 | parseprobe |
+| `float::from_str_invalid_throwing` | 3 030 285 | parseprobe |
 | `float::from_str_typed` | 30 240 | floatops:4 |
 | `float::is_finite_200` | 833 | floatops:5 |
 | `float::is_infinite_200` | 769 | floatops:6 |

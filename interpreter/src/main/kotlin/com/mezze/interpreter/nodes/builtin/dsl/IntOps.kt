@@ -175,8 +175,7 @@ object IntOps {
     private val FROM_STR = NativeOp("__native_int_from_string",
         listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
     ) { args ->
-        try { MezzeVariant.some(java.lang.Long.parseLong(args.string(0).trim())) }
-        catch (_: NumberFormatException) { MezzeVariant.none() }
+        PrimitiveNativesParse.long(args.string(0))
     }
 
     // ==================== typed registrations for BDSL ====================
@@ -216,8 +215,7 @@ object IntOps {
 
     @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
     private fun fromStrT(s: Any): Any =
-        try { MezzeVariant.some(java.lang.Long.parseLong((s as String).trim())) }
-        catch (_: NumberFormatException) { MezzeVariant.none() }
+        PrimitiveNativesParse.long(s as String)
 
     init {
       if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
@@ -225,4 +223,10 @@ object IntOps {
         TypedNativeHandlers.registerOO("__native_int_from_string", ::fromStrT)
       }
     }
+}
+
+/** The exception-free parse (PrimitiveNatives.parseLongOrNull) as an Option. */
+internal object PrimitiveNativesParse {
+    fun long(s: String): Any =
+        com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseLongOrNull(s)?.let { MezzeVariant.some(it) } ?: MezzeVariant.none()
 }

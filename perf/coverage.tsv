@@ -3823,3 +3823,7 @@ net_io	tcp_connect_rt	92814406	20	2000	netio:2	2026-12-21
 http_io	get_pooled_client_warm60	55437831	60	500	httpio:2	2026-12-21
 java_io	http_get_helidon_server_and_client	49130690	60	500	HelidonBaseline	2026-12-21
 filesystem_io	exists_missing_file_ifexists	791139	50	2000	filesystemopsio:7	2026-12-21
+int	from_str_invalid_throwing	2893697	50	20000	parseprobe	2026-12-21
+int	from_str_invalid	67406	50	20000	parseprobe	2026-12-21
+float	from_str_invalid_throwing	3030285	50	20000	parseprobe	2026-12-21
+float	from_str_invalid	47899	50	20000	parseprobe	2026-12-21

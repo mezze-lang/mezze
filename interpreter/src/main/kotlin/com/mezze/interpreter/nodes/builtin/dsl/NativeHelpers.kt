@@ -21,18 +21,12 @@ object NativeHelpers {
     // ==================== Int/Float/Nat parsing ====================
 
     @TruffleBoundary
-    fun intFromString(s: String): MezzeVariant = try {
-        MezzeVariant.some(java.lang.Long.parseLong(s.trim()))
-    } catch (e: NumberFormatException) {
-        MezzeVariant.none()
-    }
+    fun intFromString(s: String): MezzeVariant =
+        com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseLongOrNull(s)?.let { MezzeVariant.some(it) } ?: MezzeVariant.none()
 
     @TruffleBoundary
-    fun floatFromString(s: String): MezzeVariant = try {
-        MezzeVariant.some(java.lang.Double.parseDouble(s.trim()))
-    } catch (e: NumberFormatException) {
-        MezzeVariant.none()
-    }
+    fun floatFromString(s: String): MezzeVariant =
+        com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseDoubleOrNull(s)?.let { MezzeVariant.some(it) } ?: MezzeVariant.none()
 
     // ==================== String slicing / search ====================
 

@@ -480,12 +480,8 @@ public final class NativeDispatch extends MezzeNode {
 
     @TruffleBoundary
     private static MezzeVariant intFromString(String s) {
-        try {
-            long value = Long.parseLong(s.trim());
-            return MezzeVariant.some(value);
-        } catch (NumberFormatException e) {
-            return MezzeVariant.none();
-        }
+        Long v = com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseLongOrNull(s);
+        return v != null ? MezzeVariant.some(v) : MezzeVariant.none();
     }
 
     private static long intGcd(long a, long b) {
@@ -564,12 +560,8 @@ public final class NativeDispatch extends MezzeNode {
 
     @TruffleBoundary
     public static MezzeVariant floatFromString(String s) {
-        try {
-            double value = Double.parseDouble(s.trim());
-            return MezzeVariant.some(value);
-        } catch (NumberFormatException e) {
-            return MezzeVariant.none();
-        }
+        Double v = com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseDoubleOrNull(s);
+        return v != null ? MezzeVariant.some(v) : MezzeVariant.none();
     }
 
     // ==================== String Basic Operations ====================

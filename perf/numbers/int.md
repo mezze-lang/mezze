@@ -32,7 +32,7 @@
 
 `from_nat`
 
-## Rows that bind to no declared op (21)
+## Rows that bind to no declared op (23)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -46,6 +46,8 @@ real; the name needs a home.
 | `int::clamp_200` | 683 | intops:3 |
 | `int::divide_200` | 975 | intops:4 |
 | `int::from_str_200` | 20 179 | intops:5 |
+| `int::from_str_invalid` | 67 406 | parseprobe |
+| `int::from_str_invalid_throwing` | 2 893 697 | parseprobe |
 | `int::from_str_typed` | 25 802 | intops:5 |
 | `int::gcd_200` | 5 241 | intops:6 |
 | `int::is_even_200` | 790 | intops:7 |

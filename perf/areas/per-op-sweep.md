@@ -648,3 +648,19 @@ attributes with `Files.readAttributes`, which THROWS `NoSuchFileException` for a
 its stack trace under the interpreter's deep stack is what cost. `FileSystemProvider.readAttributesIfExists`
 (JDK 20+) answers null instead, with the same single stat: present files unchanged (1.26-1.31 vs
 1.30-1.34). Old binary vs new; the 107 filesystem tests and the gates green; native clean through [6/8].
+
+## Exceptions on expected-failure paths — 2026-12-21
+
+A JDK exception thrown and caught for an EXPECTED outcome fills its stack trace under the interpreter's
+deep stack — several µs, and 30-40x the success path. Two such paths fixed:
+- fs `stat` (`exists` and friends) on a missing file: `readAttributesIfExists` instead of a thrown
+  `NoSuchFileException` — 4.56 -> 0.79 µs (above).
+- `int::from_str` / `nat::from_str` / `float::from_str` on invalid input: a syntax pre-check refuses what
+  cannot parse before `Long.parseLong` / `Double.parseDouble` throw — int 2.9 µs -> 67-74 ns, float 3.0 µs ->
+  48-99 ns (a probe parsing `"x<n>"`). The VALID path is unchanged — a valid-only probe, old and new behind a
+  temporary toggle in one build, read 25-31 vs 22-28 ns; a mixed probe had shown valid parsing "slower",
+  which was the invalid kernels' warm-up changing what the shared fold compiled to. `ParseOrNullTest` holds
+  both to the JDK over edge cases and 20 000 random strings.
+LEFT, on purpose: the datetime / duration / zone decoders (`zone_of` invalid 3.06 µs) and malformed URL
+decoding answer the JDK's own `e.getMessage()` in their errors — rebuilding those messages by hand is
+fragile, and invalid input there is not a hot path the way number parsing is.

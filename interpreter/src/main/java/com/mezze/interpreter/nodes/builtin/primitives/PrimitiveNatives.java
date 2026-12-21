@@ -559,4 +559,50 @@ public final class PrimitiveNatives {
     public static long structuralHash(Object value) {
         return value == null ? 0L : (long) value.hashCode();
     }
+
+    // ==================== Parsing without exceptions ====================
+
+    /**
+     * `Long.parseLong` of the trimmed string, or null when it is not one — WITHOUT throwing for the
+     * common invalid inputs. An invalid `int::from_str` threw NumberFormatException, and filling its
+     * stack trace under the interpreter's deep stack cost 2.9 us against ~70 ns for a valid parse
+     * (2026-12-21). A syntax check first (an optional sign, then ASCII digits) refuses what cannot
+     * parse; anything that passes goes to `Long.parseLong` exactly as before (it still throws, rarely,
+     * on overflow), and a non-ASCII character is left to it too (it accepts any Unicode digit).
+     */
+    public static Long parseLongOrNull(String raw) {
+        String s = raw.trim();
+        if (!looksLikeLong(s)) return null;
+        try { return Long.parseLong(s); } catch (NumberFormatException e) { return null; }
+    }
+
+    private static boolean looksLikeLong(String s) {
+        int n = s.length();
+        if (n == 0) return false;
+        int i = (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+        if (i == n) return false;
+        for (; i < n; i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') continue;
+            if (c >= 128) return true;   // let Long.parseLong judge a Unicode digit
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * `Double.parseDouble` of the trimmed string, or null. A string whose first character (after a
+     * sign) cannot start any form `parseDouble` accepts — a digit, `.`, `Infinity`, `NaN` — is refused
+     * without the parse and its exception (3.1 us for `"x12"`); anything else is parsed as before.
+     */
+    public static Double parseDoubleOrNull(String raw) {
+        String s = raw.trim();
+        int n = s.length();
+        if (n == 0) return null;
+        int i = (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+        if (i == n) return null;
+        char c = s.charAt(i);
+        if (!((c >= '0' && c <= '9') || c == '.' || c == 'I' || c == 'N')) return null;
+        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return null; }
+    }
 }
