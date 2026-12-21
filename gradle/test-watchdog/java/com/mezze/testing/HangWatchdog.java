@@ -168,6 +168,12 @@ public final class HangWatchdog implements TestExecutionListener {
                 Path f = d.resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + "-" + name + ".txt");
                 Files.writeString(f, text, StandardCharsets.UTF_8);
                 err.println("==== hang dump written to " + f);
+                // The list above has platform threads only; a task on a virtual thread (every Loom task,
+                // every fiber worker) shows only as its carrier. The JDK's own dump has them all.
+                Path v = d.resolve(f.getFileName().toString().replace(".txt", ".vthreads.txt"));
+                ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class)
+                    .dumpThreads(v.toAbsolutePath().toString(), com.sun.management.HotSpotDiagnosticMXBean.ThreadDumpFormat.TEXT_PLAIN);
+                err.println("==== every thread, virtual ones included, written to " + v);
             } catch (IOException | RuntimeException e) {
                 err.println("==== hang dump not written to " + dir + ": " + e);
             }
