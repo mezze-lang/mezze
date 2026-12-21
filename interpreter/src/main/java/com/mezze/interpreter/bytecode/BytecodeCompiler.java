@@ -2272,6 +2272,13 @@ public final class BytecodeCompiler {
      * <p>MUL IS DECLINED: the same argument needs "no term is 0 and the product is not
      * MIN_VALUE", and factorial leaves Int at 21! regardless.
      *
+     * <p>SINCE THE GROWING Int (2026-12-21) an Int overflow is no longer an error: `+` grows to a
+     * BigInteger, so the loop's running sum simply grows and nothing throws out of it for that reason —
+     * `AssociativeRecursionLoopTest` "a million-deep sum past 64 bits stays a loop" pins it. Exact integer
+     * addition is associative, so the same-sign restriction above is now stronger than correctness needs
+     * (and exact `*` would be safe too); both are left as they are until loop work resumes — the user
+     * deferred it.
+     *
      * <p>ONE DELIBERATE DIFFERENCE. The recursion overflowed the STACK at depth; the loop
      * has no frames. `rsum { n = 1000000 }` was a stack-overflow error and is now
      * 500000500000. The other side of that coin: a recursion that never reaches its base

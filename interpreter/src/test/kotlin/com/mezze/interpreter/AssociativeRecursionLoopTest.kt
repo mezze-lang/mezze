@@ -247,4 +247,23 @@ class AssociativeRecursionLoopTest {
             )
         )
     }
+
+    /**
+     * THE GROWING Int, DEEP (2026-12-21): the sum leaves 64 bits on the second term and the recursion is a
+     * million deep. The loop must carry the growing sum itself — if overflow still sent the call back to the
+     * original recursive body, this would be a million real frames and a stack overflow.
+     */
+    @Test
+    fun `a million-deep sum past 64 bits stays a loop`() {
+        assertEquals(
+            "4611686018427387904000000",
+            MezzeTestHelper.run(
+                """
+                let rdeep = { n } -> if n <= 0 then 0 else 4611686018427387904 + rdeep { n = n - 1 }
+                rdeep { n = 1000000 }
+                """.trimIndent()
+            ).toString()
+        )
+    }
 }
+
