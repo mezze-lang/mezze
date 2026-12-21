@@ -777,20 +777,8 @@ public final class AsyncNatives {
         return MezzeVariant.noPayload(registry, registry.getOrCreateTag("CancelScopeTeardown"));
     }
 
-    // ==================== Loom Scope Lifecycle (scoped effects) ====================
+    // ==================== Scope lifecycle (thread-per-task performers) ====================
 
-    /**
-     * Initialize scope - creates a promise tracker for this handler.
-     */
-    @TruffleBoundary
-    public static PromiseTracker initScope(MezzeRecord args) {
-        return new PromiseTracker();
-    }
-
-    /**
-     * End of a LoomAsync perform block: cancel the tasks still running and
-     * wait until they have stopped. See {@link PromiseTracker#finish}.
-     */
     /**
      * End of a perform block whose performer reports lost failures: finish the
      * tasks (cancel=True: cancel and join; False: join) and answer the
@@ -802,15 +790,6 @@ public final class AsyncNatives {
         if (!(trackerObj instanceof PromiseTracker tracker)) return MezzeSeq.fromArray(new Object[0]);
         tracker.finish(Boolean.TRUE.equals(getFieldValue(args, "cancel")));
         return tracker.lostFailures();
-    }
-
-    @TruffleBoundary
-    public static MezzeRecord finalizeScopeNative(MezzeRecord args) {
-        Object trackerObj = getFieldValue(args, "tracker");
-        if (trackerObj instanceof PromiseTracker tracker) {
-            tracker.finish(true);
-        }
-        return MezzeRecord.empty();
     }
 
     /**
@@ -951,70 +930,6 @@ public final class AsyncNatives {
     @TruffleBoundary
     private static SuspendedOps suspendedOps() {
         return MezzeContext.get(null).nativeState(SuspendedOps.class, SuspendedOps::new);
-    }
-
-    /**
-     * This scope's concurrency limit, or null when none was asked for.
-     *
-     * No tracker and a limit asked for means the stdlib wired the call without a
-     * scope, and silently dropping the limit is the worst of the options.
-     */
-    private static Semaphore limitForScope(Object trackerObj, long maxConcurrent) {
-        if (maxConcurrent <= 0) return null;
-        if (!(trackerObj instanceof PromiseTracker limitOwner)) {
-            throw new NativeTypeMismatchException(
-                "spawn_tracked asked for max_concurrent=" + maxConcurrent
-                + " but got no scope tracker to own the limit");
-        }
-        return limitOwner.limit((int) maxConcurrent);
-    }
-
-    /**
-     * Spawn with tracking - registers promise with tracker for cleanup.
-     */
-    @TruffleBoundary
-    public static MezzePromise spawnTracked(MezzeRecord args, IndirectCallNode callNode, MezzeNode node) {
-        MezzeFunction f = getFunction(args, "f");
-        long maxConcurrent = getLong(args, "max_concurrent");
-        Object trackerObj = getFieldValue(args, "tracker");
-
-        // The limit is the SCOPE's, so it comes off the scope's tracker. No
-        // tracker and a limit asked for means the stdlib wired this call without
-        // a scope, and silently dropping the limit is the worst of the options.
-        final Semaphore semaphore = limitForScope(trackerObj, maxConcurrent);
-
-        Object[] closureValues = f.getClosureValues();
-        var callTarget = f.getCallTarget();
-        MezzeContext context = MezzeContext.get(node);
-        Env env = context.getEnv();
-
-        // Capture the parent's effect-handler chain and scope at spawn time
-        // so the spawned task's OpCallNode (fiber-less dispatch path) can find
-        // the same handlers that were in scope at the spawn site.
-        HandlerChainEntry[] handlerChain = HandlerChainRegistry.snapshotHandlerChainEntries();
-        Object parentScope = HandlerChainRegistry.lookupScopeVar();
-
-        // Single promise: body completes it, parent awaits it. Thread
-        // reference is patched in after construction (single writer:
-        // the spawn site; reader: cancel() which only fires post-spawn).
-        // Saves one MezzePromise allocation per spawn vs the old
-        // inner+delegating-outer pattern.
-        MezzePromise promise = new MezzePromise(null, semaphore);
-
-        // runPromiseTaskDirect: single lambda (the Runnable), no inner
-        // TaskBody lambda — saves ~100 bytes garbage per spawn.
-        // Tracked before it starts, so its end (which leaves the tracker) cannot come first.
-        final PromiseTracker tracker = trackerObj instanceof PromiseTracker t ? t : null;
-        Thread vThread = env.newTruffleThreadBuilder(() ->
-            runPromiseTaskDirect(handlerChain, parentScope, promise,
-                callTarget, closureValues, callNode, semaphore, tracker)
-        ).virtual(true).build();
-
-        promise.setExecutingThread(vThread);
-        if (tracker != null) tracker.track(promise);
-        vThread.start();
-
-        return promise;
     }
 
     /**
@@ -1195,46 +1110,7 @@ public final class AsyncNatives {
         return (int) Math.min(1024L, Math.max(16L, avgNanos / 100));
     }
 
-    // ==================== Loom Async Operations ====================
-
-    /**
-     * Simple spawn without concurrency limit - for backward compatibility.
-     */
-    @TruffleBoundary
-    public static MezzePromise spawn(MezzeRecord args, IndirectCallNode callNode, MezzeNode node) {
-        MezzeFunction f = getFunction(args, "f");
-
-        Object[] closureValues = f.getClosureValues();
-
-        // Build argument array: closure values + empty record argument.
-        Object[] fullArgs = new Object[closureValues.length + 1];
-        System.arraycopy(closureValues, 0, fullArgs, 0, closureValues.length);
-        fullArgs[closureValues.length] = MezzeRecord.empty();
-
-        MezzeContext context = MezzeContext.get(node);
-        Env env = context.getEnv();
-
-        // Capture the parent's effect-handler chain and scope at spawn time
-        // so the spawned task dispatches op-calls through the same handlers
-        // and scope that were in scope here.
-        HandlerChainEntry[] handlerChain = HandlerChainRegistry.snapshotHandlerChainEntries();
-        Object parentScope = HandlerChainRegistry.lookupScopeVar();
-
-        // Single promise: body completes it, parent awaits it. Thread
-        // reference is patched in after construction (single writer:
-        // the spawn site; reader: cancel() which only fires post-spawn).
-        MezzePromise promise = new MezzePromise(null, null);
-
-        // runPromiseTaskDirect: single lambda, no inner TaskBody.
-        Thread vThread = env.newTruffleThreadBuilder(() ->
-            runPromiseTaskDirect(handlerChain, parentScope, promise,
-                f.getCallTarget(), fullArgs, callNode, null, null)
-        ).virtual(true).build();
-
-        promise.setExecutingThread(vThread);
-        vThread.start();
-        return promise;
-    }
+    // ==================== Async operations ====================
 
     @TruffleBoundary
     public static Object awaitOp(MezzeRecord args) {
@@ -1255,22 +1131,6 @@ public final class AsyncNatives {
             if (promise != winner && !promise.isDone()) {
                 promise.cancel();
             }
-        }
-    }
-
-    @TruffleBoundary
-    public static MezzeRecord sleep(MezzeRecord args) {
-        long ms = getLong(args, "ms");
-        if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) {
-            com.mezze.interpreter.nodes.continuation.TaskMachine.parkNanosCooperatively(Math.max(0L, ms) * 1_000_000L);
-            return MezzeRecord.empty();
-        }
-        try {
-            Thread.sleep(ms);
-            return MezzeRecord.empty();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CancellationException("Sleep cancelled");
         }
     }
 

@@ -3282,22 +3282,18 @@ public final class NativeDispatch extends MezzeNode {
     private static void registerAsyncHandlers() {
         // === Loom (Virtual Threads) - scales to millions ===
         // Operations that need TruffleContext for cross-thread execution
-        reg("__native_async_spawn", (r, c) -> AsyncNatives.spawn(r, c, null));
-        reg("__native_async_spawn_tracked", (r, c) -> AsyncNatives.spawnTracked(r, c, null));
         reg("__native_run_on_virtual_thread", (r, c) -> AsyncNatives.runOnVirtualThread(r, null));
         reg("__native_blocking", (r, c) -> AsyncNatives.blocking(r));
         reg("__native_async_scoped", (r, c) -> AsyncNatives.scoped(r, c, null));
         reg("__native_async_scope_spawn", (r, c) -> AsyncNatives.scopeSpawn(r, c, null));
 
         // Loom scope lifecycle (scoped effects)
-        reg("__native_async_init_scope", (r, c) -> AsyncNatives.initScope(r));
         // CoopAsyncWith: hand the stall report to the machine for the boundary this perform is
         // about to open (initialize_scope runs on the opening thread, right before runBoundary).
         reg("__native_coop_on_stall", (r, c) -> {
             com.mezze.interpreter.nodes.continuation.TaskMachine.registerPendingStall(getField(r, "on_stall"));
             return MezzeRecord.empty();
         });
-        reg("__native_async_finalize_scope", (r, c) -> AsyncNatives.finalizeScopeNative(r));
         reg("__native_async_finalize_scope_lost", (r, c) -> AsyncNatives.finalizeScopeLost(r));
         // CoopAsyncWith { on_lost_failure = Some … }: ask the boundary about to open for its lost
         // failures (initialize_scope), and take them when the perform ends (finalize_scope).
@@ -3310,7 +3306,6 @@ public final class NativeDispatch extends MezzeNode {
 
         // Simple operations that don't spawn threads use regular HANDLERS
         reg("__native_promise_await", (r, c) -> AsyncNatives.awaitOp(r));
-        reg("__native_async_sleep", (r, c) -> AsyncNatives.sleep(r));
         // The task machine (continuations-and-swappable-async): cooperative tasks the
         // runtime owns, driven at a cont-capable perform boundary.
         reg("__native_task_spawn", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.spawn(r));

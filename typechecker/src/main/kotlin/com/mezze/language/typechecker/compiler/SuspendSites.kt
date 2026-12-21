@@ -92,7 +92,7 @@ internal val NATIVES_THAT_WAIT_ON_THE_MACHINE = setOf(
  * flagged for nothing pins the thread, and under a fiber scheduler moves the fiber to a carrier).
  */
 internal val NATIVES_THAT_ONLY_STORE_THEIR_CALLBACK = setOf(
-    "__native_task_spawn", "__native_async_spawn", "__native_async_spawn_tracked", "__native_async_spawn_tracked_os",
+    "__native_task_spawn", "__native_async_spawn_tracked_os",
     "__native_wait_on",   // wraps `test` in a predicate value for a later `park`
 )
 

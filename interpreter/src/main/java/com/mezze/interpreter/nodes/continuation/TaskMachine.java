@@ -117,8 +117,6 @@ public final class TaskMachine {
         Object scope;                              // the performer scope variable where it was spawned (per thread, like the chain)
         MezzeFunction spawnedFn;                   // for diagnostics, resolved lazily
         Carrier carrier;
-        /** Stepped in place, it reached a pinning call and yielded {@link #MIGRATE}: `step` resumes it on a carrier. */
-        boolean migrating;
         /** Stepped in place, it reached a pinning call and kept the thread while the scheduler's loop
          *  moved to a new one ({@link #handOffScheduler}): it may block here until its step ends. */
         boolean handedOff;
@@ -173,6 +171,8 @@ public final class TaskMachine {
         final ParkRequest request;
         final HandlerChainEntry[] chain;
         volatile Object deliver;
+        /** The parked task the boundary made of it (drainInbox); null while it is still in the inbox. */
+        volatile Task task;
         ForeignPark(ParkRequest request, HandlerChainEntry[] chain) { this.request = request; this.chain = chain; }
     }
 
@@ -213,6 +213,8 @@ public final class TaskMachine {
         /** Set once the boundary has failed with tasks still parked: each is woken with
          *  {@link #ABANDON} and unwinds its carrier, one at a time, before the boundary finishes. */
         boolean abandoning;
+        /** Userland: its `run_fibers` has returned. A foreign park can no longer be served. */
+        volatile boolean ended;
         /** Parks posted by foreign threads, drained by the scheduler step. */
         final java.util.concurrent.ConcurrentLinkedQueue<Object> inbox = new java.util.concurrent.ConcurrentLinkedQueue<>();   // ForeignPark | Task (a foreign spawn)
         final MezzeRecord handler;
@@ -622,6 +624,7 @@ public final class TaskMachine {
             t.owner = b;
             t.foreign = fp;
             t.chain = fp.chain;
+            fp.task = t;
             t.parkedOn = fp.request;
             t.state = PARKED;
             t.parkEpoch++;
@@ -905,6 +908,7 @@ public final class TaskMachine {
             if (b.failure != null) sneakyThrow(b.failure);
             return main.result;
         } finally {
+            endForeignParks(b);
             SCHEDULING.set(outer);
             boundaries.pop();
             if (handler != null) { if (b.prevForHandler != null) openByHandler.put(handler, b.prevForHandler); else openByHandler.remove(handler); }
@@ -1213,8 +1217,8 @@ public final class TaskMachine {
     }
 
     /** A fiber is stepped IN PLACE, on the scheduler's own thread — no handoff. Before a call that would
-     *  pin the thread it yields {@link #MIGRATE} and finishes the step on a carrier, so a blocking park
-     *  never holds the scheduler. `MEZZE_FIBER_INLINE=0` steps every fiber on a carrier (A/B only). */
+     *  pin the thread it hands the scheduler's loop to a new thread ({@link #handOffScheduler}) and
+     *  keeps this one, so a blocking park never holds the scheduler. `MEZZE_FIBER_INLINE=0` steps every fiber on a carrier (A/B only). */
     private static final boolean FIBER_INLINE = com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK   // stepping in place IS suspending: without BDSL, every park blocks
         && !"0".equals(System.getenv("MEZZE_FIBER_INLINE"));
     private static final ThreadLocal<Carrier> SCHED_CARRIER = new ThreadLocal<>();
@@ -1274,7 +1278,6 @@ public final class TaskMachine {
             CURRENT_CARRIER.set(prevCarrier);
         }
         t.carrier = null;
-        if (t.migrating) { t.migrating = false; return stepOnCarrier(b, t); }
         if (!suspended) {
             lock(b);
             try { b.live--; } finally { unlock(b); }
@@ -1577,8 +1580,10 @@ public final class TaskMachine {
         if (b == null) throw new MezzeGuestException(
             "cont.park outside a cooperative task: a park needs a cont-capable `perform` (one whose "
             + "performer mentions `cont`) somewhere above it on this thread");
+        if (b.ended) throw new BoundaryAbandoned();
         ForeignPark fp = new ForeignPark(request, HandlerChainRegistry.snapshotHandlerChainEntries());
         b.inbox.add(fp);
+        if (b.ended && b.inbox.remove(fp)) throw new BoundaryAbandoned();   // ended meanwhile, before it drained us
         wakeIdler(b);
         long deadline = 0;
         Object d;
@@ -1590,9 +1595,42 @@ public final class TaskMachine {
                 if (now < deadline) { Thread.onSpinWait(); continue; }
             }
             LockSupport.park(fp);
+            if (Thread.interrupted()) {
+                // This thread was cancelled (a thread-per-task promise's cancel, a context close): stop
+                // waiting, as a blocked thread-per-task wait does. Spinning on the flag would never end.
+                withdrawForeign(b, fp);
+                Thread.currentThread().interrupt();
+                throw new java.util.concurrent.CancellationException("cancelled while parked");
+            }
         }
         if (d == ABANDON) throw new BoundaryAbandoned();
         return d;
+    }
+
+    /** A foreign park that stops waiting takes itself out of the boundary: from the inbox, or (userland,
+     *  under the lock) from the parked tasks. The Java machine's parked list is the baton holder's alone;
+     *  there a drained park stays until the boundary wakes or abandons it, which reaches no thread. */
+    private static void withdrawForeign(Boundary b, ForeignPark fp) {
+        if (b.inbox.remove(fp) || !b.userland) return;
+        lock(b);
+        try {
+            Task t = fp.task;
+            if (t != null && t.state == PARKED && t.parkedIndex >= 0) removeParked(b, t);
+        } finally { unlock(b); }
+    }
+
+    /** Userland: the boundary's `run_fibers` has returned. A foreign thread still parked on it (or
+     *  about to be) would wait for ever, and a context close would wait for that thread: each gets
+     *  {@link #ABANDON}. */
+    private static void endForeignParks(Boundary b) {
+        b.ended = true;
+        lock(b);
+        try {
+            for (Task t : new ArrayList<>(b.parked)) if (t.foreign != null) { removeParked(b, t); deliver(b, t, ABANDON); }
+            for (java.util.Iterator<Object> it = b.inbox.iterator(); it.hasNext(); ) {
+                if (it.next() instanceof ForeignPark fp) { it.remove(); fp.deliver = ABANDON; LockSupport.unpark(fp.thread); }
+            }
+        } finally { unlock(b); }
     }
 
     /**
@@ -2052,8 +2090,6 @@ public final class TaskMachine {
     // ---------------------------------------------------------------- BDSL suspension
 
     private static final Object SUSPENDED = new Object();
-    /** Yielded before a pinning call by a fiber stepped in place (MigrateIfInline). */
-    public static final ParkRequest MIGRATE = new ParkRequest(null, null);
     private static final boolean BDSL_DEBUG = System.getenv("MEZZE_BDSL_DEBUG") != null;
     private static int debugCount;
 
@@ -2132,13 +2168,6 @@ public final class TaskMachine {
         while (true) {
             r = absorb(t, r);
             if (r != SUSPENDED) { t.result = r; t.state = DONE; return false; }
-            if (t.parkedOn == MIGRATE) {                // not a wait: carry on, on a carrier
-                t.parkedOn = null;
-                t.deliver = MezzeRecord.empty();
-                t.state = RUNNABLE;
-                t.migrating = true;
-                return true;
-            }
             Object now = suspendWithoutCarrier(t);
             if (now == null) return true;
             com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
