@@ -61,4 +61,22 @@ class RunHookSpecTest : AbilityEffectSpecBase() {
             "the perform's value is the body's, so the hook must hand it back",
         )
     }
+
+    /** `drive` (a selector the Java machine called) is gone: another order is a scheduler written on
+     *  fibers with `run_body` (std::effects::async::fiber). A performer that still writes it is told so. */
+    @Test
+    fun `drive is no longer a hook - writing it is an extra field`() {
+        rejects(
+            """
+            $tick
+            impl Tick for Old where {
+              drive = { runnable } -> runnable,
+              tick = {} -> 1,
+            }
+            $MAIN
+            """,
+            "V0405",
+            "a field the effect does not declare and no hook takes",
+        )
+    }
 }

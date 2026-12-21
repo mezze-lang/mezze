@@ -239,6 +239,59 @@ The runtime holds the waiting computation and the handler only chooses one of
 these, so none is ever left hanging and none continues twice. `Async`,
 exceptions and early return are all handlers written this way.
 
+## Your own scheduler
+
+`Async` is an effect like any other, so the scheduler that runs tasks is a
+handler too. Three ship with the standard library: `LoomAsync` (a virtual
+thread per task), `OSThreadAsync` (an OS thread per task) and `CoopAsync`
+(every task on one thread, taking turns in a repeatable order). A fourth,
+`FifoCoop`, behaves like `CoopAsync` but its scheduling loop is written in
+Mezze, as an example of writing your own.
+
+```
+use std::effects::log::{ Console, println }
+use std::effects::time::{ SystemTime }
+use std::effects::async::{ Async, await, yield_now }
+use std::effects::async::fiber::{ FifoCoop }
+
+let worker = { name } -> do
+  println { msg = "$(name) step 1" }
+  yield_now {}
+  println { msg = "$(name) step 2" }
+
+let main = {} -> perform Console, SystemTime, FifoCoop in do
+  let a = Async.spawn { f = {} -> worker { name = "a" } }
+  let b = Async.spawn { f = {} -> worker { name = "b" } }
+  await { p = a }
+  await { p = b }
+  {}
+```
+
+Programs only ever see a `Promise`: they spawn a task and await it. A
+scheduler sees the other side, from `std::effects::async::fiber`. Each task is
+a `Fiber`, a paused computation it runs a piece at a time, and `run_body`
+lets the performer take over its `perform` block. This is the whole of
+`FifoCoop`'s policy:
+
+```
+let fifo = { queue } -> do
+  let q = enqueue { q = queue, fs = take_ready {} }   # new and woken fibers
+  match deque::pop_front { d = q } is
+    Some { val } -> do
+      let stepped = step { fiber = val.head }       # run it until it waits or ends
+      fifo { queue = val.tail }
+    None -> match wait_for_ready {} is              # nothing to run: sleep until something wakes
+      FiberWoke -> fifo { queue = q }
+      FiberFinished -> {}
+```
+
+Take from the back instead of the front and it is a LIFO scheduler; keep two
+queues and it has priorities. The runtime keeps every paused computation and
+never hands it out, so a scheduler cannot resume one twice or lose one: it
+only decides the order. It wakes a waiting fiber the moment what it waits on
+happens, without the loop polling, so a million waiting tasks cost memory,
+not time.
+
 ## The row can be a variable
 
 Every row so far named its effects. A row can instead say "whatever the

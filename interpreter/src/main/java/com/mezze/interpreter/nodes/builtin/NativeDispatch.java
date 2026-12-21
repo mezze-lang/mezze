@@ -3315,11 +3315,6 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_task_spawn", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.spawn(r));
         reg("__native_promise_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.promiseId(r));
         reg("__native_ready_predicate", (r, c) -> com.mezze.interpreter.nodes.continuation.ContBinding.readyPredicate());
-        reg("__native_runq_first", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqFirst(r));
-        reg("__native_runq_last", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLast(r));
-        reg("__native_runq_len", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqLen(r));
-        reg("__native_runq_at", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runqAt(r));
-        reg("__native_task_id", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.taskId(r));
         reg("__native_fiber_run", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.runFibers(r));
         reg("__native_fiber_step", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.fiberStep(r));
         reg("__native_fiber_take_ready", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.takeReady(r));

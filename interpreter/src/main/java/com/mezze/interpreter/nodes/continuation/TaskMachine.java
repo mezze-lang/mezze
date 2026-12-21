@@ -89,7 +89,7 @@ public final class TaskMachine {
     }
     private static final int TEARDOWN_ROUNDS = 8;
 
-    /** Opaque to Mezze: a scheduled task. `Task` handles reach `drive` through {@link RunQueue}. */
+    /** A scheduled task; to a userland scheduler, a `Fiber` (std::effects::async::fiber). */
     public static final class Task implements TruffleObject {
         public final long id;
         MezzeFunction thunk;
@@ -171,22 +171,6 @@ public final class TaskMachine {
         return null;
     }
 
-    /** Opaque to Mezze: `RunQueue` — the ready set as the performer's `drive` sees it. */
-    public static final class RunQueue implements TruffleObject {
-        private final Boundary b;
-        RunQueue(Boundary b) { this.b = b; }
-        public Object first() { return b.ready.peekFirst(); }
-        public Object last() { return b.ready.peekLast(); }
-        public long len() { return b.ready.size(); }
-        public Object at(long i) {
-            if (i < 0 || i >= b.ready.size()) throw new MezzeGuestException(
-                "RunQueue.at: index " + i + " out of range, " + b.ready.size() + " runnable");
-            Iterator<Task> it = b.ready.iterator();
-            for (long k = 0; k < i; k++) it.next();
-            return it.next();
-        }
-    }
-
     /** One cont-capable perform: its body task and the tasks spawned under it. */
     private static final class Boundary {
         final ArrayDeque<Task> ready = new ArrayDeque<>();
@@ -198,8 +182,6 @@ public final class TaskMachine {
         final ArrayList<Task> plain = new ArrayList<>();
         /** Tasks with a deadline, soonest first; stale entries (woken earlier) are skipped when met. */
         final java.util.PriorityQueue<Task> deadlines = new java.util.PriorityQueue<>((a, c) -> Long.compare(a.deadlineAt, c.deadlineAt));
-        final MezzeFunction drive;
-        final RunQueue runQueue;
         /** The thread that entered the perform. It parks once, until the boundary FINISHES; it
          *  never drives — the carrier giving up the baton runs the scheduler step, so every
          *  handoff is virtual-to-virtual (a platform park/unpark costs 3.5 us; virtual 0.3). */
@@ -249,11 +231,11 @@ public final class TaskMachine {
         volatile boolean stepDone;
         /** Userland: fibers made under this boundary that have not ended (the body included). */
         int live;
-        Boundary(MezzeFunction drive, MezzeRecord handler, Object[] stall) { this(drive, handler, stall, false); }
-        Boundary(MezzeFunction drive, MezzeRecord handler, Object[] stall, boolean userland) {
+        Boundary(MezzeRecord handler, Object[] stall) { this(handler, stall, false); }
+        Boundary(MezzeRecord handler, Object[] stall, boolean userland) {
             this.stallAfterNanos = (Long) stall[0]; this.stallHook = (MezzeFunction) stall[1];
             this.userland = userland;
-            this.handler = handler; this.drive = drive; this.runQueue = new RunQueue(this); this.entryThread = Thread.currentThread(); }
+            this.handler = handler; this.entryThread = Thread.currentThread(); }
     }
 
     /** A pooled virtual thread that runs one task at a time. */
@@ -534,8 +516,8 @@ public final class TaskMachine {
     @TruffleBoundary
     public Object runBoundary(MezzeFunction bodyThunk, MezzeRecord handler) {
         Object[] stall = PENDING_STALL.get(); PENDING_STALL.remove();   // handed over by initialize_scope on this thread
-        if (stall == null) stall = stallHooksOf(handler);                  // or declared impl-only, like `drive`
-        Boundary b = new Boundary(driveOf(handler), handler, stall);
+        if (stall == null) stall = stallHooksOf(handler);                  // or declared impl-only
+        Boundary b = new Boundary(handler, stall);
         b.reportLost = PENDING_LOST.get() != null; PENDING_LOST.remove();
         boundaries.push(b);
         if (handler != null) b.prevForHandler = openByHandler.put(handler, b);
@@ -587,9 +569,9 @@ public final class TaskMachine {
     private Task dispatch(Boundary b, Task self, HandlerChainRegistry.EffectState es) {
         while (true) {
             drainInbox(b);
-            wakeParked(b, es);                         // first: a task that just yielded is back in the ready set BEFORE drive picks
+            wakeParked(b, es);                         // first: a task that just yielded is back in the ready set before the next pick
             if (!b.ready.isEmpty()) {
-                Task next = pick(b);
+                Task next = b.ready.pollFirst();           // FIFO; another order is a userland scheduler (std::effects::async::fiber)
                 give(next);
                 return next;
             }
@@ -643,24 +625,6 @@ public final class TaskMachine {
         LockSupport.unpark(b.entryThread);
     }
 
-    private static MezzeFunction driveOf(MezzeRecord handler) {
-        if (handler == null) return null;
-        Object d = handler.getField(com.mezze.language.ast.ScopedEffectConstants.DRIVE);
-        return d instanceof MezzeFunction f ? f : null;
-    }
-
-    private Task pick(Boundary b) {
-        if (b.drive == null) return b.ready.pollFirst();
-        Object chosen = callWith(b.drive, MezzeRecord.fromFields(
-            new String[]{com.mezze.language.ast.ScopedEffectConstants.DRIVE_RUNNABLE}, new Object[]{b.runQueue}));
-        if (!(chosen instanceof Task t) || !b.ready.remove(t)) {
-            throw new MezzeGuestException(
-                "drive must return one of the runnable tasks (runnable.first {}, .last {}, .at { i }); got "
-                + (chosen == null ? "null" : chosen.toString()));
-        }
-        return t;
-    }
-
     // ---------------------------------------------------------------- userland schedulers (fibers)
 
     /** The userland boundary whose scheduler runs on this thread (`run_fibers` nesting). */
@@ -689,7 +653,7 @@ public final class TaskMachine {
     public Object runFibers(MezzeFunction body, MezzeFunction schedule, MezzeRecord handler) {
         Object[] stall = PENDING_STALL.get(); PENDING_STALL.remove();
         if (stall == null) stall = stallHooksOf(handler);
-        Boundary b = new Boundary(null, handler, stall, true);
+        Boundary b = new Boundary(handler, stall, true);
         b.reportLost = PENDING_LOST.get() != null; PENDING_LOST.remove();
         boundaries.push(b);
         if (handler != null) b.prevForHandler = openByHandler.put(handler, b);
@@ -969,7 +933,7 @@ public final class TaskMachine {
         if (b.userland && !suspended) b.live--;
         idle.addFirst(mine);                           // LIFO, so dispatch hands THIS carrier the next fresh task: no thread switch at all
         if (b.userland) { me.current = null; handBack(b); return; }
-        Object[] bodyChain = HandlerChainRegistry.installTaskChain(es, b.body.chain);   // the step's Mezze calls (drive) see the boundary's handlers
+        Object[] bodyChain = HandlerChainRegistry.installTaskChain(es, b.body.chain);   // the step's Mezze calls (predicates, the stall report) see the boundary's handlers
         try {
             dispatch(b, null, es);
         } finally {
@@ -1022,7 +986,7 @@ public final class TaskMachine {
         if (child != null) {
             // Zero handoffs: the awaited task runs on THIS carrier, nested above the awaiter. The
             // awaiter could not have run before it anyway (it waits for exactly this task), and a
-            // sole runnable is the only pick `drive` could make, so nothing observable changes.
+            // sole runnable is the only pick FIFO could make, so nothing observable changes.
             runInline(t, child);
             if (b.abandoning) throw new BoundaryAbandoned();
             int which = readyIndex(request);
@@ -1699,9 +1663,9 @@ public final class TaskMachine {
         t.waitOn = false;
         if (yield) {
             // The carrier machine's "woken at once": when nothing else can run, a yield is a no-op
-            // turn, and the only pick `drive` could make is this task. Wake whatever became ready
+            // turn, and the only pick FIFO could make is this task. Wake whatever became ready
             // first, so the others still get their turn.
-            if (b.drive == null && !b.userland && b.inbox.isEmpty()) {
+            if (!b.userland && b.inbox.isEmpty()) {
                 wakeParked(b, t.carrier.es);
                 if (b.ready.isEmpty()) return parkReady(0);
             }

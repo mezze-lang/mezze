@@ -57,30 +57,22 @@ object ScopedEffectConstants {
         if (r !is com.mezze.language.parsedast.ParsedIdentifier || r.qualifier != null || r.localName != CONT) return null
         return if (e.member == ABORT || e.member == RESUME) e.member else null
     }
-    /**
-     * The third impl-only field, after `initialize_scope`/`finalize_scope`: a
-     * SELECTOR the runtime calls while the perform body is parked —
-     * `drive = { runnable } -> runnable.first {}` — never a bookkeeping loop.
-     * `runnable` is an opaque O(1) view of the ready set (`RunQueue`).
-     */
-    const val DRIVE = "drive"
 
     /**
      * Impl-only field: how the perform BODY runs. `run_body = { body } -> …` receives the body as a
-     * function `{} -> 'a` and must return what calling it returns. A performer with `run` gets its
+     * function `{} -> 'a` and must return what calling it returns. A performer with `run_body` gets its
      * body compiled as a thunk, called through the hook inside every handler push of the perform:
      * `LoomAsync` runs it on a virtual thread, a userland scheduler steps it as a fiber.
      */
     const val RUN = "run_body"
     const val RUN_BODY = "body"
-    const val DRIVE_RUNNABLE = "runnable"
 
     /** `CoopAsyncWith { on_stall: Option { after: Duration, f: { waiting } -> {} <...> } }`: the
      *  stall report, handed to the task machine by the performer's `initialize_scope`.
      *  `None` (and a performer without the field) means the machine reports nothing, ever —
      *  the runtime has no output of its own; the report is a Mezze function whose effects are
      *  the perform site's. */
-    /** Impl-only fields ANY cont-capable performer may declare, read by the machine like `drive`:
+    /** Impl-only fields ANY cont-capable performer may declare, read by the machine:
      *  `stall_after = {} -> Duration` and `on_stall = { waiting } -> {}` (its body's effects are the
      *  performer's added effects, so the perform site must handle them). `CoopAsyncWith` carries
      *  the same report as CONFIG (`on_stall: Option {...}`) and registers it from `initialize_scope`. */
@@ -101,7 +93,7 @@ object ScopedEffectConstants {
      * them from a handler's op list, showing only the real operations.
      */
     fun isScopeHook(name: String): Boolean =
-        name == INITIALIZE_SCOPE || name == FINALIZE_SCOPE || name == DRIVE || name == RUN || name == ON_STALL || name == STALL_AFTER_HOOK
+        name == INITIALIZE_SCOPE || name == FINALIZE_SCOPE || name == RUN || name == ON_STALL || name == STALL_AFTER_HOOK
 }
 
 /**

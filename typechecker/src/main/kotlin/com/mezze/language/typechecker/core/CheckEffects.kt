@@ -456,22 +456,6 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
     if (scopeType != null) scope[ScopedEffectConstants.SCOPE] = Checker.Local(scopeType, false)
     finalize?.let { hook(it, scope) }
     for (op in d.operations) when (op.name) {
-        // The scheduler's selector: one of the runnable tasks, chosen while the perform body is parked.
-        ScopedEffectConstants.DRIVE -> {
-            val lam = op.implementation as? ParsedLambda ?: throw com.mezze.language.typechecker.TypeCheckError(
-                "`drive` in impl '${d.performerName}' must be a function `{ runnable } -> …` that " +
-                    "returns one of the runnable tasks (`runnable.first {}`, `.last {}`, `.at { i }`).",
-                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH,
-            )
-            val runQueue = EffectHandlerBindings.stdlibType("RunQueue")
-            val task = EffectHandlerBindings.stdlibType("Task")
-            if (runQueue == null || task == null) throw com.mezze.language.typechecker.TypeCheckError(
-                "`drive` needs the task machine's handle types `RunQueue` and `Task` from " +
-                    "`std::effects::async`, which this build did not load.",
-                op.loc, code = com.mezze.language.parsedast.diagnostics.ErrorCode.T0213_UNKNOWN_TYPE,
-            )
-            schedulerHook(d, op, lam, RecordType(mapOf(ScopedEffectConstants.DRIVE_RUNNABLE to runQueue)), task, scope, null)
-        }
         // How the perform body runs: `run_body = { body } -> …` is handed the body as `{} -> 'a` and gives back what it
         // returns. The body's effects pass through the hook's row; anything else the hook performs, the perform site handles.
         ScopedEffectConstants.RUN -> {
@@ -612,7 +596,7 @@ internal fun Checker.performer(d: ParsedPerformerDecl) {
 }
 
 /**
- * One of a performer's scheduler hooks — `drive`, `stall_after`, `on_stall` — typed as a function from [param] to [ret].
+ * One of a performer's impl-only hooks — `run_body`, `stall_after`, `on_stall` — typed as a function from [param] to [ret].
  * No operation of the effect: the task machine calls it. What it performs goes to [added], where the perform site handles it.
  */
 private fun Checker.schedulerHook(

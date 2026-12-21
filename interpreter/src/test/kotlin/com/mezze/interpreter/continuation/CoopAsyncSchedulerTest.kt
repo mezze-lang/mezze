@@ -52,7 +52,7 @@ open class CoopAsyncSchedulerTest {
     private val imports = """
         use std::effects::async::{ Async, CoopAsync, await, yield_now, park, park_until, cancel, is_done, spawn_task, inspect, all, race,
                                    settled_result, promise_id, ParkOn, WaitSet, ParkOutcome, PromiseState, AsyncError,
-                                   CancelReason, CancelOutcome, RunQueue, Task }
+                                   CancelReason, CancelOutcome }
         use std::effects::log::{ Console, println }
         use std::collections::seq
         use std::int
@@ -85,20 +85,32 @@ open class CoopAsyncSchedulerTest {
         lines(program(imports, twoWorkers, "perform Console, SystemTime, $performer in program {}")),
     )
 
-    /** A userland scheduler: same ops as CoopAsync, LIFO `drive`. No native of its own. */
+    /** A userland scheduler on fibers: CoopAsync's operations with a LIFO loop instead of FIFO —
+     *  the whole policy is which end of the queue `step` takes from. No native of its own. */
     private val lifo = """
+        use std::effects::async::fiber::{ Fiber, FiberWait, run_fibers, new_fiber, step, take_ready, wait_for_ready, cancel_promise }
+        use std::collections::deque
+
+        let lifo_loop = { queue } -> do
+          let q = seq::fold { xs = take_ready {}, init = queue, f = { acc, x } -> deque::push_back { d = acc, x = x } }
+          match deque::pop_back { d = q } is
+            Some { val } -> do
+              let stepped = step { fiber = val.last }
+              lifo_loop { queue = val.init }
+            None -> match wait_for_ready {} is
+              FiberWoke -> lifo_loop { queue = q }
+              FiberFinished -> {}
+
         impl Async for LifoLoop where {
-          initialize_scope = {} -> {},
-          finalize_scope = {} -> {},
-          drive = { runnable } -> runnable.last {},
-          spawn = { f } -> spawn_task { f = f },
+          run_body = { body } -> run_fibers { body = body, schedule = {} -> lifo_loop { queue = deque::empty {} } },
+          spawn = { f } -> new_fiber { f = f },
           await = { p } -> match inspect { p = p } is
             PromiseCompleted { val } -> Ok { val = val }
             PromiseFailed { err } -> Err { error = err }
             PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
               ParkReady { which } -> settled_result { p = p }
               ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
-          cancel = { p, reason } -> CancelNotCancellable,
+          cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
           park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
             ParkReady { which } -> {}
             ParkCancelled { reason } -> {},
@@ -109,13 +121,10 @@ open class CoopAsyncSchedulerTest {
     """.trimIndent()
 
     @Test
-    fun `a userland drive selector changes the order - LIFO runs b to completion first`() {
-        org.junit.jupiter.api.Assumptions.assumeTrue(performer == "CoopAsync", "`drive` is the Java machine's hook")
-        assertEquals(
-            listOf("b1", "b2", "b3", "a1", "a2", "a3", "end"),
-            lines(program(imports, twoWorkers, lifo, "perform Console, LifoLoop in program {}")),
-        )
-    }
+    fun `a userland scheduler on fibers changes the order - LIFO runs b to completion first`() = assertEquals(
+        listOf("b1", "b2", "b3", "a1", "a2", "a3", "end"),
+        lines(program(imports, lifo, twoWorkers, "perform Console, LifoLoop in program {}")),
+    )
 
     @Test
     fun `await parks the awaiting task and resumes it with the value - nested`() = assertEquals(

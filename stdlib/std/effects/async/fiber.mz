@@ -16,7 +16,7 @@
 ##
 ## and the loop is plain Mezze: take what is ready, step it, wait when nothing is.
 use std::effects::async::{ Async, Promise, AsyncError, spawn_task, inspect, promise_id, settled_result,
-  PromiseState, ParkOn, WaitSet, ParkOutcome }
+  PromiseState, ParkOn, WaitSet, ParkOutcome, CancelReason, CancelOutcome }
 use std::effects::time::{ Time, now }
 use std::datetime::{ duration_millis, add, after }
 use std::collections::seq
@@ -59,6 +59,10 @@ pub let step: { fiber: Fiber } -> FiberStep <Async> = { fiber } -> __native_fibe
 ## Every fiber that became ready since the last call (new or woken), in order.
 pub let take_ready: {} -> [Fiber] <Async> = {} -> __native_fiber_take_ready {}
 
+## Cancel a fiber's promise, for a scheduler's `cancel`: a parked fiber wakes with `ParkCancelled`.
+pub let cancel_promise: { p: Promise 'a, reason: CancelReason } -> CancelOutcome = { p, reason } ->
+  __native_promise_cancel { p = p, reason = reason }
+
 ## Nothing to run: wait until something is ready, or until everything has ended.
 pub let wait_for_ready: {} -> FiberWait <Async> = {} -> __native_fiber_wait_for_ready {}
 
@@ -89,7 +93,7 @@ impl Async for FifoCoop where {
     PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
-  cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
+  cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
   park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> {},

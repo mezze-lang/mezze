@@ -8,6 +8,7 @@ Test files located in: `interpreter/src/test/kotlin/com/mezze/language/interpret
 std/effects/
 ├── async.mz             # Async effect and its schedulers (LoomAsync, OSThreadAsync, CoopAsync)
 ├── async/               # Async utilities
+│   ├── fiber.mz         # For writing a scheduler in Mezze: Fiber, step, take_ready, wait_for_ready; FifoCoop
 │   ├── channel.mz       # Async channels
 │   ├── ratelimit.mz     # Rate limiting
 │   ├── scope.mz         # Structured concurrency scopes
@@ -82,8 +83,23 @@ The effect has five operations; a scheduler implements them.
 | `LoomAsync`, `LoomAsyncWith { max_concurrent, on_lost_failure }` | a virtual thread per task (the usual choice) |
 | `OSThreadAsync`, `OSThreadAsyncWith { pool_size, on_lost_failure }` | a platform thread per task, for CPU-bound parallel work |
 | `CoopAsync`, `CoopAsyncWith { on_stall, on_lost_failure }` | every task on one thread in a repeatable order; needs a `Time` performer |
+| `FifoCoop` (`std::effects::async::fiber`) | `CoopAsync`'s behaviour with its scheduling loop written in Mezze: the template for your own |
 
-Any `impl Async for …` is a scheduler too.
+Any `impl Async for …` is a scheduler too. To choose the ORDER tasks run in, write one on fibers
+(`std::effects::async::fiber`, test `FifoCoopSchedulerTest.kt`):
+
+| Piece | Notes |
+|-------|-------|
+| `run_body = { body } -> …` | impl-only performer field: the performer takes over its perform's body (`LoomAsync` runs it on a virtual thread) |
+| `run_fibers { body, schedule }` | the body becomes the first fiber; `schedule`, a Mezze loop, runs them all |
+| `new_fiber { f }` | a scheduler's `spawn`: the new fiber reaches `take_ready`, the caller gets its `Promise` |
+| `take_ready {}` | fibers spawned or woken since the last call (woken in O(1), never polled) |
+| `step { fiber }` | run it until it waits or ends: `FiberParked`, `FiberDone`, `FiberFailed { err }`, `FiberBusy` |
+| `wait_for_ready {}` | nothing ready: `FiberWoke` when something is, `FiberFinished` when everything has ended; teardown cancels what is left |
+| `cancel_promise { p, reason }` | a scheduler's `cancel` |
+
+The runtime keeps every continuation and never hands one out; the scheduler only decides the order.
+Programs see `Promise` and nothing else.
 
 ### Functions built on the operations
 

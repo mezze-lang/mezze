@@ -27,8 +27,9 @@ class LostTaskFailureTest {
     private fun eval(source: String): Any = MezzeTestHelper.run(source)
 
     private fun program(performer: String) = """
-        use std::effects::async::{ Async, LoomAsyncWith, OSThreadAsyncWith, CoopAsyncWith, await, go, promise_from }
+        use std::effects::async::{ Async, LoomAsyncWith, OSThreadAsyncWith, CoopAsyncWith, await, go, promise_from, park, park_until }
         use std::effects::async::atom::{ atom, deref, reset }
+        use std::effects::time::{ SystemTime }
 
         let run = {} -> do
           let count = atom { val = 0 }
@@ -40,8 +41,15 @@ class LostTaskFailureTest {
               _ -> "not AsyncFailed"
             reset { atom = last, val = text }
             {}
-          perform $performer in do
-            go { f = {} -> crash { msg = "nobody saw this" } }
+          perform SystemTime, $performer in do
+            # The block must not end before the task has run: a task still waiting to start is
+            # cancelled by the teardown (E2) and never fails. Wait until it is on its way to crash.
+            let started = atom { val = False }
+            go { f = {} -> do
+              reset { atom = started, val = True }
+              crash { msg = "nobody saw this" } }
+            park { predicate = {} -> deref { atom = started } }
+            park_until { predicate = {} -> False, ms = 50 }
             let seen = Async.spawn { f = {} -> crash { msg = "read by await" } }
             await { p = seen }
             {}

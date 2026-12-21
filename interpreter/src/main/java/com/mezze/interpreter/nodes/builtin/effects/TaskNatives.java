@@ -9,8 +9,8 @@ import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 
 /**
  * Natives of the task machine (continuations-and-swappable-async). Stdlib-only
- * (#109): `std::effects::async` wraps them as the `CoopAsync` performer's `spawn`,
- * `promise_id`, and the `RunQueue` / `Task` handle methods a `drive` selector uses.
+ * (#109): `std::effects::async` wraps them as the `CoopAsync` performer's `spawn` and
+ * `promise_id`; `std::effects::async::fiber` as a userland scheduler's primitives.
  */
 public final class TaskNatives {
     private TaskNatives() {}
@@ -34,21 +34,6 @@ public final class TaskNatives {
         return p;
     }
 
-    private static TaskMachine.RunQueue queue(MezzeRecord args) {
-        Object q = args.getField("q");
-        if (!(q instanceof TaskMachine.RunQueue rq)) throw new MezzeGuestException("expected a RunQueue, got " + q);
-        return rq;
-    }
-
-    @TruffleBoundary public static Object runqFirst(MezzeRecord args) { return nonNull(queue(args).first(), "first"); }
-    @TruffleBoundary public static Object runqLast(MezzeRecord args) { return nonNull(queue(args).last(), "last"); }
-    @TruffleBoundary public static Object runqLen(MezzeRecord args) { return queue(args).len(); }
-    @TruffleBoundary public static Object runqAt(MezzeRecord args) {
-        Object i = args.getField("i");
-        if (!(i instanceof Long n)) throw new MezzeGuestException("RunQueue.at: `i` must be an Int");
-        return queue(args).at(n);
-    }
-
     // ---- userland schedulers: std::effects::async::fiber
 
     @TruffleBoundary
@@ -67,15 +52,4 @@ public final class TaskNatives {
     @TruffleBoundary public static Object takeReady(MezzeRecord args) { return machine().takeReady(); }
     @TruffleBoundary public static Object waitForReady(MezzeRecord args) { return machine().waitForReady(); }
 
-    @TruffleBoundary
-    public static Object taskId(MezzeRecord args) {
-        Object t = args.getField("t");
-        if (!(t instanceof TaskMachine.Task task)) throw new MezzeGuestException("expected a Task, got " + t);
-        return task.id;
-    }
-
-    private static Object nonNull(Object t, String what) {
-        if (t == null) throw new MezzeGuestException("RunQueue." + what + ": the run queue is empty — drive is only called with at least one runnable task");
-        return t;
-    }
 }

@@ -2467,7 +2467,7 @@ impl Hash for P where {
 """,
     "V0501" to """# V0501: Effect not handled in a scheduler hook
 
-A performer's scheduler hook (`drive`, `stall_after`) performs an effect. These hooks are called by the task scheduler, outside the code that installed the performer with `perform … in`, so nothing is there to handle the effect.
+A performer's `stall_after` hook performs an effect. The hook is called by the task scheduler, outside the code that installed the performer with `perform … in`, so nothing is there to handle the effect. (`on_stall` and `run_body` may perform: what they perform, the perform site handles.)
 
 (An effect left unhandled by a program's entry point is V0514.)
 
@@ -2475,16 +2475,16 @@ A performer's scheduler hook (`drive`, `stall_after`) performs an effect. These 
 
 ```mezze
 use std::effects::log::{ println }
-use std::effects::async::{ runq_first }
+use std::datetime::{ Duration, duration_seconds }
 effect Tick where { tick: {} -> Int <Tick> }
 impl Tick for Fair where {
   initialize_scope = {} -> {},
   finalize_scope = {} -> {},
   tick = {} -> 1,
-  drive = { runnable } -> do
-    println { msg = "picking a task" }
-#   ^^^^^^^ performs Log, and nothing handles it where the scheduler calls `drive`
-    runq_first { q = runnable }
+  stall_after = {} -> do
+    println { msg = "asked how long a stall is" }
+#   ^^^^^^^ performs Log, and nothing handles it where the scheduler calls `stall_after`
+    duration_seconds { n = 10 }
 }
 ```
 
@@ -2494,15 +2494,15 @@ Handle the effect inside the hook with its own `perform <Performer> in …`.
 
 ```mezze
 use std::effects::log::{ Console, println }
-use std::effects::async::{ runq_first }
+use std::datetime::{ Duration, duration_seconds }
 effect Tick where { tick: {} -> Int <Tick> }
 impl Tick for Fair where {
   initialize_scope = {} -> {},
   finalize_scope = {} -> {},
   tick = {} -> 1,
-  drive = { runnable } -> do
-    perform Console in println { msg = "picking a task" }
-    runq_first { q = runnable }
+  stall_after = {} -> do
+    perform Console in println { msg = "asked how long a stall is" }
+    duration_seconds { n = 10 }
 }
 ```
 """,

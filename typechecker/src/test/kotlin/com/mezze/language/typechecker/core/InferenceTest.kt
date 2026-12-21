@@ -2177,7 +2177,7 @@ class InferenceTest {
     @Test
     fun `a performer's scheduler hooks are typed here`() {
         val head = "effect Tick where { tick: {} -> Int <Tick>, }\nimpl Tick for Fair where {\n  initialize_scope = {} -> {},\n  finalize_scope = {} -> {},\n"
-        val wrong = head + "  drive = 5,\n  tick = {} -> 1,\n}\n"
+        val wrong = head + "  stall_after = 5,\n  tick = {} -> 1,\n}\n"
         assertNull(internalFailure(wrong))
         assertEquals(com.mezze.language.parsedast.diagnostics.ErrorCode.T0201_TYPE_MISMATCH, refusal(wrong)?.code)
     }
