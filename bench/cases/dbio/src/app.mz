@@ -5,7 +5,8 @@
 ##   2 point select       n primary-key lookups in a table of n rows
 ##   3 select all         one query answering n rows (per element = per row)
 ##   4 insert autocommit  n inserts, each its own commit (journal + fsync each) — run at small n
-use std::effects::db::{ Db, SqliteDb, sql, bind, row_count, value_at }
+##   5 point select, MockDb  the same lookup with no database: what the Mezze side costs (query, bind, dispatch, match)
+use std::effects::db::{ Db, SqliteDb, MockDb, sql, bind, row_count, value_at }
 use std::collections::seq
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
@@ -115,5 +116,11 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "4 insert autocommit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
+    let f = {} -> perform MockDb in seq::fold { xs = base, init = 0, f = { acc, x } -> acc + lookup { x = x } }
+    thrice { f = f }
+    report { name = "5 point select, MockDb", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 point select, MockDb", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 point select, MockDb", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

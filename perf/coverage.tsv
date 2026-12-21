@@ -3817,3 +3817,4 @@ java_io	tcp_round_trip	24465874	20	2000	IoBaseline:5	2026-12-21
 java_io	tcp_connect_rt	66384180	5	2000	IoBaseline:6	2026-12-21
 java_io	http_get_jdk_server	60123436	20	500	IoBaseline:7	2026-12-21
 db_io	point_select_stmtcache_REVERTED	14263535	30	2000	dbio:2	2026-12-21
+db_io	point_select_mockdb_mezze_side	111414	30	2000	dbio:5	2026-12-21

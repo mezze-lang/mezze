@@ -625,3 +625,8 @@ sessions): the same kernel moved up to 2x between passes; the table is the minim
 insert-in-tx 22.1 -> 22.1. Preparing is not where the gap is; reverted. The remaining 1.4-1.5x is
 elsewhere on the path (the `Query` record and its params seq built in Mezze, the record-ABI natives,
 `readRows`' `Rows` record) — not measured apart yet.
+**Where the SQLite ratio is, measured.** `dbio` k5 runs the same point-select `lookup` under `MockDb`: the
+whole Mezze side (the `Query` record, `bind`, the Db dispatch, the `value_at` match) is **0.11 µs** of the
+8-10 µs. A JFR profile of k2 (`settings=profile`) has SQLite's own `NativeDB.step` as the dominant non-compile
+frame; `DbNatives.readRows` / `dbQuery` appear in a handful of samples. That run read 8.1 µs against Java's
+6.7 (1.2x) — within the pass-to-pass spread on this box. Nothing Mezze-side worth chasing; left.
