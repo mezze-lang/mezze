@@ -1798,6 +1798,9 @@ internal class WireSession private constructor(
             "--add-modules=jdk.incubator.vector",
             "--sun-misc-unsafe-memory-access=allow",
             "-Dpolyglot.engine.WarnInterpreterOnly=false",
+            // BUG 78 (see BuildCommand DEFAULT_OPTS): Truffle's virtual-thread mount hook recurses
+            // through MethodHandle customisation; a fiber scheduler mounts often enough to hit it.
+            "-Djava.lang.invoke.MethodHandle.CUSTOMIZE_THRESHOLD=-1",
         )
     }
 
