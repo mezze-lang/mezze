@@ -1,0 +1,7 @@
+1	match_path	{ pattern: Str, path: Str } -> Option (Map Str Str)
+2	path_of	{ url: Str } -> Str
+3	query_all	{ url: Str, name: Str } -> [Str]
+4	query_of	{ url: Str } -> Str
+5	query_param	{ url: Str, name: Str } -> Option Str
+6	query_params	{ url: Str } -> Map Str [Str]
+7	segments	{ path: Str } -> [Str]

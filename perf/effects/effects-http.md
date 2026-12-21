@@ -4,7 +4,7 @@
 
 # http
 
-`std::effects::http` · 115 operations · 0 with a bench row · 0 with a number
+`std::effects::http` · 115 operations · 7 with a bench row · 7 with a number · walk floor `http::path_of` = 2 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -46,7 +46,7 @@
 | `json_result` | **UNMEASURED** | | | | |
 | `make_full_request` | **UNMEASURED** | | | | |
 | `make_request` | **UNMEASURED** | | | | |
-| `match_path` | **UNMEASURED** | | | | |
+| `match_path` | 436 882 | 20000 | 21 | 10.5x walk | httpops:1 |
 | `messages` | **UNMEASURED** | | | | |
 | `mock_delete` | **UNMEASURED** | | | | |
 | `mock_get` | **UNMEASURED** | | | | |
@@ -77,14 +77,14 @@
 | `or_throw` | **UNMEASURED** | | | | |
 | `otherwise` | **UNMEASURED** | | | | |
 | `patch_request` | **UNMEASURED** | | | | |
-| `path_of` | **UNMEASURED** | | | | |
+| `path_of` | 48 441 | 20000 | 2 | 1.0x walk | httpops:2 |
 | `post_request` | **UNMEASURED** | | | | |
 | `put_request` | **UNMEASURED** | | | | |
-| `query_all` | **UNMEASURED** | | | | |
+| `query_all` | 835 842 | 20000 | 41 | 20.5x walk | httpops:3 |
 | `query_decoded` | **UNMEASURED** | | | | |
-| `query_of` | **UNMEASURED** | | | | |
-| `query_param` | **UNMEASURED** | | | | |
-| `query_params` | **UNMEASURED** | | | | |
+| `query_of` | 51 369 | 20000 | 2 | 1.0x walk | httpops:4 |
+| `query_param` | 827 340 | 20000 | 41 | 20.5x walk | httpops:5 |
+| `query_params` | 686 846 | 20000 | 34 | 17.0x walk | httpops:6 |
 | `redirect` | **UNMEASURED** | | | | |
 | `redirect_with` | **UNMEASURED** | | | | |
 | `request` | **UNMEASURED** | | | | |
@@ -98,7 +98,7 @@
 | `route` | **UNMEASURED** | | | | |
 | `router` | **UNMEASURED** | | | | |
 | `routes` | **UNMEASURED** | | | | |
-| `segments` | **UNMEASURED** | | | | |
+| `segments` | 96 896 | 20000 | 4 | 2.0x walk | httpops:7 |
 | `server_error` | **UNMEASURED** | | | | |
 | `socket_pair` | **UNMEASURED** | | | | |
 | `sse` | **UNMEASURED** | | | | |
@@ -124,9 +124,9 @@
 | `with_text` | **UNMEASURED** | | | | |
 | `with_timeout` | **UNMEASURED** | | | | |
 
-## Unmeasured (115 of 115)
+## Unmeasured (108 of 115)
 
-`auth_header`, `bad_request`, `body_bytes`, `body_json`, `body_str`, `catching`, `catching_any`, `chunks`, `client`, `created`, `default_http_config`, `default_server_config`, `delete_request`, `ensure_ok`, `events`, `fetch_all`, `fetch_all_ok`, `format_error`, `from_json_result`, `get_content_length`, `get_content_type`, `get_header`, `get_request`, `head_request`, `helidon_log_level_name`, `incoming`, `incoming_streamed`, `is_client_error`, `is_client_issue`, `is_redirect`, `is_retryable`, `is_server_error`, `is_server_issue`, `is_success`, `json_or`, `json_result`, `make_full_request`, `make_request`, `match_path`, `messages`, `mock_delete`, `mock_get`, `mock_http_rules`, `mock_json`, `mock_otherwise`, `mock_post`, `mock_put`, `mock_rules`, `mock_status`, `mocks`, `no_base_client`, `no_content`, `not_found`, `on_delete`, `on_err`, `on_get`, `on_head`, `on_method`, `on_ok`, `on_options`, `on_patch`, `on_post`, `on_put`, `one_decoded`, `options_request`, `or_else`, `or_throw`, `otherwise`, `patch_request`, `path_of`, `post_request`, `put_request`, `query_all`, `query_decoded`, `query_of`, `query_param`, `query_params`, `redirect`, `redirect_with`, `request`, `request_header`, `response_file`, `response_json`, `response_ok_text`, `response_status`, `response_stream`, `retry`, `route`, `router`, `routes`, `segments`, `server_error`, `socket_pair`, `sse`, `sse_event`, `sse_format`, `sse_parse`, `text_or`, `text_result`, `with_accept`, `with_api_key`, `with_auth`, `with_basic`, `with_bearer`, `with_body`, `with_content_type`, `with_download`, `with_graceful_shutdown`, `with_header`, `with_headers`, `with_json`, `with_method`, `with_query`, `with_text`, `with_timeout`
+`auth_header`, `bad_request`, `body_bytes`, `body_json`, `body_str`, `catching`, `catching_any`, `chunks`, `client`, `created`, `default_http_config`, `default_server_config`, `delete_request`, `ensure_ok`, `events`, `fetch_all`, `fetch_all_ok`, `format_error`, `from_json_result`, `get_content_length`, `get_content_type`, `get_header`, `get_request`, `head_request`, `helidon_log_level_name`, `incoming`, `incoming_streamed`, `is_client_error`, `is_client_issue`, `is_redirect`, `is_retryable`, `is_server_error`, `is_server_issue`, `is_success`, `json_or`, `json_result`, `make_full_request`, `make_request`, `messages`, `mock_delete`, `mock_get`, `mock_http_rules`, `mock_json`, `mock_otherwise`, `mock_post`, `mock_put`, `mock_rules`, `mock_status`, `mocks`, `no_base_client`, `no_content`, `not_found`, `on_delete`, `on_err`, `on_get`, `on_head`, `on_method`, `on_ok`, `on_options`, `on_patch`, `on_post`, `on_put`, `one_decoded`, `options_request`, `or_else`, `or_throw`, `otherwise`, `patch_request`, `post_request`, `put_request`, `query_decoded`, `redirect`, `redirect_with`, `request`, `request_header`, `response_file`, `response_json`, `response_ok_text`, `response_status`, `response_stream`, `retry`, `route`, `router`, `routes`, `server_error`, `socket_pair`, `sse`, `sse_event`, `sse_format`, `sse_parse`, `text_or`, `text_result`, `with_accept`, `with_api_key`, `with_auth`, `with_basic`, `with_bearer`, `with_body`, `with_content_type`, `with_download`, `with_graceful_shutdown`, `with_header`, `with_headers`, `with_json`, `with_method`, `with_query`, `with_text`, `with_timeout`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `http::set`) are NOT counted here — the scan looks for

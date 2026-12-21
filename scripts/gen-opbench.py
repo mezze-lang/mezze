@@ -182,6 +182,14 @@ PERFORMERS = {
 }
 CELLS_USED = set()
 SCALAR_BYTES = False
+# Per-module realistic inputs for a field, in scalar mode: a URL op fed "123" walks no query and
+# no path, so it prices the degenerate case. Varies with the element so nothing is hoisted.
+_URL_ID = 'str::concat { l = "/users/", r = int::to_str { n = x } }'
+FIELD_OVERRIDES = {
+    ('http', 'url'): 'str::concat { l = ' + _URL_ID + ', r = "/posts?page=2&e=1&tag=a&tag=b" }',
+    ('http', 'path'): 'str::concat { l = ' + _URL_ID + ', r = "/posts" }',
+    ('http', 'pattern'): '"/users/:id/posts"',
+}
 
 def mutcell(t):
     head = t.split()[0] if t.split() else t
@@ -439,7 +447,10 @@ def main():
             parts, used = [], set()
             for fname, ty in fields:
                 t = ty.strip()
-                if scalar and scalar_of(t, True) is not None:
+                if scalar and (module, fname) in FIELD_OVERRIDES:
+                    parts.append(f'{fname} = ' + FIELD_OVERRIDES[(module, fname)])
+                    used.add(t)
+                elif scalar and scalar_of(t, True) is not None:
                     parts.append(f'{fname} = ' + scalar_of(t, t not in used))
                     used.add(t)
                 else:

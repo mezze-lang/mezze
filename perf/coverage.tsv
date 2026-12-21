@@ -3613,3 +3613,10 @@ filesystem	read_text	81913	200	20000	filesystemops:11	2026-12-21
 filesystem	read_text_or	79550	200	20000	filesystemops:12	2026-12-21
 filesystem	write_text	227523	200	20000	filesystemops:13	2026-12-21
 filesystem	write_text_mkdirs	425311	200	20000	filesystemops:14	2026-12-21
+http	match_path	436882	200	20000	httpops:1	2026-12-21
+http	path_of	48441	200	20000	httpops:2	2026-12-21
+http	query_all	835842	200	20000	httpops:3	2026-12-21
+http	query_of	51369	200	20000	httpops:4	2026-12-21
+http	query_param	827340	200	20000	httpops:5	2026-12-21
+http	query_params	686846	200	20000	httpops:6	2026-12-21
+http	segments	96896	200	20000	httpops:7	2026-12-21

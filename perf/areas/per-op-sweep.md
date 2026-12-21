@@ -422,3 +422,15 @@ Small n is warm-up dominated (~1 µs a call at n = 2 000); writes reach ~500 ns 
 
 jvm: not generated — no synthesisable `JvmForeign` consumer; `bench/cases/polyglot_jvm` (34 ledger rows)
 already prices the interop surface.
+
+## http (pure URL / routing helpers) — 2026-12-21
+
+Generated (`effects/http`, the 7 pure ops only; the rest perform `HttpClient` / `FileStreaming`). Inputs
+are realistic, from the generator's new `FIELD_OVERRIDES`: `/users/<x>/posts?page=2&e=1&tag=a&tag=b`
+(a URL op fed `"123"` prices the degenerate no-path, no-query case). Rows include building the URL (two
+concats + to_str). path_of 48 ns, query_of 51, segments 97, match_path 437, query_params 687,
+query_param 827, query_all 836. **`segments` crashed in every built app (B-25, fixed).** The query ops
+build the WHOLE parameter map (every key and value percent-decoded, a Map insert each) to read one name;
+the census also shows `string_substring` / `string_index_of` on the generic `CallNativeScalar` (17
+StringOps natives are declared scalar with no typed handler — the strops kernels call each once per
+pass, so the earlier census never saw them) and `url_decode_component` record-ABI. Next.
