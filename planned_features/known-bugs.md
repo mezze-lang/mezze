@@ -11,6 +11,18 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
+### B-28 — a call-mismatch diagnostic blamed a field that does not differ, with identical types (FIXED 2026-12-21)
+
+`otherwise { routes = route { … }, fallback = { req } -> not_found {} }` — `not_found` takes `{ body }`, so
+`not_found {}` is a curried function and the fallback answers the wrong type — was reported as
+"in this call to `otherwise`, `routes.sockets` must be [{ path: Str, handler: … }], but it is [{ path: Str,
+handler: … }]": two IDENTICAL printed types, on a field that was not wrong. Any wrong fallback type said the
+same. `findFieldTypeMismatch` stopped at the first leaf unequal AS DATA (a row variable inside a type
+application the printer does not show) and never reached `fallback`; and a function where a value was
+wanted was never a leaf, so it could not be blamed at all. Fixed: a leaf that PRINTS the same is walked
+past, and a function-vs-value field is reported. `FieldMismatchBlameTest` fails without the fix (both
+cases) and passes with it; the typechecker suite is unchanged otherwise. Found writing `bench/cases/httpio`.
+
 ### B-27 — a JVM fatal error (libgraal stack overflow) under `async::par_map`, seen ONCE (OPEN, 2026-12-21)
 
 `bench/cases/asyncops` kernel 12 (`par_map` over 20 000 Ints under LoomAsync, `asyncops 12 20000 200`,

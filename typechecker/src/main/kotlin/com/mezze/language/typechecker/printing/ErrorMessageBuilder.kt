@@ -384,10 +384,23 @@ private fun findFieldTypeMismatch(
                 val a = actual.fields[fieldName]!!
                 val e = expected.fields[fieldName]!!
                 findFieldTypeMismatch(a, e, childPath)?.let { return it }
+                // B-28: a FUNCTION where a value is wanted (or the reverse) is the mismatch itself — a
+                // call with a field left out is a curried function (`not_found {}` for `not_found
+                // { body }`), and the walk used to pass it by, as neither side is a leaf.
+                if ((a is MezzeType.FunctionType) != (e is MezzeType.FunctionType) &&
+                    a !is MezzeType.VarType && e !is MezzeType.VarType
+                ) {
+                    return Triple(childPath, a, e)
+                }
                 if (a !is MezzeType.RecordType && a !is MezzeType.FunctionType &&
                     e !is MezzeType.RecordType && e !is MezzeType.FunctionType &&
                     a !is MezzeType.VarType && e !is MezzeType.VarType &&
-                    a != e
+                    a != e &&
+                    // B-28: unequal as data but PRINTED the same (a row variable inside a type
+                    // application the printer does not show) is no place to stop: it blamed
+                    // `routes.sockets` with two identical types and never reached the field that
+                    // differs. Keep walking.
+                    prettyPrintTypePair(e, a).let { (x, y) -> x != y }
                 ) {
                     return Triple(childPath, a, e)
                 }
