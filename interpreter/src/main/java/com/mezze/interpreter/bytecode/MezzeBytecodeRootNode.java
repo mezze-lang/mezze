@@ -4057,6 +4057,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
         @Specialization(replaces = "doInvoke")
         public static boolean doBoxed(TypedNativeHandlers.OLLB handler, Object a, Object b, Object c) {
+            if (handler instanceof TypedNativeHandlers.GrowOLLB g) return g.big(a, b, c);   // a grown Int argument
             return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
         }
     }

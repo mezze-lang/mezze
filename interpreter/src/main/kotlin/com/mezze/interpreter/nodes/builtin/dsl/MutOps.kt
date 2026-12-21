@@ -363,7 +363,7 @@ object MutOps {
             Param("expected", SlotKind.LONG),
             Param("new_val", SlotKind.LONG),
         ), SlotKind.BOOLEAN,
-    ) { a -> mutInt(a, "__native_mut_int_cas").compareAndSwap(a.long(1), a.long(2)) }
+    ) { a -> mutInt(a, "__native_mut_int_cas").compareAndSwapValue(a.obj(1), a.obj(2)) }   // Int values in either form
 
     // ==================== MutFloat ====================
     private fun floatRead(o: Any): Double { return mf(o, "__native_mut_float_read").get() }
@@ -917,7 +917,9 @@ object MutOps {
         TypedNativeHandlers.registerOO("__native_mut_bytes_clear", ::tBytesClear)
         TypedNativeHandlers.registerOLLB("__native_mut_bytes_set", ::tBytesSet)
         TypedNativeHandlers.registerOLLB("__native_mut_bytes_swap", ::tBytesSwap)
-        TypedNativeHandlers.registerOLLB("__native_mut_int_cas", ::tIntCas)
+        TypedNativeHandlers.registerGrowOLLB("__native_mut_int_cas", ::tIntCas) { x, e, n ->
+            (x as? MutableInt ?: mismatch("__native_mut_int_cas", "MutableInt")).compareAndSwapValue(e, n)
+        }
         TypedNativeHandlers.registerOO("__native_mut_deque_clear", ::tDqClear)
         TypedNativeHandlers.registerOOO("__native_mut_deque_push_back", ::tDqPushBack)
         TypedNativeHandlers.registerOOO("__native_mut_deque_push_front", ::tDqPushFront)

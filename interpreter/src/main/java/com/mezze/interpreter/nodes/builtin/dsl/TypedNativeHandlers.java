@@ -326,6 +326,21 @@ public final class TypedNativeHandlers {
         });
     }
 
+    /** (Object, long, long) -> boolean whose long arguments may have GROWN: the mutable Int's compare-and-swap. */
+    public interface GrowOLLB extends OLLB {
+        boolean big(Object a, Object b, Object c);
+    }
+
+    @FunctionalInterface
+    public interface BigTriPred { boolean apply(Object a, Object b, Object c); }
+
+    public static void registerGrowOLLB(String name, OLLB fast, BigTriPred big) {
+        ollb_.put(name, new GrowOLLB() {
+            @Override public boolean invoke(Object a, long b, long c) { return fast.invoke(a, b, c); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public boolean big(Object a, Object b, Object c) { return big.apply(a, b, c); }
+        });
+    }
+
     public static void registerGrowOL(String name, OL fast, BigUn big) {
         ol.put(name, new GrowOL() {
             @Override public long invoke(Object a) { return fast.invoke(a); }

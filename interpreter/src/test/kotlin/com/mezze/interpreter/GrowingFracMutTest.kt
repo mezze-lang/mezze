@@ -94,4 +94,13 @@ class GrowingFracMutTest {
               decr { n = c, delta = 3 }
               read_int { n = c }
         """))
+
+    @Test fun `compare and swap on grown values`() =
+        assertEquals("9223372036854775810", mut("int_to_mut, read_int, compare_and_swap", """
+            let main = {} -> perform LocalMut in do
+              let c = int_to_mut { n = $max + 1 }
+              let swapped = compare_and_swap { n = c, expected = $max + 1, new_val = $max + 3 }
+              let missed = compare_and_swap { n = c, expected = $max, new_val = 0 }
+              "$(int::to_str { n = read_int { n = c } })$(if swapped && missed == False then "" else " WRONG")"
+        """))
 }
