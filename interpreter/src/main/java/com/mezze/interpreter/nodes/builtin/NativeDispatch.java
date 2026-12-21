@@ -741,7 +741,7 @@ public final class NativeDispatch extends MezzeNode {
      * NOT "+" — the latter is form-encoding, not URL component encoding.
      */
     @TruffleBoundary
-    private static String urlEncodeComponent(String s) {
+    public static String urlEncodeComponent(String s) {
         // java.net.URLEncoder uses application/x-www-form-urlencoded which
         // encodes spaces as "+" and uppercases hex digits — close to what we
         // want but we need RFC 3986 component semantics: " " -> "%20" and
@@ -758,7 +758,7 @@ public final class NativeDispatch extends MezzeNode {
     }
 
     @TruffleBoundary
-    private static String urlDecodeComponent(String s) {
+    public static String urlDecodeComponent(String s) {
         try {
             return java.net.URLDecoder.decode(s, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {

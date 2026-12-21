@@ -434,3 +434,12 @@ build the WHOLE parameter map (every key and value percent-decoded, a Map insert
 the census also shows `string_substring` / `string_index_of` on the generic `CallNativeScalar` (17
 StringOps natives are declared scalar with no typed handler — the strops kernels call each once per
 pass, so the earlier census never saw them) and `url_decode_component` record-ABI. Next.
+Then (same day): `query_param` / `query_all` no longer build the map — one walk of the `k=v` pairs,
+decoding a value only for a matching key, `query_param` stopping at the first (`seq::find`):
+query_param 827 -> 277 ns, query_all 836 -> 277. And the 15 scalar-declared string natives with no
+typed handler got one (substring OLLO, index_of / last_index_of OOO, contains / starts / ends OOB,
+case / trim / reverse OO, replace / replace_all OOOO, repeat OLO; boundaried, A/B by
+`MEZZE_NO_TYPED_STR`), plus `url_encode/decode_component` declared scalar and typed: query_param
+277 -> 218, query_all 277 -> 240, query_params 687 -> 558. Net query_param 3.8x, query_all 3.5x.
+strops per-character rows unchanged (they call each op once per pass, so its ABI is noise there);
+match_path flat at ~445 (it re-`prepare`s the pattern every call — the route table prepares once).

@@ -92,6 +92,89 @@ object StringOps {
     }
 
     // ==================== String -> Int / Bool ====================
+    // ── The scalar-declared string natives with NO typed handler (2026-12-21) ─────────────────
+    // 17 were declared scalar-ABI and ran on CallNativeScalar (a boundary over a boxed Object[]).
+    // The strops kernels call each once per pass, so the census never saw them; the http query
+    // ops (bench/cases/httpops) call substring / index_of per element. Same bodies as the
+    // NativeOps below, behind a boundary (String internals are no PE material). concat and size
+    // have dedicated BDSL ops and are not here. MEZZE_NO_TYPED_STR=1 at run time = the A side.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tSubstring(x: Any, start: Long, end: Long): Any {
+        val s = x as String
+        val len = s.length
+        val a = Math.max(0, Math.min(len.toLong(), start)).toInt()
+        val b = Math.max(0, Math.min(len.toLong(), end)).toInt()
+        return if (a >= b) "" else s.substring(a, b)
+    }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tIndexOf(s: Any, sub: Any): Any {
+        val i = (s as String).indexOf(sub as String)
+        return if (i >= 0) MezzeVariant.some(i.toLong()) else MezzeVariant.none()
+    }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tLastIndexOf(s: Any, sub: Any): Any {
+        val i = (s as String).lastIndexOf(sub as String)
+        return if (i >= 0) MezzeVariant.some(i.toLong()) else MezzeVariant.none()
+    }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tContains(s: Any, sub: Any): Boolean = (s as String).contains(sub as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tStartsWith(s: Any, p: Any): Boolean = (s as String).startsWith(p as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tEndsWith(s: Any, p: Any): Boolean = (s as String).endsWith(p as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tToUpper(s: Any): Any = PrimitiveNatives.stringToUpperCase(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tToLower(s: Any): Any = PrimitiveNatives.stringToLowerCase(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tTrim(s: Any): Any = PrimitiveNatives.stringTrim(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tTrimStart(s: Any): Any = (s as String).trimStart { Character.isWhitespace(it) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tTrimEnd(s: Any): Any = (s as String).trimEnd { Character.isWhitespace(it) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tReverse(s: Any): Any = StringBuilder(s as String).reverse().toString()
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tReplace(s: Any, o: Any, n: Any): Any = PrimitiveNatives.stringReplaceFirst(s as String, o as String, n as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tReplaceAll(s: Any, o: Any, n: Any): Any = PrimitiveNatives.stringReplace(s as String, o as String, n as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tRepeat(s: Any, n: Long): Any = PrimitiveNatives.stringRepeat(s as String, n)
+
+    // URL component codec (std::codec::url): record-ABI before; the http query ops decode per pair.
+    private val URL_ENCODE_COMPONENT = NativeOp("__native_url_encode_component",
+        listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { args -> com.mezze.interpreter.nodes.builtin.NativeDispatch.urlEncodeComponent(args.string(0)) }
+    private val URL_DECODE_COMPONENT = NativeOp("__native_url_decode_component",
+        listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { args -> com.mezze.interpreter.nodes.builtin.NativeDispatch.urlDecodeComponent(args.string(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tUrlEncode(s: Any): Any = com.mezze.interpreter.nodes.builtin.NativeDispatch.urlEncodeComponent(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tUrlDecode(s: Any): Any = com.mezze.interpreter.nodes.builtin.NativeDispatch.urlDecodeComponent(s as String)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_STR") == null) {
+        TypedNativeHandlers.registerOO("__native_url_encode_component", ::tUrlEncode)
+        TypedNativeHandlers.registerOO("__native_url_decode_component", ::tUrlDecode)
+        TypedNativeHandlers.registerOLLO("__native_string_substring", ::tSubstring)
+        TypedNativeHandlers.registerOOO("__native_string_index_of", ::tIndexOf)
+        TypedNativeHandlers.registerOOO("__native_string_last_index_of", ::tLastIndexOf)
+        TypedNativeHandlers.registerOOB("__native_string_contains", ::tContains)
+        TypedNativeHandlers.registerOOB("__native_string_starts_with", ::tStartsWith)
+        TypedNativeHandlers.registerOOB("__native_string_ends_with", ::tEndsWith)
+        TypedNativeHandlers.registerOO("__native_string_to_upper", ::tToUpper)
+        TypedNativeHandlers.registerOO("__native_string_to_lower", ::tToLower)
+        TypedNativeHandlers.registerOO("__native_string_trim", ::tTrim)
+        TypedNativeHandlers.registerOO("__native_string_trim_start", ::tTrimStart)
+        TypedNativeHandlers.registerOO("__native_string_trim_end", ::tTrimEnd)
+        TypedNativeHandlers.registerOO("__native_string_reverse", ::tReverse)
+        TypedNativeHandlers.registerOOOO("__native_string_replace", ::tReplace)
+        TypedNativeHandlers.registerOOOO("__native_string_replace_all", ::tReplaceAll)
+        TypedNativeHandlers.registerOLO("__native_string_repeat", ::tRepeat)
+      }
+    }
+
     private val SIZE = NativeOp("__native_string_size",
         listOf(Param("s", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
     ) { args -> PrimitiveNatives.stringLength(args.string(0)).toLong() }

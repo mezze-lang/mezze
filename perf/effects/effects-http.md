@@ -128,6 +128,20 @@
 
 `auth_header`, `bad_request`, `body_bytes`, `body_json`, `body_str`, `catching`, `catching_any`, `chunks`, `client`, `created`, `default_http_config`, `default_server_config`, `delete_request`, `ensure_ok`, `events`, `fetch_all`, `fetch_all_ok`, `format_error`, `from_json_result`, `get_content_length`, `get_content_type`, `get_header`, `get_request`, `head_request`, `helidon_log_level_name`, `incoming`, `incoming_streamed`, `is_client_error`, `is_client_issue`, `is_redirect`, `is_retryable`, `is_server_error`, `is_server_issue`, `is_success`, `json_or`, `json_result`, `make_full_request`, `make_request`, `messages`, `mock_delete`, `mock_get`, `mock_http_rules`, `mock_json`, `mock_otherwise`, `mock_post`, `mock_put`, `mock_rules`, `mock_status`, `mocks`, `no_base_client`, `no_content`, `not_found`, `on_delete`, `on_err`, `on_get`, `on_head`, `on_method`, `on_ok`, `on_options`, `on_patch`, `on_post`, `on_put`, `one_decoded`, `options_request`, `or_else`, `or_throw`, `otherwise`, `patch_request`, `post_request`, `put_request`, `query_decoded`, `redirect`, `redirect_with`, `request`, `request_header`, `response_file`, `response_json`, `response_ok_text`, `response_status`, `response_stream`, `retry`, `route`, `router`, `routes`, `server_error`, `socket_pair`, `sse`, `sse_event`, `sse_format`, `sse_parse`, `text_or`, `text_result`, `with_accept`, `with_api_key`, `with_auth`, `with_basic`, `with_bearer`, `with_body`, `with_content_type`, `with_download`, `with_graceful_shutdown`, `with_header`, `with_headers`, `with_json`, `with_method`, `with_query`, `with_text`, `with_timeout`
 
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `http::query_all_foldpairs` | 276 701 | httpops:3 |
+| `http::query_all_foldpairs_typed` | 239 596 | httpops:3 |
+| `http::query_param_findpairs` | 276 754 | httpops:5 |
+| `http::query_param_findpairs_typed` | 217 619 | httpops:5 |
+| `http::query_params_typed` | 542 172 | httpops:6 |
+
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `http::set`) are NOT counted here — the scan looks for
 `module::op`. Some measured mut work is invisible for that reason;

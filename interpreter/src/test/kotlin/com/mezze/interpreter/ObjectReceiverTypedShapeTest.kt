@@ -435,4 +435,17 @@ class ObjectReceiverTypedShapeTest {
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_agent_restart"))
         assertNotNull(TypedNativeHandlers.lookupOLLO("__native_scripted_next"), "scripted_next")
     }
+
+    /** The string natives declared scalar with no typed handler, and the URL component codec (2026-12-21). */
+    @Test
+    fun `the string natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupOLLO("__native_string_substring"))
+        for (n in listOf("index_of", "last_index_of")) assertNotNull(TypedNativeHandlers.lookupOOO("__native_string_$n"), n)
+        for (n in listOf("contains", "starts_with", "ends_with")) assertNotNull(TypedNativeHandlers.lookupOOB("__native_string_$n"), n)
+        for (n in listOf("to_upper", "to_lower", "trim", "trim_start", "trim_end", "reverse"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_string_$n"), n)
+        for (n in listOf("replace", "replace_all")) assertNotNull(TypedNativeHandlers.lookupOOOO("__native_string_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOLO("__native_string_repeat"))
+        for (n in listOf("encode", "decode")) assertNotNull(TypedNativeHandlers.lookupOO("__native_url_${n}_component"), n)
+    }
 }

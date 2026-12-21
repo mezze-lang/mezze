@@ -2271,13 +2271,31 @@ pub let query_params: { url: Str } -> Map Str [Str] = { url } ->
 
 ## Every value a query gave for `name`, in order; `[]` if absent.
 pub let query_all: { url: Str, name: Str } -> [Str] = { url, name } ->
-  match map::get { m = query_params { url = url }, k = name } is
-    Some { val } -> val
-    None -> []
+  seq::fold {
+    xs = str::split { s = query_of { url = url }, delimiter = "&" },
+    init = [],
+    f = { acc, x } -> if query_has { pair = x, name = name } then seq::push { xs = acc, x = query_value { pair = x } } else acc,
+  }
 
 ## The FIRST value a query gave for `name` (repeats are not an error).
+## Stops at the first pair whose key matches, and decodes only that pair's value: building the
+## whole parameter map (query_params) to read one name cost 827 ns a call (bench/cases/httpops k5).
 pub let query_param: { url: Str, name: Str } -> Option Str = { url, name } ->
-  seq::first { xs = query_all { url = url, name = name } }
+  match seq::find { xs = str::split { s = query_of { url = url }, delimiter = "&" }, p = { x } -> query_has { pair = x, name = name } } is
+    Some { val } -> Some { val = query_value { pair = val } }
+    None -> None
+
+## Whether one `k=v` pair's decoded key (the whole pair when it has no `=`) is `name`. An empty pair
+## (`a=1&&b=2`) is no parameter, as in query_params.
+let query_has: { pair: Str, name: Str } -> Bool = { pair, name } ->
+  if pair == "" then False else match str::index_of { s = pair, sub = "=" } is
+    None -> url_decode_component { s = pair } == name
+    Some { val = i } -> url_decode_component { s = str::substring { s = pair, start = 0, end = i } } == name
+
+## One `k=v` pair's decoded value ("" when it has no `=`).
+let query_value: { pair: Str } -> Str = { pair } -> match str::index_of { s = pair, sub = "=" } is
+  None -> ""
+  Some { val = i } -> url_decode_component { s = str::substring { s = pair, start = i + 1, end = str::size { s = pair } } }
 
 ## What the request carried where something else was wanted — the failure a
 ## handler meets when it decodes a path parameter or a query.
