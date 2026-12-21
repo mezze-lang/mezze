@@ -328,6 +328,12 @@ final class FlpSimdKernels {
         LongVector[] extraVecs     = broadcastExtras(extraLits);
 
         LongVector accVec = LongVector.zero(Vectors.SPECIES);
+        // THE GROWING Int: the bounds of every element this loop reads, for FlpSimd.provablyExact at the end.
+        // Folded into the loop rather than a pass of its own: an array past the cache cost a second pass as
+        // much as the sum (intloop k5 190 -> 643 ps). Compare + blend, which AVX2 has; a lanewise long
+        // min/max does not exist below AVX-512, and one un-intrinsified op boxes every vector in the loop.
+        LongVector vlo = LongVector.broadcast(Vectors.SPECIES, Long.MAX_VALUE);
+        LongVector vhi = LongVector.broadcast(Vectors.SPECIES, Long.MIN_VALUE);
         long countAcc = 0;
         // Short-circuit state, with the SAME meaning the scalar loop gives it:
         // for ANY and FIND `found` is a match, for ALL and NONE it is a
@@ -342,6 +348,8 @@ final class FlpSimdKernels {
 
         for (; i < bound; i += Vectors.VL) {
             LongVector v = LongVector.fromArray(Vectors.SPECIES, data, off + i);
+            vlo = vlo.blend(v, v.lt(vlo));
+            vhi = vhi.blend(v, vhi.lt(v));
 
             // Filter before or after the map, as written — see the range
             // pipeline above for what ignoring this cost.
@@ -471,6 +479,17 @@ final class FlpSimdKernels {
             }
         }
 
+        // Proven, or the caller recomputes exactly (every stage is pure). Elements the vector loop read are in
+        // vlo / vhi; the scalar tail's ran through the exact flpOp and are added here for the fold bound.
+        long lo = vlo.reduceLanes(VectorOperators.MIN), hi = vhi.reduceLanes(VectorOperators.MAX);
+        for (int t = bound; t < i && t < n; t++) {
+            lo = Math.min(lo, data[off + t]);
+            hi = Math.max(hi, data[off + t]);
+        }
+        if (lo <= hi && !FlpSimd.provablyExact(lo, hi, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits,
+                filterPreOp, filterPreRhs, filterFirst, foldOp, foldInit, sinkPredPreOp, sinkPredPreRhs)) {
+            return FlpSimd.UNPROVEN;
+        }
         if (sinkKind == MezzeBytecodeRootNode.FLP_SINK_ANY
                 || sinkKind == MezzeBytecodeRootNode.FLP_SINK_ALL
                 || sinkKind == MezzeBytecodeRootNode.FLP_SINK_FIND
@@ -581,14 +600,9 @@ final class FlpSimdKernels {
 
     // Scalar op/cmp mirrors of FusedLongPipeline (for tail elements)
     private static long flpOp(int op, long a, long b) {
-        return switch (op) {
-            case OP_ADD -> a + b;
-            case OP_SUB -> a - b;
-            case OP_MUL -> a * b;
-            case OP_DIV -> a / b;
-            case OP_MOD -> a % b;
-            default -> a;
-        };
+        // EXACT, as the scalar pipeline (the growing Int). The vector loop is entered only when
+        // FlpSimd.provablyExact showed no stage can leave 64 bits, so this never throws there in practice.
+        return MezzeBytecodeRootNode.FusedLongPipeline.flpOp(op, a, b);
     }
 
     private static boolean flpCmp(int op, long a, long b) {

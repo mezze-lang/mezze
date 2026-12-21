@@ -281,24 +281,13 @@ public final class DequeNatives {
 
 
     @TruffleBoundary
-    public static long sum(MezzeDeque deque) {
-        long total = 0;
-        for (Object elem : deque) {
-            if (elem instanceof Long l) total += l;
-            else if (elem instanceof Integer n) total += n;
-        }
-        return total;
+    public static Object sum(MezzeDeque deque) {
+        return com.mezze.datastructures.util.ExactLong.sumObjects(deque);   // exact: the growing Int
     }
 
     @TruffleBoundary
-    public static long product(MezzeDeque deque) {
-        if (deque.isEmpty()) return 1L;
-        long result = 1;
-        for (Object elem : deque) {
-            if (elem instanceof Long l) result *= l;
-            else if (elem instanceof Integer n) result *= n;
-        }
-        return result;
+    public static Object product(MezzeDeque deque) {
+        return com.mezze.datastructures.util.ExactLong.productObjects(deque);   // exact: the growing Int
     }
 
 

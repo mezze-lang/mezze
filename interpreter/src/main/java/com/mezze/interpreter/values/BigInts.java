@@ -22,13 +22,10 @@ public final class BigInts {
     private BigInts() {
     }
 
-    private static final BigInteger LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
-    private static final BigInteger LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
-
     /** A BigInteger result in its canonical form: a {@code Long} when it fits. */
     @TruffleBoundary
     public static Object norm(BigInteger b) {
-        return (b.compareTo(LONG_MIN) >= 0 && b.compareTo(LONG_MAX) <= 0) ? (Object) b.longValue() : b;
+        return com.mezze.datastructures.util.ExactLong.norm(b);   // one definition of the canonical form
     }
 
     /** An Int value (Long or BigInteger) as a BigInteger. */

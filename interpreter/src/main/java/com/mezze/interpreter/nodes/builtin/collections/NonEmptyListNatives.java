@@ -236,13 +236,13 @@ public final class NonEmptyListNatives {
      * one does not.
      */
     @TruffleBoundary
-    public static long sum(MezzeNonEmptyList list) {
-        long total = 0;
+    public static Object sum(MezzeNonEmptyList list) {
+        Object total = 0L;   // exact: the growing Int
         int n = list.size();
         for (int i = 0; i < n; i++) {
             Object elem = list.get(i);
-            if (elem instanceof Long l) total += l;
-            else if (elem instanceof Integer x) total += x;
+            if (elem instanceof Long || elem instanceof java.math.BigInteger) total = com.mezze.datastructures.util.ExactLong.add(total, elem);
+            else if (elem instanceof Integer x) total = com.mezze.datastructures.util.ExactLong.add(total, (long) x);
         }
         return total;
     }

@@ -417,30 +417,37 @@ public final class SetNatives {
 
 
     @TruffleBoundary
-    public static long sum(MezzeSet set) {
+    public static Object sum(MezzeSet set) {
         // A set of Ints already stores them in a `long[]`; the iterator and
         // `toArray()` both hand back `Object`, so the generic walk below boxes
         // every element only to unbox it again one line later. MEASURED: that
         // boxing IS the set fold's remaining cost once the guest callback is
         // gone (7 447 ps/elem on `fuseall` kernel 7).
         if (set.storage() instanceof com.mezze.datastructures.set.LongTrieSetStorage ls) {
-            return ls.sumLongs();
+            try {
+                return ls.sumLongs();
+            } catch (ArithmeticException grows) {
+                // the total left 64 bits: sum again in Int form below
+            }
         }
-        long[] total = {0L};
+        // EXACT (the growing Int): Longs and BigIntegers alike.
+        Object[] total = {0L};
         set.walkElems(elem -> {
-            if (elem instanceof Long l) total[0] += l;
-            else if (elem instanceof Integer n) total[0] += n;
+            if (elem instanceof Long || elem instanceof Integer || elem instanceof java.math.BigInteger) {
+                total[0] = com.mezze.datastructures.util.ExactLong.add(total[0], elem instanceof Integer n ? (Object) (long) n : elem);
+            }
         });
         return total[0];
     }
 
     @TruffleBoundary
-    public static long product(MezzeSet set) {
+    public static Object product(MezzeSet set) {
         if (set.isEmpty()) return 1L;
-        long[] result = {1L};
+        Object[] result = {1L};
         set.walkElems(elem -> {
-            if (elem instanceof Long l) result[0] *= l;
-            else if (elem instanceof Integer n) result[0] *= n;
+            if (elem instanceof Long || elem instanceof Integer || elem instanceof java.math.BigInteger) {
+                result[0] = com.mezze.datastructures.util.ExactLong.multiply(result[0], elem instanceof Integer n ? (Object) (long) n : elem);
+            }
         });
         return result[0];
     }

@@ -447,8 +447,15 @@ public final class SeqNatives {
      * and this runs the exact same vectorized code as `xs.sum {}`.
      */
     @TruffleBoundary
-    public static long foldReduceLong(MezzeSeq seq, int opOrdinal, long init) {
+    public static Object foldReduceLong(MezzeSeq seq, int opOrdinal, long init) {
         SeqStorage storage = seq.getStorage();
+        // EXACT for the two ops that can leave 64 bits (the growing Int); the others cannot.
+        if (opOrdinal == SeqReduceLongSIMDNode.OP_ADD) {
+            return com.mezze.datastructures.util.ExactLong.add(init, sum(seq));
+        }
+        if (opOrdinal == SeqReduceLongSIMDNode.OP_MUL) {
+            return com.mezze.datastructures.util.ExactLong.multiply(init, product(seq));
+        }
         if (storage instanceof LongSeqStorage longStorage) {
             // GATED: the node names `jdk.incubator.vector` types with no guard of
             // its own, so reaching it on a runtime without the module is the BUG 43
@@ -1092,7 +1099,7 @@ public final class SeqNatives {
     }
 
     @TruffleBoundary
-    public static long sum(MezzeSeq seq) {
+    public static Object sum(MezzeSeq seq) {
         SeqStorage storage = seq.getStorage();
         if (storage instanceof LongSeqStorage longStorage) {
             // Scalar array-loop over unboxed longs.
@@ -1109,18 +1116,11 @@ public final class SeqNatives {
             long[] data = longStorage.rawData();
             int off = longStorage.rawOffset();
             if (data == null) { data = longStorage.getArray(); off = 0; }
-            long total = 0;
-            for (int i = 0; i < n; i++) total += data[off + i];
-            return total;
+            // EXACT (the growing Int; B-22: this wrapped while `+` trapped). Branch-free split sum.
+            return com.mezze.datastructures.util.ExactLong.sum(data, off, n);
         }
-        // Fallback for boxed storage
-        long total = 0;
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof Long l) total += l;
-            else if (elem instanceof Integer n) total += n;
-        }
-        return total;
+        // Boxed storage: Longs and BigIntegers alike (a seq holding a grown Int is never long-backed).
+        return com.mezze.datastructures.util.ExactLong.sumObjects(seq);
     }
 
     @TruffleBoundary
@@ -1147,21 +1147,17 @@ public final class SeqNatives {
     }
 
     @TruffleBoundary
-    public static long product(MezzeSeq seq) {
+    public static Object product(MezzeSeq seq) {
         if (seq.isEmpty()) return 1L;
-        // OPTIMIZED: Use specialized node for unboxed long storage
         SeqStorage storage = seq.getStorage();
-        if (storage instanceof LongSeqStorage longStorage) {
-            return SeqProductLongNode.getUncached().execute(longStorage);
+        if (storage instanceof LongSeqStorage ls) {
+            // EXACT (the growing Int): SeqProductLongNode wrapped.
+            long[] data = ls.rawData();
+            int off = ls.rawOffset();
+            if (data == null) { data = ls.getArray(); off = 0; }
+            return com.mezze.datastructures.util.ExactLong.product(data, off, ls.size());
         }
-        // Fallback for boxed storage
-        long result = 1;
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof Long l) result *= l;
-            else if (elem instanceof Integer n) result *= n;
-        }
-        return result;
+        return com.mezze.datastructures.util.ExactLong.productObjects(seq);
     }
 
     @TruffleBoundary

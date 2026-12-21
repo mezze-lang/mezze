@@ -11,3 +11,6 @@ k8 map fold (values)   2022   sum=499999500000
 # k1 468/459  k2 3036/2954  k3 66/63  k4 648/647  k5 221/200  k6 745/762  k7 1276/1237  k8 2441/2157 — all within noise, checksums identical.
 # after STEP 2 (every Int route agrees: BigInts natives, Grow typed handlers, saturating long accessors), A = step-1 build, B = step 2:
 # k1 487/450  k2 2978/2949  k3 62/63  k4 653/660  k5 172/167  k6 752/752  k7 1290/1236  k8 2360/2061 — within noise, checksums identical.
+# after STEP 4 (fused/SIMD/sum paths exact), A = step-2 build, B = step 4:
+# k1 449/463  k2 2969/2937  k3 69/9 (SumRangeLongNode closed form)  k4 652/653  k5 199/235 (+18%: array SIMD gathers bounds in-loop for the exactness proof)
+# k6 753/771  k7 1301/1303  k8 2082/1946 — checksums identical. iterstage k1 52/1, k2-k6 within 4%.

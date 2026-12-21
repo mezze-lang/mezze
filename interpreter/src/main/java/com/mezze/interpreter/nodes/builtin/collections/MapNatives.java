@@ -339,8 +339,19 @@ public final class MapNatives {
      * One `@TruffleBoundary` for the whole loop, not one per element.
      */
     @TruffleBoundary
-    public static long sumValues(MezzeMap map) {
-        return map.storage().sumLongValues();
+    public static Object sumValues(MezzeMap map) {
+        try {
+            return map.storage().sumLongValues();
+        } catch (ArithmeticException grows) {
+            // The GROWING Int: the total (or a value) left 64 bits.
+            Object[] acc = {0L};
+            map.walkEntries((k, v) -> {
+                if (v instanceof Long || v instanceof Integer || v instanceof java.math.BigInteger) {
+                    acc[0] = com.mezze.datastructures.util.ExactLong.add(acc[0], v instanceof Integer i ? (Object) (long) i : v);
+                }
+            });
+            return acc[0];
+        }
     }
 
     public static Object fold(MezzeMap map, Object init, MezzeFunction folder,

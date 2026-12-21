@@ -372,12 +372,12 @@ public final class SortedMapNatives {
      * `FoldToSumRewriter` refuses to rewrite a folder that reads the key.
      */
     public static Object sumValues(MezzeSortedMap map) {
-        long sum = 0;
+        Object sum = 0L;   // exact: the growing Int
         int n = map.size();
         for (int i = 0; i < n; i++) {
             Object v = map.valueAt(i);
-            if (v instanceof Long l) sum += l;
-            else if (v instanceof Number num) sum += num.longValue();
+            if (v instanceof Long || v instanceof java.math.BigInteger) sum = com.mezze.datastructures.util.ExactLong.add(sum, v);
+            else if (v instanceof Number num) sum = com.mezze.datastructures.util.ExactLong.add(sum, num.longValue());
             else throw new IllegalStateException(
                     "sorted_map::sum_values over a non-numeric value: "
                     + (v == null ? "null" : v.getClass().getSimpleName()));

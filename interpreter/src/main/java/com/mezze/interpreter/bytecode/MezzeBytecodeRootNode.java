@@ -4886,6 +4886,29 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long sinkPredCmpRhs, long foldInit,
                 long takeLimit,
                 Node node, InlinedLoopConditionProfile loopProfile) {
+            try {
+                return runLong(config, extraOps, extraLits, data, off, n, cells, mapOperand, filterPreRhs,
+                        filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: a stage left 64 bits. Every stage is pure, so restart in BigInteger form.
+                CompilerDirectives.transferToInterpreter();
+                boolean hasTake = (config & (1 << 30)) != 0;
+                FlpBig.Source src = cells == null
+                        ? FlpBig.ofArray(data, off, hasTake ? (int) Math.min(n, takeLimit) : n)
+                        : FlpBig.ofIterator(cells.iterator(), n);
+                return FlpBig.eval(config, extraOps, extraLits, src, mapOperand, filterPreRhs, filterCmpRhs,
+                        sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+            }
+        }
+
+        private static Object runLong(
+                int config, int extraOps, long[] extraLits, long[] data, int off, int n,
+                com.mezze.datastructures.list.MezzeList<?> cells,
+                long mapOperand, long filterPreRhs,
+                long filterCmpRhs, long sinkPredPreRhs,
+                long sinkPredCmpRhs, long foldInit,
+                long takeLimit,
+                Node node, InlinedLoopConditionProfile loopProfile) {
             // Unpack config — each field is PE-constant.
             int sinkKind      = config & 0xF;
             int mapOp         = ((config >> 4) & 0xF) - 1;
@@ -4933,11 +4956,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // FlpSimd.vectorisable for what the vector path costs otherwise.
                     && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
                             filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
-                return FlpSimd.flpArraySimd(data, off, n, sinkKind,
+                Object simd = FlpSimd.flpArraySimd(data, off, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
                         foldOp, foldInit, filterFirst,
                         sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
+                if (simd != FlpSimd.UNPROVEN) return simd;   // else: the exact scalar loop below
             }
 
             long acc = foldInit;
@@ -5074,92 +5098,73 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long filterCmpRhs, long sinkPredPreRhs,
                 long sinkPredCmpRhs, long foldInit,
                 long takeLimit) {
-            int sinkKind      = config & 0xF;
-            int mapOp         = ((config >> 4) & 0xF) - 1;
-            int filterPreOp   = ((config >> 8) & 0xF) - 1;
-            int filterCmpOp   = ((config >> 12) & 0xF) - 1;
-            int sinkPredPreOp = ((config >> 16) & 0xF) - 1;
-            int sinkPredCmpOp = ((config >> 20) & 0xF) - 1;
-            int foldOp        = ((config >> 24) & 0xF) - 1;
-            boolean selfMap    = (config & (1 << 28)) != 0;
-            boolean filterFirst = (config & (1 << 29)) != 0;
-
+            // A sequence of Ints that is not long-backed — every EMPTY one built from an Object[], and one that
+            // holds a GROWING Int past 64 bits. Evaluated in Int form (FlpBig), which also materialises the
+            // to_seq / to_list sinks (2026-12-19: this fallback used to hand back the untouched accumulator).
             int n = seq.size();
-            boolean hasTake = (config & (1 << 30)) != 0;
-            if (hasTake) n = (int) Math.min(n, takeLimit);
-            long acc = foldInit;
-            boolean found = false;
-            long foundVal = 0;
-            boolean reduceNeedInit = sinkKind == FLP_SINK_REDUCE;
-            if (reduceNeedInit && n == 0) return flpResultReduceEmpty();
-            // A MATERIALISING SINK HAS TO MATERIALISE HERE TOO. This fallback — a
-            // sequence of Ints that is not long-backed, which includes every EMPTY one
-            // built from an Object[] — had no case for to_seq / to_list and fell out
-            // of the loop into `flpResult`, handing back the untouched accumulator: a
-            // Long where a sequence was promised. Found 2026-12-19 through
-            // `map::map_values` over an emptied map ("Expected MezzeSeq for field
-            // 'vs', got: Long").
-            boolean materializes = sinkKind == FLP_SINK_TO_SEQ || sinkKind == FLP_SINK_TO_LIST;
-            long[] matData = materializes ? new long[n] : null;
-            int matCount = 0;
-            for (int i = 0; i < n; i++) {
-                Object raw = seq.get(i);
-                long v = raw instanceof Long l ? l : ((Number) raw).longValue();
-                if (filterFirst && filterCmpOp >= 0) {
-                    long fv = filterPreOp >= 0
-                            ? flpOp(filterPreOp, v, filterPreRhs) : v;
-                    if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
-                }
-                if (mapOp >= 0) v = flpOp(mapOp, v, selfMap ? v : mapOperand);
-                if (extraOps != 0) v = flpApplyExtraMaps(extraOps, extraLits, v);
-                if (!filterFirst && filterCmpOp >= 0) {
-                    long fv = filterPreOp >= 0
-                            ? flpOp(filterPreOp, v, filterPreRhs) : v;
-                    if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
-                }
-                if (materializes) { matData[matCount++] = v; }
-                else if (sinkKind == FLP_SINK_SUM) { acc = flpOp(foldOp, acc, v); }
-                else if (sinkKind == FLP_SINK_REDUCE) {
-                    if (reduceNeedInit) { acc = v; reduceNeedInit = false; }
-                    else { acc = flpOp(foldOp, acc, v); }
-                }
-                else if (sinkKind == FLP_SINK_COUNT) { acc++; }
-                else if (sinkKind == FLP_SINK_ANY) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    } else { found = true; break; }
-                } else if (sinkKind == FLP_SINK_ALL) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (!flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    }
-                } else if (sinkKind == FLP_SINK_FIND) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; foundVal = v; break; }
-                    }
-                } else if (sinkKind == FLP_SINK_NONE) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    } else { found = true; break; }
-                }
-            }
-            if (sinkKind == FLP_SINK_REDUCE && reduceNeedInit) return flpResultReduceEmpty();
-            if (sinkKind == FLP_SINK_TO_SEQ) return FusedLongRangePipeline.flpResultToSeq(matData, matCount);
-            if (sinkKind == FLP_SINK_TO_LIST) return FusedLongRangePipeline.flpResultToList(matData, matCount);
-            return flpResult(sinkKind, acc, found, foundVal);
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, takeLimit);
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofIterator(seq.iterator(), n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
         }
 
+        /**
+         * EXACT, for the GROWING Int (2026-12-21): overflow throws ArithmeticException (one jump-on-overflow
+         * per op in compiled code), which the fused op catches to finish the work in BigInteger (flpOpBig).
+         * It used to WRAP — a silent wrong answer: `go { acc * b }` to 2^100 answered 0. Division or remainder
+         * by zero is the guest error, as on every other route (it leaked the host `/ by zero`).
+         */
         static long flpOp(int op, long a, long b) {
             return switch (op) {
-                case 0 -> a + b;   // ADD
-                case 1 -> a - b;   // SUB
-                case 2 -> a * b;   // MUL
-                case 3 -> a / b;   // DIV
-                case 4 -> a % b;   // MOD
+                case 0 -> Math.addExact(a, b);        // ADD
+                case 1 -> Math.subtractExact(a, b);   // SUB
+                case 2 -> Math.multiplyExact(a, b);   // MUL
+                case 3 -> flpDiv(a, b);               // DIV
+                case 4 -> flpMod(a, b);               // MOD
                 default -> a;
+            };
+        }
+
+        static long flpDiv(long a, long b) {
+            if (b == 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Division");
+            }
+            if (a == Long.MIN_VALUE && b == -1) throw new ArithmeticException("int_min / -1 grows");
+            return a / b;
+        }
+
+        static long flpMod(long a, long b) {
+            if (b == 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Modulo");
+            }
+            return a % b;
+        }
+
+        /** The same op on Int values in either form (BigInts), for a fused loop that left 64 bits. */
+        @TruffleBoundary
+        static Object flpOpBig(int op, Object a, Object b) {
+            return switch (op) {
+                case 0 -> com.mezze.interpreter.values.BigInts.add(a, b);
+                case 1 -> com.mezze.interpreter.values.BigInts.subtract(a, b);
+                case 2 -> com.mezze.interpreter.values.BigInts.multiply(a, b);
+                case 3 -> com.mezze.interpreter.values.BigInts.divide(a, b);
+                case 4 -> com.mezze.interpreter.values.BigInts.remainder(a, b);
+                default -> a;
+            };
+        }
+
+        @TruffleBoundary
+        static boolean flpCmpBig(int op, Object a, Object b) {
+            int c = com.mezze.interpreter.values.BigInts.compare(a, b);
+            return switch (op) {
+                case 5 -> c == 0;
+                case 6 -> c != 0;
+                case 7 -> c < 0;
+                case 8 -> c <= 0;
+                case 9 -> c > 0;
+                case 10 -> c >= 0;
+                default -> false;
             };
         }
 
@@ -5274,6 +5279,28 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long takeLimit,
                 @Bind Node node,
                 @Cached InlinedLoopConditionProfile loopProfile) {
+            try {
+                return rangeLong(config, extraOps, extraLits, start, end, mapOperand, filterPreRhs,
+                        filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: a stage left 64 bits. Every stage is pure, so restart in BigInteger form.
+                CompilerDirectives.transferToInterpreter();
+                int n = (int) (end - start);
+                if ((config & (1 << 30)) != 0) n = (int) Math.min(n, takeLimit);
+                return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofRange(start, n), mapOperand,
+                        filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+            }
+        }
+
+        static Object rangeLong(
+                int config, int extraOps, long[] extraLits,
+                long start, long end,
+                long mapOperand, long filterPreRhs,
+                long filterCmpRhs, long sinkPredPreRhs,
+                long sinkPredCmpRhs, long foldInit,
+                long takeLimit,
+                Node node,
+                InlinedLoopConditionProfile loopProfile) {
             // Unpack config — each field is PE-constant.
             CompilerAsserts.partialEvaluationConstant(config);
             int sinkKind      = config & 0xF;
@@ -5325,11 +5352,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // FlpSimd.vectorisable for what the vector path costs otherwise.
                     && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
                             filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
-                return FlpSimd.flpRangeSimd(start, n, sinkKind,
+                Object simd = FlpSimd.flpRangeSimd(start, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
                         foldOp, foldInit, filterFirst,
                         sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
+                if (simd != FlpSimd.UNPROVEN) return simd;   // else: the exact scalar loop below
             }
 
             long acc = foldInit;
@@ -5519,7 +5547,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init, long p1Init,
                 long condRhs, long p0Rhs, long p1Rhs,
@@ -5539,21 +5567,46 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
             // Loop while the condition is NOT met (the condition triggers
             // the base case, so we loop while it's false).
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp,
-                            condOnP0 ? p0 : p1, condRhs))) {
-                long newP0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, p0Other ? p1 : p0Rhs)
-                        : p0;
-                long newP1 = p1Op >= 0
-                        ? FusedLongPipeline.flpOp(p1Op, p1, p1Other ? p0 : p1Rhs)
-                        : p1;
-                p0 = newP0;
-                p1 = newP1;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp,
+                                condOnP0 ? p0 : p1, condRhs))) {
+                    long newP0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, p0Other ? p1 : p0Rhs)
+                            : p0;
+                    long newP1 = p1Op >= 0
+                            ? FusedLongPipeline.flpOp(p1Op, p1, p1Other ? p0 : p1Rhs)
+                            : p1;
+                    p0 = newP0;
+                    p1 = newP1;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: an update left 64 bits. Finish from THIS iteration's state (the
+                // values before the failing update — pure arithmetic, so nothing is repeated) in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, p1, condRhs, p0Rhs, p1Rhs);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultIdx == 0 ? p0 : p1;
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, Object p1, long condRhs, long p0Rhs, long p1Rhs) {
+            int condCmpOp    = config & 0xF;
+            boolean condOnP0 = (config & (1 << 4)) != 0;
+            int p0Op         = ((config >> 5) & 0xF) - 1;
+            int p1Op         = ((config >> 9) & 0xF) - 1;
+            int resultIdx    = (config >> 13) & 0x3;
+            boolean p0Other  = (config & (1 << 15)) != 0;
+            boolean p1Other  = (config & (1 << 16)) != 0;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, condOnP0 ? p0 : p1, condRhs)) {
+                Object newP0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, p0Other ? p1 : (Object) p0Rhs) : p0;
+                Object newP1 = p1Op >= 0 ? FusedLongPipeline.flpOpBig(p1Op, p1, p1Other ? p0 : (Object) p1Rhs) : p1;
+                p0 = newP0;
+                p1 = newP1;
+            }
             return resultIdx == 0 ? p0 : p1;
         }
     }
@@ -5630,7 +5683,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop3P {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init, long p1Init, long p2Init,
                 long condRhs, long p0Rhs, long p1Rhs, long p2Rhs,
@@ -5652,29 +5705,64 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
             // Loop while the condition is NOT met: the condition triggers the
             // base case, exactly as in the 2-param operation.
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp,
-                            condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2,
-                            condRhs))) {
-                // All three new values are computed from the OLD ones before
-                // any is stored, so `p1 = p1 + p0` sees the old p0 — the same
-                // rule the 2-param operation follows.
-                long newP0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, fltl3Rhs(p0Src, p0Rhs, p0, p1, p2))
-                        : p0;
-                long newP1 = p1Op >= 0
-                        ? FusedLongPipeline.flpOp(p1Op, p1, fltl3Rhs(p1Src, p1Rhs, p0, p1, p2))
-                        : p1;
-                long newP2 = p2Op >= 0
-                        ? FusedLongPipeline.flpOp(p2Op, p2, fltl3Rhs(p2Src, p2Rhs, p0, p1, p2))
-                        : p2;
-                p0 = newP0;
-                p1 = newP1;
-                p2 = newP2;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp,
+                                condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2,
+                                condRhs))) {
+                    // All three new values are computed from the OLD ones before
+                    // any is stored, so `p1 = p1 + p0` sees the old p0 — the same
+                    // rule the 2-param operation follows.
+                    long newP0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, fltl3Rhs(p0Src, p0Rhs, p0, p1, p2))
+                            : p0;
+                    long newP1 = p1Op >= 0
+                            ? FusedLongPipeline.flpOp(p1Op, p1, fltl3Rhs(p1Src, p1Rhs, p0, p1, p2))
+                            : p1;
+                    long newP2 = p2Op >= 0
+                            ? FusedLongPipeline.flpOp(p2Op, p2, fltl3Rhs(p2Src, p2Rhs, p0, p1, p2))
+                            : p2;
+                    p0 = newP0;
+                    p1 = newP1;
+                    p2 = newP2;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int — see FusedLongTailLoop: finish from this iteration's state in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, p1, p2, condRhs, p0Rhs, p1Rhs, p2Rhs);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultIdx == 0 ? p0 : resultIdx == 1 ? p1 : p2;
+        }
+
+        private static Object rhs(int src, long lit, Object p0, Object p1, Object p2) {
+            switch (src) {
+                case 1: return p0;
+                case 2: return p1;
+                case 3: return p2;
+                default: return lit;
+            }
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, Object p1, Object p2, long condRhs, long p0Rhs, long p1Rhs, long p2Rhs) {
+            int condCmpOp = config & 0xF;
+            int condOnIdx = (config >> 4) & 0x3;
+            int p0Op      = ((config >> 6) & 0xF) - 1;
+            int p1Op      = ((config >> 10) & 0xF) - 1;
+            int p2Op      = ((config >> 14) & 0xF) - 1;
+            int resultIdx = (config >> 18) & 0x3;
+            int p0Src     = (config >> 20) & 0x3;
+            int p1Src     = (config >> 22) & 0x3;
+            int p2Src     = (config >> 24) & 0x3;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2, condRhs)) {
+                Object n0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, rhs(p0Src, p0Rhs, p0, p1, p2)) : p0;
+                Object n1 = p1Op >= 0 ? FusedLongPipeline.flpOpBig(p1Op, p1, rhs(p1Src, p1Rhs, p0, p1, p2)) : p1;
+                Object n2 = p2Op >= 0 ? FusedLongPipeline.flpOpBig(p2Op, p2, rhs(p2Src, p2Rhs, p0, p1, p2)) : p2;
+                p0 = n0; p1 = n1; p2 = n2;
+            }
             return resultIdx == 0 ? p0 : resultIdx == 1 ? p1 : p2;
         }
     }
@@ -5710,7 +5798,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop1P {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init,
                 long condRhs, long p0Rhs,
@@ -5725,16 +5813,32 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             long p0 = p0Init;
             int count = 0;
 
-            // Loop while condition is NOT met (condition triggers base case).
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp, p0, condRhs))) {
-                p0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, p0Rhs)
-                        : p0;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp, p0, condRhs))) {
+                    p0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, p0Rhs)
+                            : p0;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int — see FusedLongTailLoop: finish from this iteration's state in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, condRhs, p0Rhs, baseResult);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultParam ? p0 : baseResult;
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, long condRhs, long p0Rhs, long baseResult) {
+            int condCmpOp       = config & 0xF;
+            int p0Op            = ((config >> 4) & 0xF) - 1;
+            boolean resultParam = (config & (1 << 8)) != 0;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, p0, condRhs)) {
+                p0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, p0Rhs) : p0;
+            }
             return resultParam ? p0 : baseResult;
         }
     }
@@ -8514,7 +8618,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class IterSumDynamic {
 
         @Specialization(guards = "iterFoldDescClass(iter) == cachedDescClass",
-                        limit = "3", excludeForUncached = true)
+                        limit = "3", excludeForUncached = true,
+                        rewriteOn = ArithmeticException.class)   // the growing Int: a total past 64 bits -> doUncached
         public static long doCached(
                 com.mezze.datastructures.iter.MezzeIter iter,
                 @Cached("iterFoldDescClass(iter)") Class<?> cachedDescClass,
@@ -8531,7 +8636,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 int count = 0;
                 boolean asc = step > 0;
                 while (asc ? i < end : i > end) {
-                    acc += i;
+                    acc = Math.addExact(acc, i);
                     i += step;
                     count++;
                 }
@@ -8539,23 +8644,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             } else if (desc instanceof com.mezze.datastructures.iter.SeqIterNode seqNode) {
                 int n = seqNode.size();
                 for (int idx = 0; idx < n; idx++) {
-                    acc += (Long) seqNode.get(idx);
+                    acc = Math.addExact(acc, exactLong(seqNode.get(idx)));
                 }
                 LoopNode.reportLoopCount(node, n);
             } else if (desc instanceof com.mezze.datastructures.iter.ListIterNode listNode) {
                 Object[] arr = iterSumListToArray(listNode);
                 for (int idx = 0; idx < arr.length; idx++) {
-                    acc += (Long) arr[idx];
+                    acc = Math.addExact(acc, exactLong(arr[idx]));
                 }
                 LoopNode.reportLoopCount(node, arr.length);
             } else if (desc instanceof com.mezze.datastructures.iter.OnceIterNode once) {
-                acc = (Long) once.value;
+                acc = exactLong(once.value);
             } else if (desc instanceof com.mezze.datastructures.iter.EmptyIterNode) {
                 // stays 0
             } else {
                 Object[] elements = com.mezze.interpreter.nodes.builtin.collections.IterNatives.collectToArray(iter);
                 for (int idx = 0; idx < elements.length; idx++) {
-                    acc += (Long) elements[idx];
+                    acc = Math.addExact(acc, exactLong(elements[idx]));
                 }
                 LoopNode.reportLoopCount(node, elements.length);
             }
@@ -8565,8 +8670,14 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
         @Specialization(replaces = "doCached")
         @TruffleBoundary
-        public static long doUncached(com.mezze.datastructures.iter.MezzeIter iter) {
+        public static Object doUncached(com.mezze.datastructures.iter.MezzeIter iter) {
             return com.mezze.interpreter.nodes.builtin.collections.IterNatives.sum(iter);
+        }
+
+        /** An element that already GREW is not a long: leave the long loop for the exact one. */
+        static long exactLong(Object x) {
+            if (x instanceof Long l) return l;
+            throw new ArithmeticException("a grown Int element");
         }
 
         static Class<?> iterFoldDescClass(com.mezze.datastructures.iter.MezzeIter iter) {

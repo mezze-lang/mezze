@@ -785,7 +785,7 @@ public final class LongTrieMapStorage implements MapStorage {
 
     private static long sumValues(Node n, long acc) {
         if (n.lvals != null) {
-            for (long v : n.lvals) acc += v;
+            for (long v : n.lvals) acc = Math.addExact(acc, v);   // exact: overflow -> caller grows
         } else {
             for (Object v : n.values) acc = MapStorage.addNumeric(acc, v);
         }

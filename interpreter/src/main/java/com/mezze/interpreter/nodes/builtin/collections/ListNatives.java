@@ -828,17 +828,25 @@ public final class ListNatives {
     // ==================== Sum/Product ====================
 
     @TruffleBoundary
-    public static long sum(MezzeList list) {
+    public static Object sum(MezzeList list) {
         long total = 0;
         // Walk head/tail — O(n). The previous list.get(i) was O(n²).
         MezzeList current = list;
         while (!current.isEmpty()) {
             if (current instanceof MezzeLongCons lc) {
-                total += lc.headLong();
+                long x = lc.headLong();
+                long r = total + x;
+                // EXACT (the growing Int): past 64 bits, the rest is summed in Int form.
+                if (((total ^ r) & (x ^ r)) < 0) return com.mezze.datastructures.util.ExactLong.add(total, com.mezze.datastructures.util.ExactLong.sumObjects(current));
+                total = r;
+            } else if (current.head() instanceof java.math.BigInteger) {
+                return com.mezze.datastructures.util.ExactLong.add(total, com.mezze.datastructures.util.ExactLong.sumObjects(current));
             } else {
                 Object elem = current.head();
-                if (elem instanceof Long l) total += l;
-                else if (elem instanceof Integer n) total += n;
+                long x = elem instanceof Long l ? l : elem instanceof Integer n ? n : 0L;
+                long r = total + x;
+                if (((total ^ r) & (x ^ r)) < 0) return com.mezze.datastructures.util.ExactLong.add(total, com.mezze.datastructures.util.ExactLong.sumObjects(current));
+                total = r;
             }
             current = current.tail();
         }
@@ -861,16 +869,8 @@ public final class ListNatives {
     }
 
     @TruffleBoundary
-    public static long product(MezzeList list) {
-        if (list.isEmpty()) return 1L;
-        Object[] src = list.toArray();
-        long result = 1;
-        for (int i = 0; i < src.length; i++) {
-            Object elem = src[i];
-            if (elem instanceof Long l) result *= l;
-            else if (elem instanceof Integer n) result *= n;
-        }
-        return result;
+    public static Object product(MezzeList list) {
+        return com.mezze.datastructures.util.ExactLong.productObjects(list);   // exact: the growing Int
     }
 
     @TruffleBoundary

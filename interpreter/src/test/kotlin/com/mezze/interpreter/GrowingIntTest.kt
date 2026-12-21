@@ -1,6 +1,5 @@
 package com.mezze.interpreter
 
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.test.assertEquals
@@ -31,7 +30,7 @@ class GrowingIntTest {
     @Test fun `factorial 25 is exact`() =
         assertEquals("15511210043330985984000000", eval("int::to_str { n = fact { n = 25 } }"))
 
-    @Disabled("growing Int step 4: a tail-recursive loop runs in FusedLongTailLoop, whose flpOp WRAPS (pre-existing silent wrong answer)")
+    /** A tail-recursive loop runs in FusedLongTailLoop, whose flpOp WRAPPED (answered 0) before step 4. */
     @Test fun `two to the hundred by repeated multiplication`() =
         assertEquals("1267650600228229401496703205376", eval("int::to_str { n = pow_loop { b = 2, e = 100, acc = 1 } }"))
 

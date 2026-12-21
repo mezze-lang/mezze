@@ -387,14 +387,8 @@ public final class SortedSetNatives {
     // ==================== Aggregation ====================
 
     @TruffleBoundary
-    public static long sum(MezzeSortedSet set) {
-        long result = 0;
-        for (Object elem : set) {
-            if (elem instanceof Long) {
-                result += (Long) elem;
-            }
-        }
-        return result;
+    public static Object sum(MezzeSortedSet set) {
+        return com.mezze.datastructures.util.ExactLong.sumObjects(set);   // exact: the growing Int
     }
 
     @TruffleBoundary
@@ -411,14 +405,8 @@ public final class SortedSetNatives {
     }
 
     @TruffleBoundary
-    public static long product(MezzeSortedSet set) {
-        long result = 1;
-        for (Object elem : set) {
-            if (elem instanceof Long) {
-                result *= (Long) elem;
-            }
-        }
-        return result;
+    public static Object product(MezzeSortedSet set) {
+        return com.mezze.datastructures.util.ExactLong.productObjects(set);   // exact: the growing Int
     }
 
     @TruffleBoundary

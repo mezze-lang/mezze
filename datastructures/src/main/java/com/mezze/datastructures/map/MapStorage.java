@@ -176,8 +176,11 @@ public sealed interface MapStorage permits
 
     /** One place for the lenient numeric add the value sums share. */
     static long addNumeric(long acc, Object v) {
-        if (v instanceof Long l) return acc + l;
-        if (v instanceof Integer n) return acc + n;
+        // EXACT (the growing Int): a total past 64 bits, or a value that already grew, throws
+        // ArithmeticException and the caller sums again in Int form (ExactLong).
+        if (v instanceof Long l) return Math.addExact(acc, l);
+        if (v instanceof Integer n) return Math.addExact(acc, n);
+        if (v instanceof java.math.BigInteger) throw new ArithmeticException("a grown Int value");
         return acc;
     }
 

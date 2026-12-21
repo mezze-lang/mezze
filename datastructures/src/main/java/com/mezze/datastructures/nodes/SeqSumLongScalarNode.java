@@ -2,15 +2,13 @@ package com.mezze.datastructures.nodes;
 
 import com.mezze.datastructures.seq.LongSeqStorage;
 import com.mezze.datastructures.seq.MezzeSeq;
+import com.mezze.datastructures.util.ExactLong;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.bytecode.OperationProxy;
-import com.oracle.truffle.api.dsl.Bind;
-import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.NodeInfo;
-import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 
 /**
  * Sum a MezzeSeq of longs into a primitive long via a scalar counted
@@ -24,35 +22,36 @@ import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 @GenerateUncached
 public abstract class SeqSumLongScalarNode extends Node {
 
-    public abstract long execute(MezzeSeq<?> seq);
+    public abstract Object execute(MezzeSeq<?> seq);
 
-    @Specialization(guards = "isLongStorage(seq)")
-    public static long doLongStorage(
-            MezzeSeq<?> seq,
-            @Bind Node node,
-            @Cached InlinedLoopConditionProfile loopProfile) {
+    /**
+     * EXACT (the growing Int, 2026-12-21; it used to wrap — B-22). The sum splits each element into its high
+     * and low 32 bits ({@link ExactLong}), so the loop stays branch-free; a total past 64 bits throws and the
+     * site moves to {@link #doLongGrow}. An array VIEW (take / drop / slice) is read in place.
+     */
+    @Specialization(guards = "isLongStorage(seq)", rewriteOn = ArithmeticException.class)
+    public static long doLongStorage(MezzeSeq<?> seq) {
         LongSeqStorage ls = (LongSeqStorage) seq.getStorage();
-        long[] data = ls.getArray();
-        int n = ls.size();
-        long acc = 0;
-        loopProfile.profileCounted(node, n);
-        for (int i = 0; loopProfile.inject(node, i < n); i++) {
-            acc += data[i];
-        }
-        return acc;
+        long[] data = ls.rawData();
+        int off = ls.rawOffset();
+        if (data == null) { data = ls.getArray(); off = 0; }
+        return ExactLong.sumOrThrow(data, off, ls.size());
     }
 
+    @Specialization(guards = "isLongStorage(seq)", replaces = "doLongStorage")
+    public static Object doLongGrow(MezzeSeq<?> seq) {
+        LongSeqStorage ls = (LongSeqStorage) seq.getStorage();
+        long[] data = ls.rawData();
+        int off = ls.rawOffset();
+        if (data == null) { data = ls.getArray(); off = 0; }
+        return ExactLong.sum(data, off, ls.size());
+    }
+
+    /** Boxed storage: Longs and BigIntegers alike (a seq that holds a grown Int is never long-backed). */
     @Specialization(guards = "!isLongStorage(seq)")
     @TruffleBoundary
-    public static long doBoxed(MezzeSeq<?> seq) {
-        int n = seq.size();
-        long acc = 0;
-        for (int i = 0; i < n; i++) {
-            Object e = seq.get(i);
-            if (e instanceof Long l) acc += l;
-            else if (e instanceof Integer x) acc += x;
-        }
-        return acc;
+    public static Object doBoxed(MezzeSeq<?> seq) {
+        return ExactLong.sumObjects(seq);
     }
 
     public static boolean isLongStorage(MezzeSeq<?> seq) {
