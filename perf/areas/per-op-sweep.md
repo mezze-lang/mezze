@@ -619,3 +619,9 @@ throw would add an `access` call to every PRESENT file, so it is left. (3) The b
 sessions): the same kernel moved up to 2x between passes; the table is the minimum, ±20%.
 `DbNatives.dbValue` now reads each cell once (it fetched it twice: `getObject`, then `getLong` /
 `getDouble`) with the constructor tags cached: select all 0.68-0.81 -> 0.63-0.71 µs a row, same-day A/B.
+**Negative, 2026-12-21: a prepared-statement cache in `DbNatives`.** The Java comparand reuses one
+`PreparedStatement`, Mezze prepared per call, so a per-connection LRU cache (32, by SQL text,
+`clearParameters` on reuse) looked like the 1.5x. Same-day A/B: point select 10.0 -> 14.3 µs (WORSE),
+insert-in-tx 22.1 -> 22.1. Preparing is not where the gap is; reverted. The remaining 1.4-1.5x is
+elsewhere on the path (the `Query` record and its params seq built in Mezze, the record-ABI natives,
+`readRows`' `Rows` record) — not measured apart yet.
