@@ -127,6 +127,9 @@ MUTCELLS = {
     'MutString': ('mstr', None,      'mutation::string_to_mut { s = "ab" }'),
     'MutChar':   ('mchar', None,     "mutation::char_to_mut { c = mkchar { code = 97 } }"),
     'Atom':      ('matom', None,     "atom::atom { val = 0 }"),
+    # atom_validated answers a Result; `vatom` (defined in the atom case's header) unwraps it by
+    # retrying in the Err arm — never taken, the validator accepts 0 — since there is no unwrap
+    'ValidatedAtom': ('mvatom', None, "vatom {}"),
     'TVar':      ('mtvar', None,     "stm::tvar { init = 0 }"),
     'TMVar':     ('mtmvar', None,    "stm::tmvar { init = 0 }"),
     'TQueue':    ('mtq', 'lbase',    "stm::tqueue_from_list { items = lbase }"),
@@ -447,6 +450,8 @@ def main():
     sigs = parse_signatures(src)
     mut = module in PERFORMERS
     out = HEADER % {'module': module}
+    if module == 'atom':
+        out = out.replace('\npub let main', '\nlet vatom = {} -> match atom::atom_validated { val = 0, validator = { val } -> val >= 0 } is\n  Ok { val } -> val\n  Err { ... } -> vatom {}\n\npub let main', 1)
     use = 'use std::' + path.replace('/', '::') + '\n'
     if mut: use += PERFORMERS[module][1]
     if not in_collections and use not in out:

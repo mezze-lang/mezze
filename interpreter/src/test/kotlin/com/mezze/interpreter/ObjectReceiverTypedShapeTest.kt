@@ -454,5 +454,9 @@ class ObjectReceiverTypedShapeTest {
     fun `atom reset and swap are on typed shapes`() {
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_reset"))
         assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_swap"))
+        for (n in listOf("reset_validated", "swap_validated", "get_and_swap_validated"))
+            assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_$n"), n)
+        for (n in listOf("swap_with", "swap_with_validated"))
+            assertNotNull(TypedNativeHandlers.lookupOOOO("__native_atom_$n"), n)
     }
 }

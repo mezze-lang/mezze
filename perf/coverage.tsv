@@ -3706,3 +3706,16 @@ os	name	10433	1200	20000	osops:2	2026-12-21
 os	version	9264	1200	20000	osops:3	2026-12-21
 process	pid	8421	1200	20000	processops:1	2026-12-21
 reader	ask	13734	200	20000	readerops:1	2026-12-21
+atom	atom_validated	57906	200	20000	atomops:2	2026-12-21
+atom	compare_and_set_validated	4956	1200	20000	atomops:4	2026-12-21
+atom	deref_validated	2892	1200	20000	atomops:6	2026-12-21
+atom	get_and_swap_validated	75395	200	20000	atomops:7	2026-12-21
+atom	remove_watch_validated	23886	200	20000	atomops:9	2026-12-21
+atom	reset_validated	39806	200	20000	atomops:11	2026-12-21
+atom	swap_validated	72018	200	20000	atomops:13	2026-12-21
+atom	swap_with_validated	71680	200	20000	atomops:15	2026-12-21
+atom	reset_validated_typed	32016	200	20000	atomops:11	2026-12-21
+atom	swap_validated_typed	57397	200	20000	atomops:13	2026-12-21
+atom	get_and_swap_validated_typed	68697	200	20000	atomops:7	2026-12-21
+atom	swap_with_typed	30747	200	20000	atomops:14	2026-12-21
+atom	swap_with_validated_typed	62275	200	20000	atomops:15	2026-12-21

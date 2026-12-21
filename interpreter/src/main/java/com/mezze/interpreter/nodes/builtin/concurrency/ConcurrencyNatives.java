@@ -622,6 +622,11 @@ public final class ConcurrencyNatives {
         return swapBody(asAtom(atom), fn, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
     }
 
+    private static MezzeFunction asFn(Object value) {
+        if (value instanceof MezzeFunction f) return f;
+        throw new NativeTypeMismatchException("Expected a function for field 'f'");
+    }
+
     private static MezzeAtom asAtom(Object value) {
         if (value instanceof MezzeAtom atom) return atom;
         if (value instanceof MezzeRecord rec) {
@@ -692,8 +697,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomResetValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        Object value = getField(args, "val");
+        return atomResetValidatedBody(getAtom(args, "atom"), getField(args, "val"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomResetValidatedT(Object atom, Object value) {
+        return atomResetValidatedBody(asAtom(atom), value, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomResetValidatedBody(MezzeAtom atom, Object value, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         if (!atom.validatePasses(value, callNode)) {
             return validatorRejectedErr(value);  // atom unchanged
         }
@@ -705,8 +718,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
+        return atomSwapValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapValidatedT(Object atom, Object f) {
+        return atomSwapValidatedBody(asAtom(atom), asFn(f), com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapValidatedBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -726,9 +747,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapWithValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
-        Object arg = getField(args, "arg");
+        return atomSwapWithValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), getField(args, "arg"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapWithValidatedT(Object atom, Object f, Object arg) {
+        return atomSwapWithValidatedBody(asAtom(atom), asFn(f), arg, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapWithValidatedBody(MezzeAtom atom, MezzeFunction f, Object arg, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -749,8 +777,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomGetAndSwapValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
+        return atomGetAndSwapValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomGetAndSwapValidatedT(Object atom, Object f) {
+        return atomGetAndSwapValidatedBody(asAtom(atom), asFn(f), com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomGetAndSwapValidatedBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -2292,10 +2328,17 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapWith(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
+        return atomSwapWithBody(getAtom(args, "atom"), getFunction(args, "f"), getField(args, "arg"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapWithT(Object atom, Object f, Object arg) {
+        return atomSwapWithBody(asAtom(atom), asFn(f), arg, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapWithBody(MezzeAtom atom, MezzeFunction f, Object arg, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "swap_with");
-        MezzeFunction f = getFunction(args, "f");
-        Object arg = getField(args, "arg");
         Object oldVal;
         Object newVal;
         do {

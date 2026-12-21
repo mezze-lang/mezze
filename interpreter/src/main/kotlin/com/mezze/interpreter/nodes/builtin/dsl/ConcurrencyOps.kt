@@ -138,6 +138,22 @@ object ConcurrencyOps {
     private val ATOM_SWAP = NativeOp("__native_atom_swap",
         listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.atomSwapT(a.obj(0), a.obj(1)) }
+    // The validated ops and swap_with (2026-12-21): same uncached-call-node arrangement as reset / swap.
+    private val ATOM_RESET_VALIDATED = NativeOp("__native_atom_reset_validated",
+        listOf(Param("atom", SlotKind.OBJECT), Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomResetValidatedT(a.obj(0), a.obj(1)) }
+    private val ATOM_SWAP_VALIDATED = NativeOp("__native_atom_swap_validated",
+        listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomSwapValidatedT(a.obj(0), a.obj(1)) }
+    private val ATOM_GET_AND_SWAP_VALIDATED = NativeOp("__native_atom_get_and_swap_validated",
+        listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomGetAndSwapValidatedT(a.obj(0), a.obj(1)) }
+    private val ATOM_SWAP_WITH = NativeOp("__native_atom_swap_with",
+        listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT), Param("arg", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomSwapWithT(a.obj(0), a.obj(1), a.obj(2)) }
+    private val ATOM_SWAP_WITH_VALIDATED = NativeOp("__native_atom_swap_with_validated",
+        listOf(Param("atom", SlotKind.OBJECT), Param("f", SlotKind.OBJECT), Param("arg", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.atomSwapWithValidatedT(a.obj(0), a.obj(1), a.obj(2)) }
     private val ATOM_CAS = NativeOp("__native_atom_cas",
         listOf(Param("atom", SlotKind.OBJECT), Param("expected", SlotKind.OBJECT), Param("new", SlotKind.OBJECT)), SlotKind.BOOLEAN,
     ) { a -> ConcurrencyNatives.atomCasT(a.obj(0), a.obj(1), a.obj(2)) }
@@ -167,6 +183,11 @@ object ConcurrencyOps {
         if (System.getenv("MEZZE_NO_TYPED_ATOM2") == null) {
             TypedNativeHandlers.registerOOO("__native_atom_reset", ConcurrencyNatives::atomResetT)
             TypedNativeHandlers.registerOOO("__native_atom_swap", ConcurrencyNatives::atomSwapT)
+            TypedNativeHandlers.registerOOO("__native_atom_reset_validated", ConcurrencyNatives::atomResetValidatedT)
+            TypedNativeHandlers.registerOOO("__native_atom_swap_validated", ConcurrencyNatives::atomSwapValidatedT)
+            TypedNativeHandlers.registerOOO("__native_atom_get_and_swap_validated", ConcurrencyNatives::atomGetAndSwapValidatedT)
+            TypedNativeHandlers.registerOOOO("__native_atom_swap_with", ConcurrencyNatives::atomSwapWithT)
+            TypedNativeHandlers.registerOOOO("__native_atom_swap_with_validated", ConcurrencyNatives::atomSwapWithValidatedT)
         }
         TypedNativeHandlers.registerOLB("__native_waitgroup_wait_timeout", ConcurrencyNatives::waitgroupWaitTimeoutT)
         TypedNativeHandlers.registerOO("__native_promise_inspect", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::promiseInspectT)

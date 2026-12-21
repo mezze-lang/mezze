@@ -54,6 +54,10 @@ let mkchar = { code } -> match char::from_int { code = code } is
   Some { val } -> val
   None -> mkchar { code = 97 }
 
+let vatom = {} -> match atom::atom_validated { val = 0, validator = { val } -> val >= 0 } is
+  Ok { val } -> val
+  Err { ... } -> vatom {}
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -100,16 +104,49 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "3 compare_and_set", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 4 then do
     let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::compare_and_set_validated { atom = mvatom, expected = x, new = 3 }
+        if r then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "4 compare_and_set_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 compare_and_set_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 compare_and_set_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
+    let f = {} -> perform LoomAsync in do
       let matom = atom::atom { val = 0 }
       let one = { x } -> do
         let r = atom::deref { atom = matom }
         r
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "4 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 5 then do
+    report { name = "5 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 deref", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 6 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::deref_validated { atom = mvatom }
+        r
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "6 deref_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 deref_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 deref_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 7 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::get_and_swap_validated { atom = mvatom, f = { current } -> current + 1 }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "7 get_and_swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 get_and_swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 get_and_swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 8 then do
     let f = {} -> perform LoomAsync in do
       let matom = atom::atom { val = 0 }
       let one = { x } -> do
@@ -117,10 +154,21 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "5 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 6 then do
+    report { name = "8 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 remove_watch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 9 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        atom::remove_watch_validated { atom = mvatom, key = int::to_str { n = x } }
+        0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "9 remove_watch_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 remove_watch_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 remove_watch_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 10 then do
     let f = {} -> perform LoomAsync in do
       let matom = atom::atom { val = 0 }
       let one = { x } -> do
@@ -128,10 +176,21 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         r
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "6 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 7 then do
+    report { name = "10 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 reset", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 11 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::reset_validated { atom = mvatom, val = x }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "11 reset_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 reset_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 reset_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
     let f = {} -> perform LoomAsync in do
       let matom = atom::atom { val = 0 }
       let one = { x } -> do
@@ -139,10 +198,21 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         r
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "7 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 8 then do
+    report { name = "12 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 swap", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 13 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::swap_validated { atom = mvatom, f = { current } -> current + 1 }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "13 swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 swap_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
     let f = {} -> perform LoomAsync in do
       let matom = atom::atom { val = 0 }
       let one = { x } -> do
@@ -150,8 +220,19 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         r
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "8 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "8 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "8 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 swap_with", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 15 then do
+    let f = {} -> perform LoomAsync in do
+      let mvatom = vatom {}
+      let one = { x } -> do
+        let r = atom::swap_with_validated { atom = mvatom, f = { current, arg } -> current + arg, arg = x }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "15 swap_with_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 swap_with_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 swap_with_validated", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

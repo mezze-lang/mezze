@@ -529,3 +529,13 @@ read through `WithReader { val }`), args `argv` 15, env `lookup` 30 (a `System.g
 every `__native_env_*` is record-ABI — ~3-5 ns of each row; left, nothing here is per-element hot.
 Not generated, on purpose: `early_return` / `exception` / `condition` (abort-based — abort perf is the
 user's last item), `stdin` / `signal` (block), `process::exit`.
+
+**atom, the validated half (2026-12-21).** The generator builds a `ValidatedAtom` (a `vatom {}` helper:
+`atom_validated` answers a Result, and with no unwrap the Err arm retries — never taken): 15 kernels (was
+8). Validated vs plain: reset 39.8 vs 4.6 ns, swap 72 vs 28.5, swap_with 72 vs 47, get_and_swap 75,
+atom_validated 58; deref / cas identical. Typed like reset / swap (record wrapper + `*T` + shared
+`*Body`, uncached IndirectCallNode), same-build A/B by `MEZZE_NO_TYPED_ATOM2`: swap_with 34.7 -> 30.7
+(-12%), reset_validated 34.0 -> 32.0, swap_validated / get_and_swap / swap_with_validated within noise.
+The cost is the GUEST validator call (a `{val}` record + an indirect call per check) and the Result —
+not the native ABI. Closing it means calling the validator from a call node the compiler can inline,
+which needs the validator to be a BDSL-visible operand: structural, not done.
