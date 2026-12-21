@@ -664,3 +664,9 @@ deep stack — several µs, and 30-40x the success path. Two such paths fixed:
 LEFT, on purpose: the datetime / duration / zone decoders (`zone_of` invalid 3.06 µs) and malformed URL
 decoding answer the JDK's own `e.getMessage()` in their errors — rebuilding those messages by hand is
 fragile, and invalid input there is not a hot path the way number parsing is.
+
+**Regression sweep, end of 2026-12-21** (fresh install at beb21b56e, cases rebuilt, min of 3, n = 20 000):
+seq compare 12.4 ns (11.9 recorded), dedup_by 23.2 (21.8), fill_with 8.8 (8.9), group_consecutive_by 42.4
+(41.2), zip_with 13.3 (13.9); sorted_map partition 9.3 (9.1); http query_all 240 (240), query_param 227
+(218); url_encode_component 240 (234); atom reset 5.1 (5.0), swap 27.5 (27.5). All within ~6% — no
+regression since the commits that set them.
