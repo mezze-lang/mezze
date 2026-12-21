@@ -22,8 +22,14 @@ class EffectStabilityChurnTest {
     /** Unique per test, so no real effect and no other test shares the state. */
     private fun freshEffect(seed: Char) = Hash(seed.toString().repeat(64))
 
+    /**
+     * A push and pop of a DIFFERENT handler each time. It used to push `null`; re-pushing the handler an
+     * assumption was handed out for is no longer a change (StabilityAssumption#bound, 2026-12-21), and a
+     * change is what churn means.
+     */
     private fun pushPop(effect: Hash) {
-        HandlerChainRegistry.pushSimple(null, effect)
+        HandlerChainRegistry.pushSimple(
+            com.mezze.interpreter.values.MezzeRecord.fromFields(arrayOf("id"), arrayOf<Any>(Any())), effect)
         HandlerChainRegistry.popSimple()
     }
 

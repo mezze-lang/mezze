@@ -110,6 +110,25 @@ final class StabilityAssumption {
      */
     private volatile boolean handedOutFast;
 
+    /**
+     * WHAT THE CURRENT ASSUMPTION WAS HANDED OUT FOR: the handler this effect resolved to at that moment
+     * (2026-12-21). While the assumption is valid, every holder cached that same handler — any change of
+     * resolution invalidated it first — so a push or pop after which the effect STILL resolves to it, or to
+     * no handler at all, changes nothing a holder can observe, and {@link #unchangedBy} lets the hot push / pop
+     * skip the invalidation. "No handler" is safe because a well-typed program cannot perform an effect with no
+     * handler installed on its thread, and the tier that caches without checking is single-threaded only.
+     *
+     * <p>WHY: a function that installs a handler and then loops, called repeatedly, re-installed the SAME
+     * handler record each call, churned past {@link #CHURN_LIMIT}, and every later perform paid the churned
+     * tier: bench/cases/itereffect k2 3 044 ps a perform against 533 with the handler installed once; the
+     * MEZZE_SKIP_EFFECT_ASSUMPTION ceiling probe gave 558. {@link #UNBOUND} while nothing is handed out;
+     * {@link #CONFLICT} if two hand-outs of one assumption ever saw different handlers (then never skip).
+     */
+    private Object bound = UNBOUND;
+    private volatile Object boundFast = UNBOUND;
+    private static final Object UNBOUND = new Object();
+    private static final Object CONFLICT = new Object();
+
     StabilityAssumption(String name) {
         this.cyclic = new CyclicAssumption(name);
         this.recoveryGate = new CyclicAssumption(name + "-tier");
@@ -127,6 +146,31 @@ final class StabilityAssumption {
      */
     synchronized boolean hasGivenUp() {
         return unstable;
+    }
+
+    /** {@link #get()}, recording the handler the effect resolves to now — see {@link #bound}. */
+    synchronized Assumption get(Object resolution) {
+        if (unstable) return Assumption.NEVER_VALID;
+        if (!handedOut) bound = resolution;
+        else if (bound != resolution) bound = CONFLICT;
+        boundFast = bound;
+        return get();
+    }
+
+    /**
+     * True when a push or pop that leaves the effect resolving to {@code resolution} changes nothing a holder of
+     * the current assumption could observe — see {@link #bound}. Lock-free: a stale read sees UNBOUND or the
+     * previous binding, and the caller then invalidates, which is the old behaviour.
+     */
+    boolean unchangedBy(Object resolution) {
+        Object b = boundFast;
+        return b != UNBOUND && b != CONFLICT && (resolution == b || resolution == null);
+    }
+
+    /** Whether {@link #unchangedBy} could answer true — lets the caller skip resolving when it cannot. */
+    boolean mayBeBound() {
+        Object b = boundFast;
+        return b != UNBOUND && b != CONFLICT;
     }
 
     /** The assumption to cache against; never valid once this has given up. */
@@ -151,6 +195,8 @@ final class StabilityAssumption {
         if (!handedOut) return;
         handedOut = false;
         handedOutFast = false;
+        bound = UNBOUND;
+        boundFast = UNBOUND;
         cyclic.invalidate();
         if (++churns >= CHURN_LIMIT) {
             unstable = true;
@@ -179,6 +225,8 @@ final class StabilityAssumption {
         recoveryGate.invalidate();
         handedOut = false;
         handedOutFast = false;
+        bound = UNBOUND;
+        boundFast = UNBOUND;
         churns = 0;
         unstable = false;
         gaveUpFast = false;

@@ -44,7 +44,7 @@
 
 `cursor`, `cursor_next`
 
-## Rows that bind to no declared op (32)
+## Rows that bind to no declared op (34)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -66,6 +66,7 @@ real; the name needs a home.
 | `iter::fold_folder_installs_handler_per_element` | 14 916 | itereffect:4 |
 | `iter::fold_folder_performs_handler_once` | 533 | itereffect:7 |
 | `iter::fold_folder_performs_handler_per_call` | 3 044 | itereffect:2 |
+| `iter::fold_folder_performs_handler_per_call_NO_CHURN` | 533 | itereffect:2 |
 | `iter::fold_folder_pure_unfusable_call` | 626 | itereffect:6 |
 | `iter::fold_max_range` | 457 | collfold:24 |
 | `iter::fold_sum_range_closed_form` | 1 | iterstage:1 |
@@ -74,6 +75,7 @@ real; the name needs a home.
 | `iter::last_200` | 1 371 | iterops:15 |
 | `iter::map_200` | 8 214 | iterops:16 |
 | `iter::map_stage_performs_then_sum` | 2 937 | itereffect:3 |
+| `iter::map_stage_performs_then_sum_NO_CHURN` | 473 | itereffect:3 |
 | `iter::once_200` | 125 | iterops:17 |
 | `iter::range_200` | 252 | iterops:18 |
 | `iter::range_step_200` | 240 | iterops:19 |

@@ -3835,3 +3835,7 @@ iter	fold_folder_performs_handler_once	533	1e6	20000000	itereffect:7	2026-12-21
 iter	map_stage_performs_then_sum	2937	1e6	20000000	itereffect:3	2026-12-21
 iter	fold_folder_installs_handler_per_element	14916	1e6	20000000	itereffect:4	2026-12-21
 iter	fold_folder_pure_unfusable_call	626	1e6	20000000	itereffect:6	2026-12-21
+iter	fold_folder_performs_handler_per_call_NO_CHURN	533	1e6	20000000	itereffect:2	2026-12-21
+iter	map_stage_performs_then_sum_NO_CHURN	473	1e6	20000000	itereffect:3	2026-12-21
+effects	op_churned_tier_NO_CHURN	462	2e6	2000000	effectsurface:9	2026-12-21
+effects	install_per_iteration	12490	2e6	2000000	effectsurface:5	2026-12-21
