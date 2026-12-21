@@ -6,3 +6,4 @@
 6	semaphore	{ permits: Int } -> Semaphore <Async>
 7	try_acquire	{ sem: Semaphore } -> Bool <Async>
 8	try_acquire_n	{ sem: Semaphore, permits: Int } -> Bool <Async>
+9	with_permit	{ sem: Semaphore, f: {} -> 'a <...> } -> 'a <Async, ...>

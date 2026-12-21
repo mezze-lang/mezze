@@ -2,3 +2,4 @@
 2	lock	{ mutex: Mutex } -> {} <Async>
 3	mutex	{} -> Mutex <Async>
 4	try_lock	{ mutex: Mutex } -> Bool <Async>
+5	with_lock	{ mutex: Mutex, f: {} -> 'a <...> } -> 'a <Async, ...>

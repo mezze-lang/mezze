@@ -3679,7 +3679,8 @@ async	promise_of	13727	6000	2000	asyncops:15	2026-12-21
 async	settled_result	13775	6000	2000	asyncops:17	2026-12-21
 async	try_await	28966	1000	2000	asyncops:18	2026-12-21
 async	with_timeout	76257	1000	2000	asyncops:24	2026-12-21
-async	yield_now	406	216000	2000	asyncops:25	2026-12-21
+async	yield_now_RETRACTED_one_call_per_pass	406	216000	2000	asyncops:25	2026-12-21
+async	yield_now	556974	1200	2000	asyncops:25	2026-12-21
 async	for_each_concurrent_direct	7847432	10	2000	asyncops:2	2026-12-21
 async	go_direct	8165470	10	2000	asyncops:3	2026-12-21
 async	map_concurrent_direct	8605425	10	2000	asyncops:8	2026-12-21
@@ -3693,3 +3694,6 @@ async	try_join3_direct	11903863	10	2000	asyncops:20	2026-12-21
 async	try_par_filter_direct	8776519	10	2000	asyncops:21	2026-12-21
 async	try_par_for_each_direct	8775705	10	2000	asyncops:22	2026-12-21
 async	try_par_map_direct	8202346	10	2000	asyncops:23	2026-12-21
+channel	send	106161	200	20000	channelops:4	2026-12-21
+mutex	with_lock	25050	1200	20000	mutexops:5	2026-12-21
+semaphore	with_permit	24970	1200	20000	semaphoreops:9	2026-12-21

@@ -1,3 +1,2 @@
 acquire_async	blocks, retries or raises in a per-element loop
 acquire_n_async	blocks, retries or raises in a per-element loop
-with_permit	open effect row

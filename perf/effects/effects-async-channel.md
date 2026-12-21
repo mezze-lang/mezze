@@ -4,7 +4,7 @@
 
 # channel
 
-`std::effects::async::channel` · 10 operations · 5 with a bench row · 5 with a number
+`std::effects::async::channel` · 10 operations · 6 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,13 +15,13 @@
 | `recv` | **UNMEASURED** | | | | |
 | `recv_any` | **UNMEASURED** | | | | |
 | `recv_any_timeout` | **UNMEASURED** | | | | |
-| `send` | **UNMEASURED** | | | | |
+| `send` | 106 161 | 20000 | 5 | — | channelops:4 |
 | `try_recv` | 9 137 | 20000 | 0 | — | channelops:4 |
 | `try_send` | 23 141 | 20000 | 1 | — | channelops:5 |
 
-## Unmeasured (5 of 10)
+## Unmeasured (4 of 10)
 
-`close`, `recv`, `recv_any`, `recv_any_timeout`, `send`
+`close`, `recv`, `recv_any`, `recv_any_timeout`
 
 ## Rows that bind to no declared op (5)
 

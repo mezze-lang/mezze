@@ -67,14 +67,14 @@ was reverted.
 | [random](effects/effects-random.md) | 18 | 18 | 18 | 100% |
 | [net](effects/effects-net.md) | 15 | 0 | 0 | 0% |
 | [time](effects/effects-time.md) | 12 | 10 | 7 | 83% |
-| [semaphore](effects/effects-async-semaphore.md) | 11 | 8 | 5 | 73% |
+| [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 6 | 82% |
 | [agent](effects/effects-async-agent.md) | 10 | 8 | 7 | 80% |
-| [channel](effects/effects-async-channel.md) | 10 | 5 | 5 | 50% |
+| [channel](effects/effects-async-channel.md) | 10 | 6 | 6 | 60% |
 | [db](effects/effects-db.md) | 10 | 0 | 0 | 0% |
 | [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
 | [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
 | [stdin](effects/effects-stdin.md) | 8 | 0 | 0 | 0% |
-| [mutex](effects/effects-async-mutex.md) | 7 | 4 | 4 | 57% |
+| [mutex](effects/effects-async-mutex.md) | 7 | 5 | 5 | 71% |
 | [waitgroup](effects/effects-async-waitgroup.md) | 7 | 5 | 5 | 71% |
 | [latch](effects/effects-async-latch.md) | 6 | 3 | 3 | 50% |
 | [early_return](effects/effects-early_return.md) | 5 | 0 | 0 | 0% |
@@ -89,7 +89,7 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
 | [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **317** | **262** | **56%** |
+| **subtotal** | **566** | **320** | **265** | **57%** |
 
 ## Codecs
 
@@ -146,12 +146,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 593 | 493 | 94% |
-| Effects | 566 | 317 | 262 | 56% |
+| Effects | 566 | 320 | 265 | 57% |
 | Numbers and math | 102 | 90 | 72 | 88% |
 | Core types | 98 | 84 | 77 | 86% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **1088** | **908** | **74%** |
+| **TOTAL** | **1474** | **1091** | **911** | **74%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

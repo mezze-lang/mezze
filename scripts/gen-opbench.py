@@ -501,7 +501,7 @@ def main():
             out += ('    let f: {} -> Int <*> = {} -> perform ' if open_row else '    let f = {} -> perform ') + PERFORMERS[module][0] + ' in do\n'
             for cell in sorted(CELLS_USED):
                 out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
-            if not scalar and not CELLS_USED and module != 'mutation':
+            if fields and not scalar and not CELLS_USED and module != 'mutation':
                 # A COLLECTION op (par_map over `base`): once per pass, so the row is per element
                 # of the input. Per element it was O(n^2) a pass. (mutation keeps its committed shape.)
                 out += body.replace('        ', '      ', 2)

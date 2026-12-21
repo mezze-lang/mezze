@@ -85,13 +85,13 @@
 | `wait_on` | **UNMEASURED** | | | | |
 | `with_cancellation` | **UNMEASURED** | | | | |
 | `with_timeout` | 76 257 | 2000 | 38 | — | asyncops:24 |
-| `yield_now` | 406 | 2000 | 0 | — | asyncops:25 |
+| `yield_now` | 556 974 | 2000 | 278 | — | asyncops:25 |
 
 ## Unmeasured (53 of 78)
 
 `all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `check_cancelled`, `create_child`, `fold_concurrent_ordered`, `get_reason`, `inspect`, `is_token_cancelled`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `token`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
 
-## Rows that bind to no declared op (29)
+## Rows that bind to no declared op (30)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -128,6 +128,7 @@ real; the name needs a home.
 | `async::try_par_for_each_direct` | 8 775 705 | asyncops:22 |
 | `async::try_par_map_direct` | 8 202 346 | asyncops:23 |
 | `async::walk_floor_fold` | 54 | asyncops:0 |
+| `async::yield_now_RETRACTED_one_call_per_pass` | 406 | asyncops:25 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `async::set`) are NOT counted here — the scan looks for

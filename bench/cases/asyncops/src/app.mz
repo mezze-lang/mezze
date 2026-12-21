@@ -306,8 +306,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "24 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 25 then do
     let f = {} -> perform LoomAsync in do
-      async::yield_now {}
-      0
+      let one = { x } -> do
+        async::yield_now {}
+        0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
     report { name = "25 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "25 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }

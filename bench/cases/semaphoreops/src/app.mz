@@ -154,5 +154,16 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "8 try_acquire_n", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "8 try_acquire_n", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "8 try_acquire_n", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 9 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let msem = semaphore::semaphore { permits = 1000000000 }
+      let one = { x } -> do
+        let r = semaphore::with_permit { sem = msem, f = {} -> x }
+        r
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "9 with_permit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 with_permit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 with_permit", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

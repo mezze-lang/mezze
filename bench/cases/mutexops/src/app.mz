@@ -91,10 +91,8 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "2 lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 3 then do
     let f = {} -> perform LoomAsync in do
-      let one = { x } -> do
-        let r = mutex::mutex {}
-        1
-      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+      let r = mutex::mutex {}
+      1
     thrice { f = f }
     report { name = "3 mutex", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "3 mutex", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -110,5 +108,16 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "4 try_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "4 try_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "4 try_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let mmutex = mutex::mutex {}
+      let one = { x } -> do
+        let r = mutex::with_lock { mutex = mmutex, f = {} -> x }
+        r
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "5 with_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 with_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 with_lock", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

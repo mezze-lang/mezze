@@ -4,7 +4,7 @@
 
 # mutex
 
-`std::effects::async::mutex` · 7 operations · 4 with a bench row · 4 with a number
+`std::effects::async::mutex` · 7 operations · 5 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -14,11 +14,11 @@
 | `mutex` | 10 747 | 20000 | 0 | — | mutexops:3 |
 | `try_lock` | 10 504 | 20000 | 0 | — | mutexops:4 |
 | `unlock` | **UNMEASURED** | | | | |
-| `with_lock` | **UNMEASURED** | | | | |
+| `with_lock` | 25 050 | 20000 | 1 | — | mutexops:5 |
 
-## Unmeasured (3 of 7)
+## Unmeasured (2 of 7)
 
-`lock_async`, `unlock`, `with_lock`
+`lock_async`, `unlock`
 
 ## Rows that bind to no declared op (4)
 

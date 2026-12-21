@@ -4,7 +4,7 @@
 
 # semaphore
 
-`std::effects::async::semaphore` · 11 operations · 8 with a bench row · 5 with a number
+`std::effects::async::semaphore` · 11 operations · 9 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -18,11 +18,11 @@
 | `semaphore` | 17 050 | 20000 | 0 | — | semaphoreops:6 |
 | `try_acquire` | 9 126 | 20000 | 0 | — | semaphoreops:7 |
 | `try_acquire_n` | — | | | | called in semaphoreops, no number |
-| `with_permit` | **UNMEASURED** | | | | |
+| `with_permit` | 24 970 | 20000 | 1 | — | semaphoreops:9 |
 
-## Unmeasured (3 of 11)
+## Unmeasured (2 of 11)
 
-`acquire_async`, `acquire_n_async`, `with_permit`
+`acquire_async`, `acquire_n_async`
 
 ## Rows that bind to no declared op (5)
 
