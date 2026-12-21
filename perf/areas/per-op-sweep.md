@@ -482,7 +482,9 @@ across an A/B and take the min, or interleave.
 
 - **Churned effect tier, 16 vs 5.2 ns.** The stable tier folds the handler record's closure values as
   compilation constants; a per-batch performer's config cannot be one. Inlining the memo hit measured
-  ~4% (reverted earlier). Inherent to the shape.
+  ~4% (reverted earlier). Inherent to the shape. (2026-12-21, later: a handler that is the SAME record on every install —
+  `perform Ticks {} in` per call — no longer churns at all, 3 051 -> 533 ps; see iter-with-effects.md. A
+  config record built per install is still this case.)
 - **HttpServer / Ws per-request `fromFields`.** One cached shape lookup (a 2-6-name list hash) per
   record, ~20 ns, three records a request: ~60 ns of a multi-µs request. Below 1%; left.
 - **Records steps 2-3** (a wrapper for a non-generic top-level loop also taken as a value; per-shape

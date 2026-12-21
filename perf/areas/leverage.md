@@ -45,14 +45,14 @@ choose.**
 | iter WITH EFFECTS | measured 2026-12-21 (`itereffect`): a perform in a folder 533 ps (cheaper than a plain call) with a stable handler, 3 044 once the handler was installed per call — **CLOSED: re-installing the same handler no longer churns (533)**; strict `seq` stages keep their effect count |
 | strings | measured — 1.6x Java |
 | mutation (`Mut`) | 6 rows only |
-| **polyglot — JS** | baselines only, 2026-11-12, "nothing is optimised here yet"; 6.5x fine-vs-bulk open |
-| **polyglot — Python** | **NO BENCH AT ALL** (`mezze-python` wired in the CLI, never measured) |
-| **polyglot — JVM** | **NO BENCH AT ALL** — `polyglot/jvm.mz` has 18 ops, none in any case |
+| polyglot — JS | measured 2026-12-18 at steady state: read 130 ns / invoke 161 (14x / 7x host) — the inner context (single-threaded JS) cannot PE an argument-carrying message; whether that floor is final is with the user |
+| polyglot — Python | measured 2026-12-18 (`polyglot_python`): attribute read 16 ns = the host; method invoke 32 against the host's 28 (`shared_context = true`) |
+| polyglot — JVM | measured 2026-12-18 (`polyglot_jvm`): read 3 ns, invoke 29 once the loop compiles |
 | comptime / macros | build-time, outside the runtime-speed scope |
 | startup / module loading | outside scope by user direction |
 
 **The feature-level gaps, in order: iter-with-effects (unmeasured + correctness),
-polyglot Python and JVM (zero), polyglot JS (stale), `park`/yield (no row), record
+polyglot (now measured, see perf/areas/polyglot.md), `park`/yield (no row), record
 spread (open), map fusion (1.9x in hand).** None of these is an op.
 
 ## THE EVIDENCE THAT PER-OP IS THE WRONG UNIT
