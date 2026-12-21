@@ -3761,3 +3761,10 @@ result	if_ok	2837	1200	20000	resultops2:3	2026-12-21
 iter	for_each	2535	1200	20000	iterops2:1	2026-12-21
 bytes	to_str	205	43200	20000	bytesops2:1	2026-12-21
 sorted_map	partition_ofsorted	9132	200	20000	sorted_mapops2:3	2026-12-21
+datetime	compose	157184	200	20000	datetimeops2:1	2026-12-21
+datetime	decompose	55344	200	20000	datetimeops2:2	2026-12-21
+datetime	test_clock_advance	36770	200	20000	datetimeops2:3	2026-12-21
+datetime	test_clock_at	12561	1200	20000	datetimeops2:4	2026-12-21
+datetime	test_clock_monotonic	26787	1200	20000	datetimeops2:5	2026-12-21
+datetime	test_clock_now	30696	200	20000	datetimeops2:6	2026-12-21
+datetime	test_clock_set	30021	200	20000	datetimeops2:7	2026-12-21

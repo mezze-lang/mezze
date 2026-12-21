@@ -252,6 +252,11 @@ def scalar_of(t, first):
     if t == 'Instant': return 'datetime::instant_from_millis { n = x }' if first else 'datetime::instant_from_millis { n = 7 }'
     if t == 'Duration': return 'datetime::duration_millis { n = x }' if first else 'datetime::duration_millis { n = 7 }'
     if t == 'Zone': return 'datetime::utc {}'
+    if t == 'DateTime':
+        return ('datetime::decompose { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }' if first
+                else 'datetime::decompose { i = datetime::instant_from_millis { n = 7 }, z = datetime::utc {} }')
+    if t == 'TestClock':
+        return 'datetime::test_clock_at { i = datetime::instant_from_millis { n = x } }'
     # http only: a request / response / method built from the element (the URL varies with it)
     if HTTP_VALUES and t == 'Request':
         return ('http::request { url = ' + FIELD_OVERRIDES[('http', 'url')] + ' }') if first else 'http::request { url = "/x" }'
@@ -345,6 +350,8 @@ def consume(ret):
     if ret == 'Instant': return 'datetime::instant_to_millis { i = r }'
     if ret == 'Duration': return 'datetime::duration_to_nanos { d = r }'
     if ret == 'Zone': return '0'
+    if ret == 'DateTime': return 'r.year'
+    if ret == 'TestClock': return '1'
     # http: a request or response is read through a field, so it is built and kept
     if ret == 'Request': return 'str::size { s = r.url }'
     if ret == 'Response': return 'r.status'

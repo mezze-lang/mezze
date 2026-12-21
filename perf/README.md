@@ -35,10 +35,10 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [datetime](core/datetime.md) | 66 | 60 | 53 | 91% |
+| [datetime](core/datetime.md) | 66 | 66 | 59 | 100% |
 | [option](core/option.md) | 16 | 16 | 16 | 100% |
 | [result](core/result.md) | 16 | 15 | 15 | 94% |
-| **subtotal** | **98** | **91** | **84** | **93%** |
+| **subtotal** | **98** | **97** | **90** | **99%** |
 
 ## Numbers and math
 
@@ -148,10 +148,10 @@ drift from the code.
 | Data structures | 631 | 618 | 520 | 98% |
 | Effects | 566 | 337 | 281 | 60% |
 | Numbers and math | 102 | 90 | 72 | 88% |
-| Core types | 98 | 91 | 84 | 93% |
+| Core types | 98 | 97 | 90 | 99% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
 | Codecs | 27 | 8 | 4 | 30% |
-| **TOTAL** | **1474** | **1144** | **961** | **78%** |
+| **TOTAL** | **1474** | **1150** | **967** | **78%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

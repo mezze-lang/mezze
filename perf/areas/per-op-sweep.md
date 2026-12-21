@@ -569,3 +569,7 @@ list and is not generated.
 insert, although the entries arrive in order and unique; `filter` already built its survivors with
 `MezzeSortedMap.ofSorted` (no comparison). Both halves now do; `range` too (same loop). Old binary vs new,
 same kernel; the 446 sorted-collection tests and the gates green.
+datetime leftovers (ops2): `decompose` 55 ns, `compose` 157 (its DateTime input is a `decompose`, so
+~100 of its own), test clock `at` 12.6, `monotonic` 26.8, `now` / `set` 30, `advance` 36.8. sorted_map
+`head_map` / `tail_map` / `sub_map` now build through `ofSorted` too (the same in-order loop as
+`partition`); `merge` / `merge_with` still insert one by one but nothing in the stdlib calls them.

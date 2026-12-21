@@ -1,0 +1,12 @@
+[package]
+name = "datetimeops2"
+version = "0.1.0"
+
+[[app]]
+name = "datetimeops2"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

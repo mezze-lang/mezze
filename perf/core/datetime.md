@@ -4,7 +4,7 @@
 
 # datetime
 
-`std::datetime` · 66 operations · 60 with a bench row · 53 with a number
+`std::datetime` · 66 operations · 66 with a bench row · 59 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -18,10 +18,10 @@
 | `add_seconds` | 12 965 | 20000 | 0 | — | datetimeops:8 |
 | `after` | 15 651 | 20000 | 0 | — | datetimeops:9 |
 | `before` | 9 280 | 20000 | 0 | — | datetimeops:10 |
-| `compose` | **UNMEASURED** | | | | |
+| `compose` | 157 184 | 20000 | 7 | — | datetimeops2:1 |
 | `day` | 32 263 | 20000 | 1 | — | datetimeops:11 |
 | `days_in_month` | 644 | 20000 | 0 | — | datetimeops:12 |
-| `decompose` | 60 824 |  |  | — | datetimesurface:5 |
+| `decompose` | 55 344 | 20000 | 2 | — | datetimeops2:2 |
 | `diff` | 14 836 | 20000 | 0 | — | datetimeops:13 |
 | `diff_millis` | 15 250 | 20000 | 0 | — | datetimeops:14 |
 | `diff_nanos` | 14 384 | 20000 | 0 | — | datetimeops:15 |
@@ -62,12 +62,12 @@
 | `second` | 18 853 | 20000 | 0 | — | datetimeops:50 |
 | `sub_duration` | 14 344 | 20000 | 0 | — | datetimeops:51 |
 | `sub_duration_from_instant` | 14 985 | 20000 | 0 | — | datetimeops:52 |
-| `test_clock_advance` | **UNMEASURED** | | | | |
-| `test_clock_at` | **UNMEASURED** | | | | |
-| `test_clock_monotonic` | **UNMEASURED** | | | | |
-| `test_clock_now` | **UNMEASURED** | | | | |
-| `test_clock_set` | **UNMEASURED** | | | | |
-| `utc` | — | | | | called in datetimeops, datetimesurface, timeops, no number |
+| `test_clock_advance` | 36 770 | 20000 | 1 | — | datetimeops2:3 |
+| `test_clock_at` | 12 561 | 20000 | 0 | — | datetimeops2:4 |
+| `test_clock_monotonic` | 26 787 | 20000 | 1 | — | datetimeops2:5 |
+| `test_clock_now` | 30 696 | 20000 | 1 | — | datetimeops2:6 |
+| `test_clock_set` | 30 021 | 20000 | 1 | — | datetimeops2:7 |
+| `utc` | — | | | | called in datetimeops, datetimeops2, datetimesurface, timeops, no number |
 | `year` | 24 097 | 20000 | 1 | — | datetimeops:54 |
 | `zone_decode` | 2 952 615 | 20000 | 147 | — | datetimeops:55 |
 | `zone_encode` | 10 263 | 20000 | 0 | — | datetimeops:56 |
@@ -75,9 +75,9 @@
 | `zone_of` | 2 941 786 | 20000 | 147 | — | datetimeops:58 |
 | `zone_offset_at` | 24 442 | 20000 | 1 | — | datetimeops:59 |
 
-## Unmeasured (6 of 66)
+## Unmeasured (0 of 66)
 
-`compose`, `test_clock_advance`, `test_clock_at`, `test_clock_monotonic`, `test_clock_now`, `test_clock_set`
+none
 
 ## Rows that bind to no declared op (77)
 
