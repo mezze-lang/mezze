@@ -84,6 +84,9 @@ public final class HandlerChainRegistry {
          *  are on this thread's stack. A park beneath one cannot yield through the native's Java
          *  frames, so it blocks its carrier instead (pinned, as Loom pins a thread). */
         int pins = 0;
+        /** A userland scheduler is stepping a fiber IN PLACE on this thread: a call that would pin
+         *  the thread (a native that may suspend) first moves the fiber to a carrier. */
+        boolean inlineFiber;
         /** The machine task this carrier thread is running (TaskMachine.execute), so a park reads
          *  "on a carrier, not pinned" from the one per-thread lookup. */
         Object currentTask;
@@ -683,6 +686,9 @@ public final class HandlerChainRegistry {
         return null;
     }
 
+    /** The fiber running here, stepped in place, must move to a carrier before a pinning call. */
+    public static boolean mustMigrate() { return state().inlineFiber; }
+
     public static MezzeRecord topHandler() {
         EffectState s = state();
         return s.depth == 0 ? null : s.handlers[s.depth - 1];
@@ -1147,6 +1153,50 @@ public final class HandlerChainRegistry {
         // installed; bumping here made every perform after every task switch rescan the chain.
         if (SINGLE_THREADED_EFFECTS.isValid()) SINGLE_THREADED_EFFECTS.invalidate();
         return prev;
+    }
+
+    /**
+     * A task SUSPENDING (BDSL, holding no thread): the handlers it pushed itself since it started —
+     * the slots above its chain's floor, from `perform … in` blocks it is inside — leave this thread
+     * with it. Left behind they would be another task's handlers on this thread, and missing on the
+     * thread it resumes on. Returns what {@link #reattachTaskPushes} puts back, or null for none.
+     */
+    static Object[] detachTaskPushes(EffectState s) {
+        int base = s.taskChain != null ? s.taskChainBaseDepth : 0;
+        int n = s.depth - base;
+        if (n <= 0) return null;
+        MezzeRecord[] h = java.util.Arrays.copyOfRange(s.handlers, base, s.depth);
+        com.mezze.language.typedast.Hash[] e = java.util.Arrays.copyOfRange(s.effectHashes, base, s.depth);
+        Object[] sc = java.util.Arrays.copyOfRange(s.scopes, base, s.depth);
+        Object[] psc = java.util.Arrays.copyOfRange(s.prevScopes, base, s.depth);
+        boolean[] c = java.util.Arrays.copyOfRange(s.caught, base, s.depth);
+        int handles = 0;
+        for (int i = base; i < s.depth; i++) {
+            if (s.caught[i]) handles++;
+            s.handlers[i] = null; s.effectHashes[i] = null; s.scopes[i] = null; s.prevScopes[i] = null; s.caught[i] = false;
+        }
+        s.depth = base;
+        s.bdslHandleDepth -= handles;
+        s.generation++;
+        return new Object[]{h, e, sc, psc, c, handles, s.currentScope};
+    }
+
+    /** The task RESUMING: its own pushes back on this thread, above its chain's floor. */
+    static void reattachTaskPushes(EffectState s, Object[] saved) {
+        MezzeRecord[] h = (MezzeRecord[]) saved[0];
+        com.mezze.language.typedast.Hash[] e = (com.mezze.language.typedast.Hash[]) saved[1];
+        int n = h.length;
+        while (s.depth + n > s.handlers.length) s.grow();
+        System.arraycopy(h, 0, s.handlers, s.depth, n);
+        System.arraycopy(e, 0, s.effectHashes, s.depth, n);
+        System.arraycopy((Object[]) saved[2], 0, s.scopes, s.depth, n);
+        System.arraycopy((Object[]) saved[3], 0, s.prevScopes, s.depth, n);
+        System.arraycopy((boolean[]) saved[4], 0, s.caught, s.depth, n);
+        s.depth += n;
+        s.bdslHandleDepth += (Integer) saved[5];
+        s.currentScope = saved[6];
+        s.generation++;
+        for (com.mezze.language.typedast.Hash eh : e) if (eh != null) invalidateAssumptions(s, eh);
     }
 
     @TruffleBoundary

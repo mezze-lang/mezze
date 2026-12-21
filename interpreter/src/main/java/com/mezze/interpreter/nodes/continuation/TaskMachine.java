@@ -117,6 +117,10 @@ public final class TaskMachine {
         Object scope;                              // the performer scope variable where it was spawned (per thread, like the chain)
         MezzeFunction spawnedFn;                   // for diagnostics, resolved lazily
         Carrier carrier;
+        /** Stepped in place, it reached a pinning call and yielded {@link #MIGRATE}: `step` resumes it on a carrier. */
+        boolean migrating;
+        /** The handlers it pushed itself, taken off the thread when it suspended (detachTaskPushes). */
+        Object[] pushes;
         /** BDSL suspension (the default; off with MEZZE_BDSL_PARK=0): the innermost suspended root, resumed with the
          *  park's outcome, and the suspended roots above it, innermost on top. */
         com.oracle.truffle.api.bytecode.ContinuationResult leaf;
@@ -273,6 +277,12 @@ public final class TaskMachine {
         }
         /** The Truffle context this carrier enters on start (see run). */
         private final com.oracle.truffle.api.TruffleContext truffleContext;
+        /** The thread that is already running — a userland scheduler stepping fibers in place. */
+        Carrier(Thread current) {
+            truffleContext = null;
+            thread = current;
+            es = HandlerChainRegistry.state();
+        }
         Carrier(Env env) {
             // NOT env.newTruffleThreadBuilder: building a polyglot thread walks every live thread of the
             // context (PolyglotContextImpl.checkAllThreadAccesses, measured 72% of a spawn), so the
@@ -738,6 +748,12 @@ public final class TaskMachine {
             default: break;
         }
         b.ready.remove(t);                             // stepped before `take_ready` handed it over: it runs now
+        if (FIBER_INLINE && t.carrier == null) return stepInline(b, t);
+        return stepOnCarrier(b, t);
+    }
+
+    /** The fiber runs on a carrier while this thread waits for it to park or end. */
+    private Object stepOnCarrier(Boundary b, Task t) {
         b.stepper = Thread.currentThread();
         b.stepDone = false;
         give(t);
@@ -798,6 +814,80 @@ public final class TaskMachine {
         }
     }
 
+    /** A fiber is stepped IN PLACE, on the scheduler's own thread — no handoff. Before a call that would
+     *  pin the thread it yields {@link #MIGRATE} and finishes the step on a carrier, so a blocking park
+     *  never holds the scheduler. `MEZZE_FIBER_INLINE=0` steps every fiber on a carrier (A/B only). */
+    private static final boolean FIBER_INLINE = com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK   // stepping in place IS suspending: without BDSL, every park blocks
+        && !"0".equals(System.getenv("MEZZE_FIBER_INLINE"));
+    private static final ThreadLocal<Carrier> SCHED_CARRIER = new ThreadLocal<>();
+
+    private Object stepInline(Boundary b, Task t) {
+        Carrier me = SCHED_CARRIER.get();
+        if (me == null) { me = new Carrier(Thread.currentThread()); SCHED_CARRIER.set(me); }
+        Carrier prevCarrier = CURRENT_CARRIER.get();
+        CURRENT_CARRIER.set(me);
+        t.state = RUNNING;
+        t.carrier = me;
+        HandlerChainRegistry.EffectState es = me.es;
+        Task prevCurrent = me.current;
+        Object prevTask = es.currentTask;
+        // Count from zero, as on a fresh carrier: the scheduler's own frames below (`run_fibers` is a
+        // native with callbacks; the perform's Handle) are not the fiber's — its suspension and its
+        // aborts unwind only ITS roots, up to this step.
+        int prevPins = es.pins;
+        int prevHandles = es.bdslHandleDepth;
+        boolean prevInline = es.inlineFiber;
+        es.pins = 0;
+        es.bdslHandleDepth = 0;
+        es.inlineFiber = true;
+        me.current = t;
+        es.currentTask = t;
+        Object[] prev = HandlerChainRegistry.installTaskChain(es, t.chain);
+        Object prevScope = HandlerChainRegistry.installScopeVar(es, t.scope);
+        boolean suspended = false;
+        try {
+            Object r;
+            if (t.leaf != null) {
+                com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;
+                Object d = t.deliver;
+                t.leaf = null; t.deliver = null; t.parkedOn = null;
+                if (d == ABANDON) throw new BoundaryAbandoned();
+                if (t.pushes != null) { HandlerChainRegistry.reattachTaskPushes(es, t.pushes); t.pushes = null; }
+                r = resumeChain(t, leaf, d);
+            } else {
+                r = callWith(t.thunk, MezzeRecord.empty());
+            }
+            suspended = runToParkOrEnd(t, r);
+            if (suspended) t.pushes = HandlerChainRegistry.detachTaskPushes(es);
+        } catch (MachineClosed closed) {
+            throw closed;
+        } catch (Throwable e) {
+            t.failure = e;
+            t.state = FAILED;
+        } finally {
+            es.currentTask = prevTask;
+            es.pins = prevPins;
+            es.bdslHandleDepth = prevHandles;
+            es.inlineFiber = prevInline;
+            me.current = prevCurrent;
+            HandlerChainRegistry.restoreScopeVar(es, prevScope);
+            HandlerChainRegistry.restoreTaskChain(prev);
+            CURRENT_CARRIER.set(prevCarrier);
+        }
+        t.carrier = null;
+        if (t.migrating) { t.migrating = false; return stepOnCarrier(b, t); }
+        if (!suspended) {
+            b.live--;
+            if (t.promise != null) {
+                if (t.state == DONE) t.promise.complete(t.result); else { t.promise.fail(t.failure); b.failedTasks.add(t.promise); }
+            } else if (t.state == FAILED && b.failure == null) {
+                b.failure = t.failure;
+            }
+            return t.state == DONE ? fiberStep("FiberDone", null) : fiberStep("FiberFailed", AsyncNatives.failureValue(t.failure));
+        }
+        return fiberStep("FiberParked", null);
+    }
+
     private static Object fiberStep(String tag, Object err) {
         var registry = MezzeVariant.TagRegistry.getGlobal();
         int t = registry.getOrCreateTag(tag);
@@ -849,11 +939,13 @@ public final class TaskMachine {
                 Object d = t.deliver;
                 t.leaf = null; t.deliver = null; t.parkedOn = null;
                 if (d == ABANDON) throw new BoundaryAbandoned();
+                if (t.pushes != null) { HandlerChainRegistry.reattachTaskPushes(es, t.pushes); t.pushes = null; }
                 r = resumeChain(t, leaf, d);
             } else {
                 r = callWith(t.thunk, MezzeRecord.empty());
             }
             suspended = runToParkOrEnd(t, r);
+            if (suspended) t.pushes = HandlerChainRegistry.detachTaskPushes(es);
         } catch (MachineClosed closed) {
             throw closed;
         } catch (Throwable e) {
@@ -938,6 +1030,7 @@ public final class TaskMachine {
             // (the child settled its promise, so this is unreachable; fall through to a real park)
         }
         HandlerChainRegistry.EffectState es = t.carrier.es;
+        if (t.carrier.truffleContext == null) return parkInPlace(t, request);   // a fiber stepped on its scheduler's thread
         boolean yield = isYield(request);
         if (!yield && request.on instanceof MezzeVariant on0 && on0.getTag() == tagOnPredicates()) {
             // A predicate that already holds: nothing to wait for, return without a dispatch, the way
@@ -987,6 +1080,28 @@ public final class TaskMachine {
         t.parkedOn = null;
         if (d == ABANDON) throw new BoundaryAbandoned();
         return d;
+    }
+
+    /**
+     * A Java-level wait reached by a fiber stepped IN PLACE (a native not marked as a suspension
+     * point, so the fiber did not move to a carrier first). The scheduler's thread cannot be handed
+     * to anyone, so: a wait another thread or the clock ends is waited for here; a wait only a
+     * sibling fiber could end would never end, and is reported instead of hanging.
+     */
+    private Object parkInPlace(Task t, ParkRequest request) {
+        if (request.on instanceof QueueWait || (request.on instanceof MezzePromise p && p.machineTask instanceof Task c && c.owner == t.owner)) {
+            throw new MezzeGuestException("a fiber stepped by a userland scheduler blocked in a native on something only another "
+                + "fiber of the same scheduler can release (" + describe(request) + "); this native must be marked as a "
+                + "suspension point (NATIVES_THAT_WAIT_ON_THE_MACHINE) — a bug in Mezze");
+        }
+        long backoff = 20_000L;
+        int which;
+        while ((which = readyIndex(request)) < 0) {
+            if (closing) throw new MachineClosed();
+            LockSupport.parkNanos(this, backoff);
+            backoff = Math.min(backoff * 2, 1_000_000L);
+        }
+        return parkReady(which);
     }
 
     /**
@@ -1440,6 +1555,8 @@ public final class TaskMachine {
     // ---------------------------------------------------------------- BDSL suspension
 
     private static final Object SUSPENDED = new Object();
+    /** Yielded before a pinning call by a fiber stepped in place (MigrateIfInline). */
+    public static final ParkRequest MIGRATE = new ParkRequest(null, null);
     private static final boolean BDSL_DEBUG = System.getenv("MEZZE_BDSL_DEBUG") != null;
     private static int debugCount;
 
@@ -1518,6 +1635,13 @@ public final class TaskMachine {
         while (true) {
             r = absorb(t, r);
             if (r != SUSPENDED) { t.result = r; t.state = DONE; return false; }
+            if (t.parkedOn == MIGRATE) {                // not a wait: carry on, on a carrier
+                t.parkedOn = null;
+                t.deliver = MezzeRecord.empty();
+                t.state = RUNNABLE;
+                t.migrating = true;
+                return true;
+            }
             Object now = suspendWithoutCarrier(t);
             if (now == null) return true;
             com.oracle.truffle.api.bytecode.ContinuationResult leaf = t.leaf;   // ready at once: no dispatch
@@ -1540,6 +1664,7 @@ public final class TaskMachine {
         boolean suspended = false;
         try {
             suspended = runToParkOrEnd(child, callWith(child.thunk, MezzeRecord.empty()));
+            if (suspended) child.pushes = HandlerChainRegistry.detachTaskPushes(es);
         } catch (MachineClosed closed) {
             throw closed;
         } catch (Throwable e) {

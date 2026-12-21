@@ -7088,6 +7088,19 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /** Before a pinning native call: a fiber stepped IN PLACE by a userland scheduler yields
+     *  {@code TaskMachine.MIGRATE}, and `step` resumes it on a carrier, where the native may block
+     *  its thread. Anywhere else, nothing. */
+    @Operation
+    public static final class MigrateIfInline {
+        @Specialization
+        public static Object doCheck() {
+            return com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.mustMigrate()
+                ? com.mezze.interpreter.nodes.continuation.TaskMachine.MIGRATE
+                : MezzeRecord.empty();
+        }
+    }
+
     /** BDSL suspension: is this call's result a suspension to yield onward? */
     @Operation
     public static final class IsSuspension {

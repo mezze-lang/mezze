@@ -2585,6 +2585,9 @@ public final class BytecodeCompiler {
             // A park inside this native's callback cannot yield through the native's Java frames:
             // pin the thread for the call, so such a park blocks its carrier instead.
             b.beginBlock();
+            // Stepped in place by a userland scheduler, the fiber moves to a carrier first: a park
+            // under the pin blocks the thread, and the scheduler's must stay free.
+            emitWithSuspendPropagation(b::emitMigrateIfInline, b);
             BytecodeLocal slot = b.createLocal();
             b.emitPinNative(1);
             b.beginTryFinally(() -> b.emitPinNative(-1));
@@ -10183,9 +10186,12 @@ public final class BytecodeCompiler {
                         + "nest them as two `perform … in` blocks");
                 }
                 if (runner != null) {
-                    b.beginRunHook(runner.getEffectHash());
-                    emitNode(thunkCall.getFunction(), b, argCount, localMap);
-                    b.endRunHook();
+                    HandlerBindIR hook = runner;
+                    emitWithSuspendPropagation(() -> {
+                        b.beginRunHook(hook.getEffectHash());
+                        emitNode(thunkCall.getFunction(), b, argCount, localMap);
+                        b.endRunHook();
+                    }, b);
                 } else {
                     b.beginDriveParked();
                     emitNode(thunkCall.getFunction(), b, argCount, localMap);

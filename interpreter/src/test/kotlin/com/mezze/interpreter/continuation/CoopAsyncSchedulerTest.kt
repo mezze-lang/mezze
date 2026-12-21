@@ -478,6 +478,36 @@ open class CoopAsyncSchedulerTest {
         """)),
     )
 
+    /** A task that parks INSIDE a perform of its own: the handler it pushed must still be there when
+     *  it resumes, wherever it resumes, and must not leak into the task that runs in between. */
+    @Test
+    fun `a task that parks inside its own perform keeps that handler`() = assertEquals(
+        listOf("a=X", "b=Y"),
+        lines(program(imports, """
+            effect Tag where { tag: {} -> Str <Tag>, }
+            impl Tag for X where {
+              initialize_scope = {} -> {},
+              finalize_scope = {} -> {},
+              tag = {} -> "X",
+            }
+            impl Tag for Y where {
+              initialize_scope = {} -> {},
+              finalize_scope = {} -> {},
+              tag = {} -> "Y",
+            }
+            perform Console, SystemTime, $performer in do
+              let a = Async.spawn { f = {} -> perform X in do
+                yield_now {}
+                yield_now {}
+                "a=${'$'}(Tag.tag {})" }
+              let b = Async.spawn { f = {} -> perform Y in do
+                yield_now {}
+                "b=${'$'}(Tag.tag {})" }
+              println { msg = result::get_or { result = await { p = a }, def = "?" } }
+              println { msg = result::get_or { result = await { p = b }, def = "?" } }
+        """)),
+    )
+
     /** C1 hole found through sort_by's stdlib wrapper: an indirect call rewritten to the
      *  SCALAR ABI lost its `maySuspend` flag, so a park inside `if cmp { … } then …`
      *  was dropped — with no native involved at all. */

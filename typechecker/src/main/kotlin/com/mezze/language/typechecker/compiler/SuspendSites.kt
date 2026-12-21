@@ -62,7 +62,11 @@ internal fun TypedASTCompiler.calleeMaySuspend(fn: TypedExpr): Boolean =
  * (`maySuspend = false`): the boundary driver right there consumes it.
  */
 internal fun TypedASTCompiler.compilePerformBody(expr: TypedPerform, src: SourceInfo): NodeIR =
-    if (expr.bodyIsThunk) CallIndirectIR(compileExpr(expr.body), UnitLitIR(src), false, src, maySuspend = false)
+    // A `run_body` hook is a suspension point: a fiber stepped in place by a userland scheduler moves
+    // to a carrier inside it (the hook starts a nested scheduler or thread), and that yield passes out
+    // through the perform. The Java machine's boundary (DriveParked) blocks instead and never yields.
+    if (expr.bodyIsThunk) CallIndirectIR(compileExpr(expr.body), UnitLitIR(src), false, src,
+        maySuspend = expr.handlers.any { it.hasRunHook })
     else compileExpr(expr.body)
 
 /**
@@ -72,6 +76,28 @@ internal fun TypedASTCompiler.compilePerformBody(expr: TypedPerform, src: Source
  * wrapper's one native call is flagged once, for every caller. A pure callback
  * (`effects == null`) cannot park and costs nothing.
  */
+/**
+ * Natives that WAIT on the task machine from Java — a lock, a permit, a latch or wait group that a
+ * sibling task releases. Under a scheduler that steps fibers on its own thread, such a wait must
+ * not start there: the site is a suspension point, so the fiber can move to a carrier first.
+ */
+internal val NATIVES_THAT_WAIT_ON_THE_MACHINE = setOf(
+    "__native_mutex_lock", "__native_semaphore_acquire", "__native_semaphore_acquire_n",
+    "__native_latch_await", "__native_latch_await_timeout", "__native_waitgroup_wait", "__native_waitgroup_wait_timeout",
+)
+
+/**
+ * Natives that take a function only to STORE it — a spawn hands it to a new task — and never call
+ * it during the call: nothing can park inside them, so they are not suspension points (a site
+ * flagged for nothing pins the thread, and under a fiber scheduler moves the fiber to a carrier).
+ */
+internal val NATIVES_THAT_ONLY_STORE_THEIR_CALLBACK = setOf(
+    "__native_task_spawn", "__native_async_spawn", "__native_async_spawn_tracked", "__native_async_spawn_tracked_os",
+)
+
+internal fun TypedASTCompiler.nativeMaySuspend(name: String, arg: TypedExpr, argIR: List<NodeIR>): Boolean =
+    name in NATIVES_THAT_WAIT_ON_THE_MACHINE || (name !in NATIVES_THAT_ONLY_STORE_THEIR_CALLBACK && nativeMaySuspend(arg, argIR))
+
 internal fun TypedASTCompiler.nativeMaySuspend(arg: TypedExpr, argIR: List<NodeIR>): Boolean {
     // The argument record's TYPE is unified with the native's declared signature, whose callback
     // parameters are pure, so it can call an effectful callback pure: the stdlib's
