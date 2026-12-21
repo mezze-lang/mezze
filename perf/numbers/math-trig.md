@@ -4,7 +4,7 @@
 
 # trig
 
-`std::math::trig` · 14 operations · 7 with a bench row · 7 with a number
+`std::math::trig` · 14 operations · 12 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,19 +13,19 @@
 | `atan` | 4 294 | 20000 | 0 | — | trigops:3 |
 | `atan2` | 5 410 | 20000 | 0 | — | trigops:4 |
 | `cos` | 6 289 | 20000 | 0 | — | trigops:5 |
-| `cosh` | **UNMEASURED** | | | | |
-| `degrees_to_radians` | **UNMEASURED** | | | | |
+| `cosh` | 11 688 | 20000 | 0 | — | trigops2:1 |
+| `degrees_to_radians` | 873 | 20000 | 0 | — | trigops2:2 |
 | `e` | **UNMEASURED** | | | | |
 | `pi` | **UNMEASURED** | | | | |
-| `radians_to_degrees` | **UNMEASURED** | | | | |
+| `radians_to_degrees` | 835 | 20000 | 0 | — | trigops2:3 |
 | `sin` | 6 356 | 20000 | 0 | — | trigops:6 |
-| `sinh` | **UNMEASURED** | | | | |
+| `sinh` | 11 773 | 20000 | 0 | — | trigops2:4 |
 | `tan` | 13 930 | 20000 | 0 | — | trigops:7 |
-| `tanh` | **UNMEASURED** | | | | |
+| `tanh` | 11 916 | 20000 | 0 | — | trigops2:5 |
 
-## Unmeasured (7 of 14)
+## Unmeasured (2 of 14)
 
-`cosh`, `degrees_to_radians`, `e`, `pi`, `radians_to_degrees`, `sinh`, `tanh`
+`e`, `pi`
 
 ## Rows that bind to no declared op (1)
 

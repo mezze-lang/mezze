@@ -45,13 +45,13 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [int](numbers/int.md) | 19 | 18 | 17 | 95% |
-| [core](numbers/math-core.md) | 19 | 17 | 0 | 89% |
+| [core](numbers/math-core.md) | 19 | 17 | 15 | 89% |
 | [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
-| [trig](numbers/math-trig.md) | 14 | 7 | 7 | 50% |
+| [trig](numbers/math-trig.md) | 14 | 12 | 12 | 86% |
 | [float](numbers/float.md) | 13 | 12 | 12 | 92% |
 | [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
 | [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
-| **subtotal** | **102** | **90** | **72** | **88%** |
+| **subtotal** | **102** | **95** | **92** | **93%** |
 
 ## Effects
 
@@ -97,9 +97,9 @@ was reverted.
 |---|---|---|---|---|
 | [json](codecs/codec-json.md) | 10 | 4 | 4 | 40% |
 | [core](codecs/codec-core.md) | 9 | 0 | 0 | 0% |
-| [url](codecs/codec-url.md) | 5 | 3 | 0 | 60% |
-| [query](codecs/codec-query.md) | 3 | 1 | 0 | 33% |
-| **subtotal** | **27** | **8** | **4** | **30%** |
+| [url](codecs/codec-url.md) | 5 | 3 | 3 | 60% |
+| [query](codecs/codec-query.md) | 3 | 1 | 1 | 33% |
+| **subtotal** | **27** | **8** | **8** | **30%** |
 
 ## Abilities, meta and tooling
 
@@ -147,11 +147,11 @@ drift from the code.
 |---|---|---|---|---|
 | Data structures | 631 | 618 | 520 | 98% |
 | Effects | 566 | 337 | 281 | 60% |
-| Numbers and math | 102 | 90 | 72 | 88% |
+| Numbers and math | 102 | 95 | 92 | 93% |
 | Core types | 98 | 97 | 90 | 99% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
-| Codecs | 27 | 8 | 4 | 30% |
-| **TOTAL** | **1474** | **1150** | **967** | **78%** |
+| Codecs | 27 | 8 | 8 | 30% |
+| **TOTAL** | **1474** | **1155** | **991** | **78%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

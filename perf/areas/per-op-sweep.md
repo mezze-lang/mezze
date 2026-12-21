@@ -573,3 +573,8 @@ datetime leftovers (ops2): `decompose` 55 ns, `compose` 157 (its DateTime input 
 ~100 of its own), test clock `at` 12.6, `monotonic` 26.8, `now` / `set` 30, `advance` 36.8. sorted_map
 `head_map` / `tail_map` / `sub_map` now build through `ofSorted` too (the same in-order loop as
 `partition`); `merge` / `merge_with` still insert one by one but nothing in the stdlib calls them.
+trig leftovers (written `pub let f = { n: Float } -> …`, which the generator's signature parser does not
+read — `EXTRA_SIGS` gives their types by hand): `sinh` / `cosh` / `tanh` 11.7-11.9 ns (Java's `Math.cosh`
+is ~10), `degrees_to_radians` / `radians_to_degrees` 0.84-0.87 (one multiply over the harness). Ledger
+groups renamed to the MODULE name `perf-status.py` keys on: `math_core` -> `core`, `codec_url` -> `url`,
+`codec_json` -> `json`, `codec_query` -> `query` (their rows were not counted as numbered).

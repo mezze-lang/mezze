@@ -4,11 +4,11 @@
 
 # query
 
-`std::codec::query` · 3 operations · 1 with a bench row · 0 with a number
+`std::codec::query` · 3 operations · 1 with a bench row · 1 with a number · walk floor `query::parse_pairs` = 18 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `parse_pairs` | — | | | | called in queryops, no number |
+| `parse_pairs` | 373 968 | 20000 | 18 | 1.0x walk | queryops:1 |
 | `query_default` | **UNMEASURED** | | | | |
 | `render_pairs` | **UNMEASURED** | | | | |
 

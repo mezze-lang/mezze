@@ -209,6 +209,12 @@ PERFORMERS = {
 }
 CELLS_USED = set()
 SCALAR_BYTES = False
+# `pub let f = { n: Float } -> …` carries no signature the parser reads (only the parameter is
+# annotated): the type, by hand, for the ones worth a row.
+EXTRA_SIGS = {
+    'trig': {n: '{ n: Float } -> Float' for n in ('tanh', 'sinh', 'cosh')}
+            | {'degrees_to_radians': '{ degrees: Float } -> Float', 'radians_to_degrees': '{ radians: Float } -> Float'},
+}
 # GEN_CASE_SUFFIX=2 writes bench/cases/<module>ops2 — for ops added later, so the committed case's
 # kernel numbering (and its ledger rows) stay put.
 CASE_SUFFIX = os.environ.get('GEN_CASE_SUFFIX', '')
@@ -475,6 +481,7 @@ def main():
     in_collections = os.path.exists(os.path.join(ROOT, 'stdlib/std/collections', path + '.mz'))
     src = open(os.path.join(ROOT, 'stdlib/std/collections' if in_collections else 'stdlib/std', path + '.mz')).read()
     sigs = parse_signatures(src)
+    sigs.update(EXTRA_SIGS.get(module, {}))
     mut = module in PERFORMERS
     out = HEADER % {'module': module}
     if module == 'atom':

@@ -1,0 +1,5 @@
+1	cosh	{ n: Float } -> Float
+2	degrees_to_radians	{ degrees: Float } -> Float
+3	radians_to_degrees	{ radians: Float } -> Float
+4	sinh	{ n: Float } -> Float
+5	tanh	{ n: Float } -> Float

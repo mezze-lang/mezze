@@ -4,16 +4,26 @@
 
 # url
 
-`std::codec::url` · 5 operations · 3 with a bench row · 0 with a number
+`std::codec::url` · 5 operations · 3 with a bench row · 3 with a number · walk floor `url::url_decode_component` = 9 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `parse` | — | | | | called in urlops, no number |
+| `parse` | 501 911 | 20000 | 25 | 2.8x walk | urlops:1 |
 | `render` | **UNMEASURED** | | | | |
-| `url_decode_component` | — | | | | called in urlops, no number |
+| `url_decode_component` | 188 344 | 20000 | 9 | 1.0x walk | urlops:2 |
 | `url_default` | **UNMEASURED** | | | | |
-| `url_encode_component` | — | | | | called in urlops, no number |
+| `url_encode_component` | 329 753 | 20000 | 16 | 1.8x walk | urlops:3 |
 
 ## Unmeasured (2 of 5)
 
 `render`, `url_default`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `url::url_encode_component_singlepass` | 233 771 | urlops:3 |
