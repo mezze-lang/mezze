@@ -1,0 +1,12 @@
+[package]
+name = "loomscale"
+version = "0.1.0"
+
+[[app]]
+name = "loomscale"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
