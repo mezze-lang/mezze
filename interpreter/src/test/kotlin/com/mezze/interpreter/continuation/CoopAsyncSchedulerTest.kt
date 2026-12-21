@@ -65,7 +65,7 @@ open class CoopAsyncSchedulerTest {
 
     private val imports = """
         use std::effects::async::{ Async, CoopAsync, await, yield_now, park, park_until, cancel, is_done, spawn_task, inspect, all, race,
-                                   settled_result, promise_id, ParkOn, WaitSet, ParkOutcome, PromiseState, AsyncError,
+                                   settled_result, promise_id, ParkOn, ParkOutcome, PromiseState, AsyncError,
                                    CancelReason, CancelOutcome }
         use std::effects::log::{ Console, println }
         use std::collections::seq
@@ -121,14 +121,14 @@ open class CoopAsyncSchedulerTest {
           await = { p } -> match inspect { p = p } is
             PromiseCompleted { val } -> Ok { val = val }
             PromiseFailed { err } -> Err { error = err }
-            PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+            PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
               ParkReady { which } -> settled_result { p = p }
               ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
           cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
-          park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+          park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
             ParkReady { which } -> {}
             ParkCancelled { reason } -> {},
-          park_until = { predicate, ms } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+          park_until = { predicate, ms } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
             ParkReady { which } -> True
             ParkCancelled { reason } -> False,
         }
@@ -566,12 +566,12 @@ open class CoopAsyncSchedulerTest {
     fun `an empty wait set is unsatisfiable, so it is the one deadlock the machine reports`() {
         val e = assertThrows(Exception::class.java) {
             eval(program("""
-                use std::effects::async::{ ParkOn, WaitSet, ParkOutcome }
+                use std::effects::async::{ ParkOn, ParkOutcome }
                 effect Wait where { wait: {} -> Int <Wait>, }
                 impl Wait for Nothing where {
                   initialize_scope = {} -> {},
                   finalize_scope = {} -> {},
-                  wait = {} -> match cont.park { on = OnPredicates { fs = [] }, set = WaitDefault } is
+                  wait = {} -> match cont.park { on = OnPredicates { fs = [] } } is
                     ParkReady { which } -> which
                     ParkCancelled { reason } -> 0 - 1,
                 }

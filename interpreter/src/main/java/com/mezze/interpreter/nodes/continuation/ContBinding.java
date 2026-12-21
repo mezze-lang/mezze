@@ -145,24 +145,24 @@ public final class ContBinding {
         if (language.contRecord != null) return language.contRecord;
         FrameDescriptor fd = FrameDescriptor.newBuilder().build();
         MezzeNode body = new MezzeNode() {
-            private Object lastShape; private int onIdx, setIdx;
+            private Object lastShape; private int onIdx;
             @Override
             public Object execute(VirtualFrame frame) {
                 Object[] args = frame.getArguments();
                 Object last = args.length == 0 ? null : args[args.length - 1];
                 if (!(last instanceof MezzeRecord rec)) {
-                    throw new RuntimeException("cont.park expects a record argument { on, set }");
+                    throw new RuntimeException("cont.park expects a record argument { on }");
                 }
                 // Field indices cached per shape (shapes are interned): no string lookup per park.
                 Object shape = rec.getShape();
-                int on = onIdx, set = setIdx;
+                int on = onIdx;
                 if (shape != lastShape) {
-                    on = rec.getFieldIndex("on"); set = rec.getFieldIndex("set");
-                    onIdx = on; setIdx = set; lastShape = shape;
+                    on = rec.getFieldIndex("on");
+                    onIdx = on; lastShape = shape;
                 }
                 // Blocks this carrier until the machine delivers the outcome; no continuation.
                 return com.mezze.interpreter.runtime.MezzeContext.get(this).taskMachine()   // node-based lookup: compiled, no slow path
-                    .parkOrSuspend(new ParkRequest(rec.getField(on), rec.getField(set)));
+                    .parkOrSuspend(new ParkRequest(rec.getField(on)));
             }
         };
         RootCallTarget target = new MezzeRootNode(language, fd, body, "cont-park", 0, 1, new int[0]).getCallTarget();

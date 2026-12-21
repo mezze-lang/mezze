@@ -251,20 +251,14 @@ pub type CancelOutcome = |
   CancelNotCancellable,
 |
 
-## What a parked task waits on (continuations design). `cont.park { on, set }`
-## in a performer op body suspends the task until the condition holds.
-## Registered waits (promises) wake in O(1); predicates are polled.
+## What a parked task waits on (continuations design). `cont.park { on }` in a
+## performer op body suspends the task until the condition holds. Registered waits
+## (promises) wake in O(1); predicates are polled. Wake ORDER belongs to the primitive,
+## not the scheduler: a channel or mutex keeps its own queue and parks on `wait_on`.
 pub type ParkOn = |
   OnPromises { ids: [PromiseId] },
   OnPredicates { fs: [{} -> Bool <...>] },
   Immediately,   ## ready on the scheduler's next turn: a performer's own yield
-|
-
-## Which wait set a park joins. Named sets give a scheduler per-primitive
-## wakeup order (a fair mutex, a LIFO channel).
-pub type WaitSet = |
-  WaitDefault,
-  WaitNamed { id: WaitSetId },
 |
 
 ## What `cont.park` evaluates to once the task runs again.
@@ -285,7 +279,6 @@ impl Eq for PromiseId where {
   neq = { it, r } -> __native_ref_neq { l = it, r = r },
 }
 pub newtype TaskId = Int
-pub newtype WaitSetId = Int
 
 ## A promise's identity as the machine knows it, for `OnPromises`.
 pub let promise_id: { p: Promise 'a } -> PromiseId = { p } -> __native_promise_id { p = p }
@@ -318,16 +311,16 @@ impl Async for CoopAsync where {
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> {},
   park_until = { predicate, ms } -> do
     let deadline = add { i = now {}, d = duration_millis { n = ms } }
-    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> False,
 }
@@ -354,16 +347,16 @@ impl Async for CoopAsyncWith {
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> {},
   park_until = { predicate, ms } -> do
     let deadline = add { i = now {}, d = duration_millis { n = ms } }
-    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> False,
 }
@@ -478,15 +471,15 @@ impl Async for LoomAsync where {
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   park_until = { predicate, ms } ->
-    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
 }
@@ -508,15 +501,15 @@ impl Async for LoomAsyncWith { max_concurrent: Int, on_lost_failure: Option ({ e
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   cancel = { p, reason } -> __native_promise_cancel { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
   park_until = { predicate, ms } ->
-    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, deadline_after { ms = ms }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> cancelled_while_waiting { reason = reason },
 }

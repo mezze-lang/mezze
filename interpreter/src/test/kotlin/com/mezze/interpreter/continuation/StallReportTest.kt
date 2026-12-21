@@ -140,7 +140,7 @@ class StallReportTest {
         val out = lines(
             """
             use std::effects::log::{ Console, println }
-            use std::effects::async::{ ParkOn, WaitSet, ParkOutcome }
+            use std::effects::async::{ ParkOn, ParkOutcome }
             use std::effects::time::{ SystemTime, now }
             use std::datetime::{ Duration, duration_millis, add, after }
             use std::collections::seq
@@ -153,7 +153,7 @@ class StallReportTest {
               on_stall = { waiting } -> println { msg = "stall: $(int::to_str { n = seq::size { xs = waiting } }) parked" },
               wait_ms = { ms } -> do
                 let deadline = add { i = now {}, d = duration_millis { n = ms } }
-                match cont.park { on = OnPredicates { fs = [{} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+                match cont.park { on = OnPredicates { fs = [{} -> after { a = now {}, b = deadline }] } } is
                   ParkReady { which } -> True
                   ParkCancelled { reason } -> False,
             }
@@ -176,7 +176,7 @@ class StallReportTest {
             MezzeTestHelper.typeCheck(
                 """
                 use std::effects::log::{ Console, println }
-                use std::effects::async::{ ParkOn, WaitSet, ParkOutcome }
+                use std::effects::async::{ ParkOn, ParkOutcome }
                 use std::effects::time::{ SystemTime, now }
                 use std::datetime::{ Duration, duration_millis, add, after }
                 effect Wait where { wait_ms: { ms: Int } -> Bool <Wait>, }
@@ -187,7 +187,7 @@ class StallReportTest {
                   on_stall = { waiting } -> println { msg = "stalled" },
                   wait_ms = { ms } -> do
                     let deadline = add { i = now {}, d = duration_millis { n = ms } }
-                    match cont.park { on = OnPredicates { fs = [{} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+                    match cont.park { on = OnPredicates { fs = [{} -> after { a = now {}, b = deadline }] } } is
                       ParkReady { which } -> True
                       ParkCancelled { reason } -> False,
                 }

@@ -233,7 +233,7 @@ handler. The handler decides what happens to it, through one name, `cont`:
 |---|---|
 | `cont.resume { val }` | **answer.** The waiting code carries on with `val`. Falling off the body does the same, so it is rarely written. |
 | `cont.abort { val }` | **stop.** The rest never runs: the whole `perform` block ends, and `val` is its value. |
-| `cont.park { on, set }` | **wait.** The task sleeps until something holds, other tasks run meanwhile, and it carries on afterwards. |
+| `cont.park { on }` | **wait.** The task sleeps until something holds, other tasks run meanwhile, and it carries on afterwards. |
 
 The runtime holds the waiting computation and the handler only chooses one of
 these, so none is ever left hanging and none continues twice. `Async`,

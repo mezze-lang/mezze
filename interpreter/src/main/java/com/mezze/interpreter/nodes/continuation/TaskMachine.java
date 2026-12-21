@@ -447,7 +447,7 @@ public final class TaskMachine {
     public static void javaWait(java.util.function.BooleanSupplier ready) {
         Task t = currentTask();
         if (t == null) throw new IllegalStateException("javaWait off a carrier");
-        while (!ready.getAsBoolean()) cancelledHostWait(t.machine.park(new ParkRequest(ready, null)));
+        while (!ready.getAsBoolean()) cancelledHostWait(t.machine.park(new ParkRequest(ready)));
     }
 
     /** A host-level await of a promise on a carrier: the task parks on the PROMISE, so an idle
@@ -455,7 +455,7 @@ public final class TaskMachine {
     public static void awaitPromiseOnCarrier(MezzePromise p) {
         Task t = currentTask();
         if (t == null) throw new IllegalStateException("awaitPromiseOnCarrier off a carrier");
-        while (!p.isDone()) cancelledHostWait(t.machine.park(new ParkRequest(p, null)));
+        while (!p.isDone()) cancelledHostWait(t.machine.park(new ParkRequest(p)));
     }
 
     /** The task stopped because it was cancelled while it waited: carries why, so its promise settles
@@ -535,7 +535,7 @@ public final class TaskMachine {
         while (true) {
             if (deadlineNanos != 0 && System.nanoTime() - deadlineNanos >= 0) return false;
             QueueWait w = new QueueWait(q, test, deadlineNanos);
-            cancelledHostWait(t.machine.park(new ParkRequest(w, null)));
+            cancelledHostWait(t.machine.park(new ParkRequest(w)));
             // The test may TAKE what it checks (a permit, the lock): once it held for the waker, it is
             // ours. Testing again would take a second one, or fail and park with nothing left to wake it.
             if (w.passed) return true;
@@ -1204,7 +1204,7 @@ public final class TaskMachine {
                         // their turns — one of them may be what a fiber here waits on.
                         long until = System.nanoTime() + wait;
                         outer.machine.park(new ParkRequest((java.util.function.BooleanSupplier) () ->
-                            !b.inbox.isEmpty() || !b.signalled.isEmpty() || !b.ready.isEmpty() || System.nanoTime() - until >= 0, null));
+                            !b.inbox.isEmpty() || !b.signalled.isEmpty() || !b.ready.isEmpty() || System.nanoTime() - until >= 0));
                     } else {
                         LockSupport.parkNanos(this, wait);
                     }

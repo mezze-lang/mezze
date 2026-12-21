@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 class ContBindingSpecTest : AbilityEffectSpecBase() {
 
     private val wait = """
-        use std::effects::async::{ ParkOn, WaitSet, ParkOutcome }
+        use std::effects::async::{ ParkOn, ParkOutcome }
         effect Wait where { wait: {} -> Int <Wait>, }
     """
 
@@ -25,7 +25,7 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
     fun `cont outside a performer op body is refused`() {
         rejects(
             """
-            pub let main = {} -> cont.park { on = OnPredicates { fs = [] }, set = WaitDefault }
+            pub let main = {} -> cont.park { on = OnPredicates { fs = [] } }
             """,
             "V0702",
             "`cont` is runtime-bound in a performer op body and nowhere else",
@@ -53,7 +53,7 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
             impl Wait for Parker where {
               initialize_scope = {} -> {},
               finalize_scope = {} -> {},
-              wait = {} -> match cont.park { on = OnPredicates { fs = [] }, set = WaitDefault } is
+              wait = {} -> match cont.park { on = OnPredicates { fs = [] } } is
                 ParkReady { which } -> which
                 ParkCancelled { reason } -> 0 - 1,
             }
@@ -71,7 +71,7 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
             impl Wait for Parker where {
               initialize_scope = {} -> {},
               finalize_scope = {} -> {},
-              wait = {} -> match cont.park { on = OnPredicates { fs = [] }, set = WaitDefault } is
+              wait = {} -> match cont.park { on = OnPredicates { fs = [] } } is
                 ParkReady { which } -> which,
             }
             $MAIN
@@ -89,7 +89,7 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
             impl Wait for Parker where {
               initialize_scope = {} -> {},
               finalize_scope = {} -> {},
-              wait = {} -> cont.park { on = OnPredicates { fs = [] }, set = WaitDefault },
+              wait = {} -> cont.park { on = OnPredicates { fs = [] } },
             }
             $MAIN
             """,
@@ -99,8 +99,8 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
     }
 
     @Test
-    fun `a park request names its wait set and what it waits on`() {
-        rejects(
+    fun `a park request is only what it waits on`() {
+        accepts(
             """
             $wait
             impl Wait for Parker where {
@@ -112,10 +112,21 @@ class ContBindingSpecTest : AbilityEffectSpecBase() {
             }
             $MAIN
             """,
-            "V0704",
-            "with `set` omitted the call is a PARTIAL APPLICATION — `{ set } -> ParkOutcome` — and a function " +
-                "is not a variant to match constructors against. This claim type-checked clean before BUG 64 " +
-                "(a performer op body dropped every solver failure that mentioned a type variable)",
+            "`cont.park { on }` is the whole request: wake order belongs to the primitive (its own queue " +
+                "parked on `wait_on`), as in Rust, where a semaphore keeps its waiters and the executor knows " +
+                "nothing of wait sets. With a `set` field still required this was a partial application (V0704)",
+        )
+    }
+
+    @Test
+    fun `the wait set types are gone`() {
+        rejects(
+            """
+            use std::effects::async::{ WaitSet }
+            $MAIN
+            """,
+            "M0803",
+            "`WaitSet`/`WaitNamed` were accepted and ignored by the machine; they are removed, not kept as a no-op",
         )
     }
 

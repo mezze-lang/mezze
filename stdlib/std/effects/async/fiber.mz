@@ -16,7 +16,7 @@
 ##
 ## and the loop is plain Mezze: take what is ready, step it, wait when nothing is.
 use std::effects::async::{ Async, Promise, AsyncError, spawn_task, inspect, promise_id, settled_result,
-  PromiseState, ParkOn, WaitSet, ParkOutcome, CancelReason, CancelOutcome }
+  PromiseState, ParkOn, ParkOutcome, CancelReason, CancelOutcome }
 use std::effects::time::{ Time, now }
 use std::datetime::{ duration_millis, add, after }
 use std::collections::seq
@@ -91,16 +91,16 @@ impl Async for FifoCoop where {
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
   cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> {},
   park_until = { predicate, ms } -> do
     let deadline = add { i = now {}, d = duration_millis { n = ms } }
-    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> False,
 }
@@ -129,16 +129,16 @@ impl Async for ParallelFibers { workers: Int } where {
   await = { p } -> match inspect { p = p } is
     PromiseCompleted { val } -> Ok { val = val }
     PromiseFailed { err } -> Err { error = err }
-    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] }, set = WaitDefault } is
+    PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
       ParkReady { which } -> settled_result { p = p }
       ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
   cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
-  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] }, set = WaitDefault } is
+  park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
     ParkReady { which } -> {}
     ParkCancelled { reason } -> {},
   park_until = { predicate, ms } -> do
     let deadline = add { i = now {}, d = duration_millis { n = ms } }
-    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] }, set = WaitDefault } is
+    match cont.park { on = OnPredicates { fs = [predicate, {} -> after { a = now {}, b = deadline }] } } is
       ParkReady { which } -> which == 0
       ParkCancelled { reason } -> False,
 }

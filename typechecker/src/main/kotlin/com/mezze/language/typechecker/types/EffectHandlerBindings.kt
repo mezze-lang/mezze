@@ -15,14 +15,14 @@ object EffectHandlerBindings {
      *
      *     cont.resume { val: opReturn } -> opReturn
      *     cont.abort  { val: performReturn } -> 'never
-     *     cont.park   { on: ParkOn, set: WaitSet } -> ParkOutcome <...>
+     *     cont.park   { on: ParkOn } -> ParkOutcome <...>
      *
      * [performReturnVar] lets the CALLER own abort's payload variable, so the
      * type the solve unifies it with survives the solve.
      *
      * `park` carries an OPEN row on purpose: it is the one call in a handler that
      * suspends, and the lowering propagates a suspension only through calls whose
-     * row says they can (C1's `maySuspend`). Its three types are the stdlib's,
+     * row says they can (C1's `maySuspend`). Its two types are the stdlib's,
      * referenced by identity so a performer in ANY module sees them; when the
      * stdlib is absent (bare-typechecker tests) `cont` has no `park` field.
      */
@@ -42,10 +42,9 @@ object EffectHandlerBindings {
 
     private fun parkType(): MezzeType? {
         val parkOn = stdlibType("ParkOn") ?: return null
-        val waitSet = stdlibType("WaitSet") ?: return null
         val outcome = stdlibType("ParkOutcome") ?: return null
         return MezzeType.FunctionType(
-            MezzeType.RecordType(mapOf("on" to parkOn, "set" to waitSet)),
+            MezzeType.RecordType(mapOf("on" to parkOn)),
             outcome,
             effects = MezzeType.EffectRow(effects = emptySet(), rowVar = RowVar.userOpen()),
         )

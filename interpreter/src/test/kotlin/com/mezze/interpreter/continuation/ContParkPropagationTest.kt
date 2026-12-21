@@ -32,12 +32,12 @@ class ContParkPropagationTest {
     private fun eval(source: String): Any = MezzeTestHelper.run(source.trimIndent())
 
     private val parker = """
-        use std::effects::async::{ ParkOn, WaitSet, ParkOutcome }
+        use std::effects::async::{ ParkOn, ParkOutcome }
         effect Wait where { wait: {} -> Int <Wait>, }
         impl Wait for Parker where {
           initialize_scope = {} -> {},
           finalize_scope = {} -> {},
-          wait = {} -> match cont.park { on = OnPredicates { fs = [{} -> True] }, set = WaitDefault } is
+          wait = {} -> match cont.park { on = OnPredicates { fs = [{} -> True] } } is
             ParkReady { which } -> 7 + which
             ParkCancelled { reason } -> 0 - 1,
         }
