@@ -228,10 +228,15 @@ public final class FilesystemNatives {
         boolean follow = getBool(args, "follow_symlinks");
         Path p = Paths.get(path);
         try {
+            // `readAttributesIfExists` (JDK 20+) answers null for a missing path instead of THROWING
+            // NoSuchFileException — whose stack trace, filled under the interpreter's deep stack, made
+            // `exists` on a missing file 4.7 us against 1.29 present and Java's 1.1
+            // (bench/cases/filesystemopsio, 2026-12-21). Same one stat call either way.
             BasicFileAttributes attrs = follow
-                ? Files.readAttributes(p, BasicFileAttributes.class)
-                : Files.readAttributes(p, BasicFileAttributes.class,
+                ? p.getFileSystem().provider().readAttributesIfExists(p, BasicFileAttributes.class)
+                : p.getFileSystem().provider().readAttributesIfExists(p, BasicFileAttributes.class,
                                        java.nio.file.LinkOption.NOFOLLOW_LINKS);
+            if (attrs == null) return ok(fileStatRecord("FileMissing", 0L, 0L));
             String kind = attrs.isDirectory() ? "FileDirectory"
                         : attrs.isRegularFile() ? "FileRegular"
                         : "FileOther";

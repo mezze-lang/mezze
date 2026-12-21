@@ -643,3 +643,8 @@ WebServer on 127.0.0.1 with tcpNoDelay and one reused Helidon WebClient with a r
 handler's dispatch into the Truffle context), so every HTTP row here needs >= 40 reps. JFR (warm): Helidon's
 own request handling dominates; the Mezze-side frames are the per-request header conversion
 (`MezzeMap.fromJavaMap` / `fromEntries`) and `requestRecord`, a few samples each.
+**`exists` on a missing file 4.56 -> 0.79 µs (5.8x; Java's `Files.exists` is 1.1).** The stat native read
+attributes with `Files.readAttributes`, which THROWS `NoSuchFileException` for a missing path — and filling
+its stack trace under the interpreter's deep stack is what cost. `FileSystemProvider.readAttributesIfExists`
+(JDK 20+) answers null instead, with the same single stat: present files unchanged (1.26-1.31 vs
+1.30-1.34). Old binary vs new; the 107 filesystem tests and the gates green; native clean through [6/8].
