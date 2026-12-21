@@ -1034,7 +1034,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // Advanced Zip Operations
         reg("__native_seq_zip_with", (r, c) ->
-            SeqNatives.zipWith(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "f")));
+            SeqNatives.zipWith(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "f"), c));
         reg("__native_seq_zip3", (r, c) ->
             SeqNatives.zip3(getSeq(r, "xs"), getSeq(r, "ys"), getSeq(r, "zs")));
         reg("__native_seq_zip4", (r, c) ->

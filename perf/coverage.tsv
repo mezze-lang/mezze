@@ -3774,3 +3774,7 @@ trig	radians_to_degrees	835	7200	20000	trigops2:3	2026-12-21
 trig	sinh	11773	1200	20000	trigops2:4	2026-12-21
 trig	tanh	11916	1200	20000	trigops2:5	2026-12-21
 seq	compare_scalarcall	11907	200	20000	seqops:12	2026-12-21
+seq	dedup_by_scalarcall	21822	200	20000	seqops:18	2026-12-21
+seq	fill_with_scalarcall	8915	200	20000	seqops:27	2026-12-21
+seq	group_consecutive_by_scalarcall	41170	200	20000	seqops:45	2026-12-21
+seq	zip_with_scalarcall	13934	200	20000	seqops:121	2026-12-21

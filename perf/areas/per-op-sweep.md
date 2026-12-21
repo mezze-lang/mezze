@@ -583,3 +583,7 @@ read — `EXTRA_SIGS` gives their types by hand): `sinh` / `cosh` / `tanh` 11.7-
 is ~10), `degrees_to_radians` / `radians_to_degrees` 0.84-0.87 (one multiply over the harness). Ledger
 groups renamed to the MODULE name `perf-status.py` keys on: `math_core` -> `core`, `codec_url` -> `url`,
 `codec_json` -> `json`, `codec_query` -> `query` (their rows were not counted as numbered).
+The same change for every seq native still calling a callback with a record per element (only those
+the fuser does not already take — `take_while` / `min_by` / `for_each` are sub-ns fused rows): old binary
+vs new, `zip_with` 23.8 -> 13.9 ns an element, `dedup_by` 31.8 -> 21.8, `fill_with` 12.8 -> 8.9,
+`group_consecutive_by` 50.4 -> 41.2 (`zip_with` now receives the call node).

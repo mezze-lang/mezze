@@ -1343,13 +1343,14 @@ public final class SeqNatives {
                                    com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         if (seq.isEmpty()) return seq;
         var eq = ScalarCall.prepare2(eqFn, "a", "b");
+        var keyOf = ScalarCall.prepare1(keyFn, "x");   // no {x} record per element
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
         Object lastElem = seq.get(0);
-        Object lastKey = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, lastElem));
+        Object lastKey = keyOf.call1(callNode, lastElem);
         result.add(lastElem);
         for (int i = 1; i < seq.size(); i++) {
             Object elem = seq.get(i);
-            Object key = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, elem));
+            Object key = keyOf.call1(callNode, elem);
             if (!eq.callEq(callNode, key, lastKey)) {
                 result.add(elem);
                 lastElem = elem;
@@ -1379,9 +1380,9 @@ public final class SeqNatives {
     public static MezzeSeq fillWith(long count, MezzeFunction fn,
                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object[] arr = new Object[(int) count];
+        var at = ScalarCall.prepare1(fn, "i");   // no {i} record per element
         for (int i = 0; i < count; i++) {
-            arr[i] = callNode.call(fn.getCallTarget(),
-                prepareArgsIndex(fn, (long) i));
+            arr[i] = at.call1(callNode, (long) i);
         }
         return MezzeSeq.fromArray(arr);
     }
@@ -1419,12 +1420,13 @@ public final class SeqNatives {
         java.util.ArrayList<Object> currentGroup = new java.util.ArrayList<>();
         Object firstElem = seq.get(0);
         var eq = ScalarCall.prepare2(eqFn, "a", "b");
-        Object currentKey = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, firstElem));
+        var keyOf = ScalarCall.prepare1(keyFn, "x");   // no {x} record per element
+        Object currentKey = keyOf.call1(callNode, firstElem);
         currentGroup.add(firstElem);
 
         for (int i = 1; i < seq.size(); i++) {
             Object elem = seq.get(i);
-            Object key = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, elem));
+            Object key = keyOf.call1(callNode, elem);
             if (eq.callEq(callNode, key, currentKey)) {
                 currentGroup.add(elem);
             } else {
@@ -1743,12 +1745,13 @@ public final class SeqNatives {
 
     // ==================== Advanced Zip Operations ====================
 
-    public static MezzeSeq zipWith(MezzeSeq seq1, MezzeSeq seq2, MezzeFunction fn) {
+    public static MezzeSeq zipWith(MezzeSeq seq1, MezzeSeq seq2, MezzeFunction fn,
+                                   com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         int minLen = Math.min(seq1.size(), seq2.size());
         Object[] result = new Object[minLen];
+        var f = ScalarCall.prepare2(fn, "a", "b");   // no {a, b} record per element
         for (int i = 0; i < minLen; i++) {
-            Object[] args = prepareArgsComparator(fn, seq1.get(i), seq2.get(i));
-            result[i] = fn.getCallTarget().call(args);
+            result[i] = f.call2(callNode, seq1.get(i), seq2.get(i));
         }
         return MezzeSeq.fromArray(result);
     }
