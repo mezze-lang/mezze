@@ -4,15 +4,15 @@
 
 # noop
 
-`std::effects::noop` · 1 operations · 0 with a bench row · 0 with a number
+`std::effects::noop` · 1 operations · 1 with a bench row · 0 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `noop` | **UNMEASURED** | | | | |
+| `noop` | — | | | | called in noopops, no number |
 
-## Unmeasured (1 of 1)
+## Unmeasured (0 of 1)
 
-`noop`
+none
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `noop::set`) are NOT counted here — the scan looks for

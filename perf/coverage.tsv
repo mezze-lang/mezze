@@ -3695,5 +3695,14 @@ async	try_par_filter_direct	8776519	10	2000	asyncops:21	2026-12-21
 async	try_par_for_each_direct	8775705	10	2000	asyncops:22	2026-12-21
 async	try_par_map_direct	8202346	10	2000	asyncops:23	2026-12-21
 channel	send	106161	200	20000	channelops:4	2026-12-21
-mutex	with_lock	25050	1200	20000	mutexops:5	2026-12-21
-semaphore	with_permit	24970	1200	20000	semaphoreops:9	2026-12-21
+mutex	with_lock	25050	200	20000	mutexops:5	2026-12-21
+semaphore	with_permit	24970	200	20000	semaphoreops:9	2026-12-21
+env	all	1704803	200	20000	envops:1	2026-12-21
+env	lookup	29740	200	20000	envops:2	2026-12-21
+args	argv	15012	200	20000	argsops:1	2026-12-21
+cwd	path	9730	1200	20000	cwdops:1	2026-12-21
+os	arch	9630	1200	20000	osops:1	2026-12-21
+os	name	10433	1200	20000	osops:2	2026-12-21
+os	version	9264	1200	20000	osops:3	2026-12-21
+process	pid	8421	1200	20000	processops:1	2026-12-21
+reader	ask	13734	200	20000	readerops:1	2026-12-21

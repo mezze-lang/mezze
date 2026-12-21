@@ -519,3 +519,13 @@ before). stm (`atomically` also performs Async — the annotated pass does not c
 (`list_of`'s kernel leaves SeededSample nothing to handle, V0510) did not build and stay as committed;
 time, waitgroup, log, agent, atom, latch regenerate identically. atom's other 10 ops need a
 `ValidatedAtom`, which the generator cannot build.
+
+## env, args, cwd, os, process, reader, noop — 2026-12-21
+
+Generated, each under its system performer (one effect dispatch + one system read a call): process
+`pid` 8.4 ns, os `name` / `version` / `arch` 9.3-10.4, cwd `path` 9.7, reader `ask` 13.7 (the config
+read through `WithReader { val }`), args `argv` 15, env `lookup` 30 (a `System.getenv`), env `all` 1.7 µs
+(the whole environment as a list, every call). noop is hoisted (no argument, unconverged). The census:
+every `__native_env_*` is record-ABI — ~3-5 ns of each row; left, nothing here is per-element hot.
+Not generated, on purpose: `early_return` / `exception` / `condition` (abort-based — abort perf is the
+user's last item), `stdin` / `signal` (block), `process::exit`.

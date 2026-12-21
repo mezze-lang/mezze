@@ -4,16 +4,16 @@
 
 # env
 
-`std::effects::env` · 2 operations · 0 with a bench row · 0 with a number
+`std::effects::env` · 2 operations · 2 with a bench row · 2 with a number · walk floor `env::lookup` = 1 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
-| `lookup` | **UNMEASURED** | | | | |
+| `all` | 1 704 803 | 20000 | 85 | 85.0x walk | envops:1 |
+| `lookup` | 29 740 | 20000 | 1 | 1.0x walk | envops:2 |
 
-## Unmeasured (2 of 2)
+## Unmeasured (0 of 2)
 
-`all`, `lookup`
+none
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `env::set`) are NOT counted here — the scan looks for

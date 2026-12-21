@@ -157,6 +157,8 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
             # park on a False predicate waits forever; park_until { ms = x } waits x ms
             # spawn_task needs a cont-capable perform (a scheduler) — by design an error under LoomAsync
+            'process': {'exit'},
+            'reader': {'with_reader'},
             'async': {'sleep', 'cancel', 'park', 'park_until', 'spawn_task'},
             'time': {'sleep'},
             # timeout_ms = x waits up to x ms while sends are pending
@@ -182,6 +184,14 @@ PERFORMERS = {
     'log':       ('QuietConsole', 'use std::effects::log::{ QuietConsole }\n'),
     'sample':    ('SeededSample { seed = 42 }', 'use std::effects::sample::{ SeededSample }\n'),
     'agent':     ('LoomAsync', 'use std::effects::async::{ LoomAsync }\n'),
+    # the system readers: one effect dispatch + one system read per call
+    'env':       ('SystemEnv', 'use std::effects::env::{ SystemEnv }\n'),
+    'args':      ('SystemArgs', ''),   # the harness header already imports SystemArgs
+    'cwd':       ('SystemCwd', 'use std::effects::cwd::{ SystemCwd }\n'),
+    'os':        ('SystemOs', 'use std::effects::os::{ SystemOs }\n'),
+    'process':   ('SystemProcess', 'use std::effects::process::{ SystemProcess }\n'),
+    # ask returns the performer's config (an Int, so the result is read as one)
+    'reader':    ('WithReader { val = 7 }', 'use std::effects::reader::{ WithReader }\n'),
     # a fresh in-memory disk per pass: the FileSystem dispatch and the MemoryDisk op, no I/O
     'filesystem': ('MemoryDisk in perform MemoryFileSystem',
                    'use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem }\n'),

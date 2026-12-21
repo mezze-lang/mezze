@@ -1,0 +1,2 @@
+1	all	{} -> [{ k: Str, v: Str }] <Env>
+2	lookup	{ name: Str } -> Option Str <Env>

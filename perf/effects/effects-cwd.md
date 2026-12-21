@@ -4,15 +4,15 @@
 
 # cwd
 
-`std::effects::cwd` · 1 operations · 0 with a bench row · 0 with a number
+`std::effects::cwd` · 1 operations · 1 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `path` | **UNMEASURED** | | | | |
+| `path` | 9 730 | 20000 | 0 | — | cwdops:1 |
 
-## Unmeasured (1 of 1)
+## Unmeasured (0 of 1)
 
-`path`
+none
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `cwd::set`) are NOT counted here — the scan looks for
