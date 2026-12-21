@@ -156,7 +156,8 @@ BLOCKING = {'stm': {'retry', 'check', 'take_tmvar', 'put_tmvar', 'read_tqueue', 
             'latch': {'await_latch', 'await_latch_async', 'await_latch_timeout'},
             # sleep { ms = x } sleeps x ms; cancel needs a CancelReason value
             # park on a False predicate waits forever; park_until { ms = x } waits x ms
-            'async': {'sleep', 'cancel', 'park', 'park_until'},
+            # spawn_task needs a cont-capable perform (a scheduler) — by design an error under LoomAsync
+            'async': {'sleep', 'cancel', 'park', 'park_until', 'spawn_task'},
             'time': {'sleep'},
             # timeout_ms = x waits up to x ms while sends are pending
             'agent': {'await_agent_timeout'}}
@@ -474,7 +475,10 @@ def main():
                     parts.append(f'{fname} = ' + scalar_of(t, t not in used))
                     used.add(t)
                 else:
-                    parts.append(f'{fname} = {arg_for(fname, ty, prep)}')
+                    a = arg_for(fname, ty, prep)
+                    parts.append(f'{fname} = {a}')
+                    # a thunk reads the element (`{} -> x`): the op is called per element
+                    if a.startswith('{} ->') and ' x' in a: used.add('thunk')
             scalar = scalar and bool(used)
             args = ', '.join(parts)
             use = consume(ret)
@@ -497,8 +501,13 @@ def main():
             out += ('    let f: {} -> Int <*> = {} -> perform ' if open_row else '    let f = {} -> perform ') + PERFORMERS[module][0] + ' in do\n'
             for cell in sorted(CELLS_USED):
                 out += f'      let {MUTCELLS[cell][0]} = {MUTCELLS[cell][2]}\n'
-            out += f'      let one = {{ x }} -> do\n{body}'
-            out += '      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }\n'
+            if not scalar and not CELLS_USED and module != 'mutation':
+                # A COLLECTION op (par_map over `base`): once per pass, so the row is per element
+                # of the input. Per element it was O(n^2) a pass. (mutation keeps its committed shape.)
+                out += body.replace('        ', '      ', 2)
+            else:
+                out += f'      let one = {{ x }} -> do\n{body}'
+                out += '      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }\n'
         elif scalar:
             body = f'      {call}\n      0\n' if use == '0' else f'      let r = {call}\n      {use}\n'
             out += f'    let one = {{ x }} -> do\n{body}'

@@ -492,3 +492,22 @@ and response constructors 21-26 ns (one record + `map::empty`), `with_*` 30-60 n
 a header insert), `with_basic` 97 (base64), `with_query` 168, `body_json` 103 (a JSON parse of a
 short body), `is_*` / `get_header` a few ns over the constructor they are fed. `no_content` takes no
 argument and is hoisted (unconverged, as every zero-argument row).
+
+## async, regenerated — 2026-12-21
+
+25 kernels (was 11). The generator now (a) generates open-row ops in performer modules with the pass
+annotated `{} -> Int <*>` (closes the row variable the performer leaves; unannotated it leaked to the
+entry, V0514), (b) builds thunks `{} -> x` (spawn / run / go / with_timeout), (c) calls a COLLECTION op
+once per pass in a performer module (per element it was O(n^2) a pass; mutation keeps its committed
+shape), (d) skips `park` / `park_until` (wait forever / x ms) and `spawn_task` (needs a cont-capable
+perform — a scheduler — and says so; by design). Converged at n = 2 000 under LoomAsync: yield_now 0.41
+ns (no other task: a no-op), promise_eq/neq 0.59, is_* 9-10 ns, promise_of / settled_result 13.7, await
+26, try_await 29, with_timeout 76. Every op that SPAWNS (run, go, try_join*, map_ok, par_*,
+*_concurrent) timed out in the runner (it raises reps to >= 1 000, i.e. millions of spawns a pass, and
+spawn cost grows with live tasks — `project_async_spawn_perf_ceiling`): direct runs, n = 2 000, 10 reps,
+min of 3, recorded as `*_direct` — 7.4-16 µs per spawned element (run 7.4, try_join 10.9, map_ok 15.9).
+Not converged and not chased here: spawn cost is the continuations worktree's E-backlog item, and the
+par_* family is parallel, which the user paused. Census: `__native_async_spawn_tracked` record-ABI per
+spawn (one boundary among µs of work). The first n = 20 000 sweep was contaminated — `run-opbench.py`
+RESUMES an existing tsv, and the old 11-kernel numbering differed: rename the scratch tsv whenever a
+case is regenerated.

@@ -1,11 +1,25 @@
 1	await	{ p: Promise 'a } -> Result 'a AsyncError <Async>
-2	is_cancelled	{ p: Promise 'a } -> Bool
-3	is_done	{ p: Promise 'a } -> Bool
-4	is_failed	{ p: Promise 'a } -> Bool
-5	is_pending	{ p: Promise 'a } -> Bool
-6	promise_eq	{ l: Promise 'a, r: Promise 'a } -> Bool
-7	promise_neq	{ l: Promise 'a, r: Promise 'a } -> Bool
-8	promise_of	{ val: 'a } -> Promise 'a
-9	settled_result	{ p: Promise 'a } -> Result 'a AsyncError
-10	try_await	{ p: Promise 'a } -> Option 'a <Async>
-11	yield_now	{} -> {} <Async>
+2	for_each_concurrent	{ it: Iter 'a, f: { x: 'a } -> 'b <...>, max_in_flight: Int } -> {} <Async, ...>
+3	go	{ f: {} -> 'a <...> } -> {} <Async, ...>
+4	is_cancelled	{ p: Promise 'a } -> Bool
+5	is_done	{ p: Promise 'a } -> Bool
+6	is_failed	{ p: Promise 'a } -> Bool
+7	is_pending	{ p: Promise 'a } -> Bool
+8	map_concurrent	{ it: Iter 'a, f: { x: 'a } -> 'b <...>, max_in_flight: Int } -> [Result 'b AsyncError] <Async, ...>
+9	map_ok	{ p: Promise 'a, f: { val: 'a } -> 'b <...> } -> Promise 'b <Async, ...>
+10	par_filter	{ xs: ['a], f: { x: 'a } -> Bool <...> } -> [Result 'a AsyncError] <Async, ...>
+11	par_for_each	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> [Result 'b AsyncError] <Async, ...>
+12	par_map	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> [Result 'b AsyncError] <Async, ...>
+13	promise_eq	{ l: Promise 'a, r: Promise 'a } -> Bool
+14	promise_neq	{ l: Promise 'a, r: Promise 'a } -> Bool
+15	promise_of	{ val: 'a } -> Promise 'a
+16	run	{ f: {} -> 'a <...> } -> Result 'a AsyncError <Async, ...>
+17	settled_result	{ p: Promise 'a } -> Result 'a AsyncError
+18	try_await	{ p: Promise 'a } -> Option 'a <Async>
+19	try_join	{ l: {} -> 'a <...>, r: {} -> 'b <...> } -> Result { l: 'a, r: 'b } AsyncError <Async, ...>
+20	try_join3	{ a: {} -> 'a <...>, b: {} -> 'b <...>, c: {} -> 'c <...> } -> Result { a: 'a, b: 'b, c: 'c } AsyncError <Async, ...>
+21	try_par_filter	{ xs: ['a], f: { x: 'a } -> Bool <...> } -> Result ['a] AsyncError <Async, ...>
+22	try_par_for_each	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> Result {} AsyncError <Async, ...>
+23	try_par_map	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> Result ['b] AsyncError <Async, ...>
+24	with_timeout	{ ms: Int, p: Promise 'a } -> Result 'a AsyncError <Async, ...>
+25	yield_now	{} -> {} <Async>

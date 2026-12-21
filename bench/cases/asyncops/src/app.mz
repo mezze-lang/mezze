@@ -79,6 +79,25 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "1 await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "1 await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 2 then do
+    let ibase = iter::from_seq { xs = base }
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      async::for_each_concurrent { it = ibase, f = { x } -> x + 1, max_in_flight = n / 2 }
+      0
+    thrice { f = f }
+    report { name = "2 for_each_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 for_each_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "2 for_each_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 3 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let one = { x } -> do
+        async::go { f = {} -> x }
+        0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "3 go", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 go", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "3 go", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 4 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -86,10 +105,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "2 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "2 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "2 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 3 then do
+    report { name = "4 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "4 is_cancelled", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 5 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -97,10 +116,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "3 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "3 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "3 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 4 then do
+    report { name = "5 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "5 is_done", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 6 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -108,10 +127,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "4 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "4 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 5 then do
+    report { name = "6 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "6 is_failed", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 7 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -119,10 +138,54 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "5 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "5 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 6 then do
+    report { name = "7 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "7 is_pending", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 8 then do
+    let ibase = iter::from_seq { xs = base }
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::map_concurrent { it = ibase, f = { x } -> x + 1, max_in_flight = n / 2 }
+      seq::size { xs = r }
+    thrice { f = f }
+    report { name = "8 map_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 map_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "8 map_concurrent", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 9 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let mprom = async::promise_of { val = 7 }
+      let one = { x } -> do
+        let r = async::map_ok { p = mprom, f = { val } -> val + 1 }
+        1
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "9 map_ok", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 map_ok", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "9 map_ok", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 10 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::par_filter { xs = base, f = { x } -> x % 3 == 0 }
+      seq::size { xs = r }
+    thrice { f = f }
+    report { name = "10 par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "10 par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 11 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::par_for_each { xs = base, f = { x } -> x + 1 }
+      seq::size { xs = r }
+    thrice { f = f }
+    report { name = "11 par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::par_map { xs = base, f = { x } -> x + 1 }
+      seq::size { xs = r }
+    thrice { f = f }
+    report { name = "12 par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 13 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -130,10 +193,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "6 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "6 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 7 then do
+    report { name = "13 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 promise_eq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -141,20 +204,30 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if r then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "7 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "7 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 8 then do
+    report { name = "14 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 promise_neq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 15 then do
     let f = {} -> perform LoomAsync in do
       let one = { x } -> do
         let r = async::promise_of { val = x }
         1
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "8 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "8 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "8 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 9 then do
+    report { name = "15 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 promise_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 16 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let one = { x } -> do
+        let r = async::run { f = {} -> x }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "16 run", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 run", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 run", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 17 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -162,10 +235,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if result::is_ok { result = r } then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "9 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "9 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "9 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 10 then do
+    report { name = "17 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 settled_result", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 18 then do
     let f = {} -> perform LoomAsync in do
       let mprom = async::promise_of { val = 7 }
       let one = { x } -> do
@@ -173,18 +246,71 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
         if option::is_some { opt = r } then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "10 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "10 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "10 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 11 then do
-    let f = {} -> perform LoomAsync in do
+    report { name = "18 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 try_await", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 19 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
       let one = { x } -> do
-        async::yield_now {}
-        0
+        let r = async::try_join { l = {} -> x, r = {} -> x }
+        if result::is_ok { result = r } then 1 else 0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "11 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "11 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "11 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 try_join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 try_join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 try_join", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 20 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let one = { x } -> do
+        let r = async::try_join3 { a = {} -> x, b = {} -> x, c = {} -> x }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "20 try_join3", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 try_join3", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 try_join3", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 21 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::try_par_filter { xs = base, f = { x } -> x % 3 == 0 }
+      if result::is_ok { result = r } then 1 else 0
+    thrice { f = f }
+    report { name = "21 try_par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 try_par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 try_par_filter", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 22 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::try_par_for_each { xs = base, f = { x } -> x + 1 }
+      if result::is_ok { result = r } then 1 else 0
+    thrice { f = f }
+    report { name = "22 try_par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 try_par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 try_par_for_each", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 23 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let r = async::try_par_map { xs = base, f = { x } -> x + 1 }
+      if result::is_ok { result = r } then 1 else 0
+    thrice { f = f }
+    report { name = "23 try_par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 try_par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 try_par_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 24 then do
+    let f: {} -> Int <*> = {} -> perform LoomAsync in do
+      let mprom = async::promise_of { val = 7 }
+      let one = { x } -> do
+        let r = async::with_timeout { ms = x, p = mprom }
+        if result::is_ok { result = r } then 1 else 0
+      seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "24 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 with_timeout", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 25 then do
+    let f = {} -> perform LoomAsync in do
+      async::yield_now {}
+      0
+    thrice { f = f }
+    report { name = "25 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 yield_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }
