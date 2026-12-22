@@ -3878,3 +3878,7 @@ async	scope_is_cancelled_in_loop	6356	2e7	1	asynccancel:6	2026-12-22
 async	scope_is_cancelled_typed	1724	2e7	1	asynccancel:6	2026-12-22
 async	scope_get_token_read_typed	5258	2e7	1	asynccancel:7	2026-12-22
 async	scope_get_token_read_lockfree	2981	2e7	1	asynccancel:7	2026-12-22
+stm	atomically_one_read	169527	2e6	1	stmcore:2	2026-12-22
+stm	atomically_incr	207983	2e6	1	stmcore:3	2026-12-22
+stm	atomically_read_all_4	240645	2e6	1	stmcore:4	2026-12-22
+stm	atomically_write_all_2	277068	2e6	1	stmcore:5	2026-12-22

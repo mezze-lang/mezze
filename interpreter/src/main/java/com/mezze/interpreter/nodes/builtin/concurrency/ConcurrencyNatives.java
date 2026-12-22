@@ -75,21 +75,44 @@ public final class ConcurrencyNatives {
     }
 
     // Thread-local transaction context
-    private static final ThreadLocal<Transaction> currentTransaction = new ThreadLocal<>();
-    private static final ThreadLocal<Integer> transactionNestingDepth = ThreadLocal.withInitial(() -> 0);
+    /**
+     * ALL of a thread's STM state in ONE object (2026-12-22). There were five ThreadLocals — the transaction, its
+     * nesting depth, the atomic nesting depth, the retry flag and the retry read set — each `get` / `set` per
+     * transaction, and a ThreadLocal.set hashes into the thread's map, which Truffle fills with entries of its own:
+     * JFR on bench/cases/stmcore k2 (one read per `atomically`, ~202 ns) put ThreadLocal traffic at ~25% of the
+     * samples. Now one lookup through a last-thread cache (as HandlerChainRegistry.state()), then plain fields.
+     */
+    static final class StmState {
+        Transaction txn;
+        int depth;
+        int atomicDepth;
+        boolean retryPending;
+        List<Transaction.ReadEntry> retryReadSet;
+    }
+    private static final ThreadLocal<StmState> STM_STATE = ThreadLocal.withInitial(StmState::new);
+    private record OwnedStm(Thread thread, StmState state) {}
+    private static volatile OwnedStm LAST_STM;
+
+    /** This thread's STM state: the last asker's when it is this thread, else the ThreadLocal's. */
+    static StmState stm() {
+        OwnedStm o = LAST_STM;
+        Thread t = Thread.currentThread();
+        if (o != null && o.thread == t) return o.state;
+        StmState s = STM_STATE.get();
+        LAST_STM = new OwnedStm(t, s);
+        return s;
+    }
     /**
      * Flag set by stmRetry/stmCheck-false to signal that the surrounding
      * atomically must park and retry after the perform aborts. The stdlib
      * atomically free function checks this flag, parks on the saved read
      * set, then loops.
      */
-    private static final ThreadLocal<Boolean> stmRetryPending = ThreadLocal.withInitial(() -> Boolean.FALSE);
     /**
      * Snapshot of the txn's read set at the moment of retry — held so the
      * stdlib park-helper can wait on those specific TVar versions even
      * after the abort has cleared {@code currentTransaction}.
      */
-    private static final ThreadLocal<List<Transaction.ReadEntry>> stmRetryReadSet = new ThreadLocal<>();
     /**
      * Nesting depth for stmAtomic's own retry loop. When > 0, a nested
      * stmAtomic call runs f against the existing transaction instead of
@@ -98,7 +121,6 @@ public final class ConcurrencyNatives {
      * stmBeginTransaction/stmCommitTransaction (the effect-handler scope
      * path).
      */
-    private static final ThreadLocal<Integer> atomicNestingDepth = ThreadLocal.withInitial(() -> 0);
     private static final AtomicLong globalVersion = new AtomicLong(0);
     private static final ReentrantLock commitLock = new ReentrantLock();
 
@@ -116,11 +138,11 @@ public final class ConcurrencyNatives {
      * runs (mez dev watch, multi-test JVM, any host embedding).
      */
     public static void resetPerThreadStmState() {
-        currentTransaction.remove();
-        transactionNestingDepth.remove();
-        atomicNestingDepth.remove();
-        stmRetryPending.remove();
-        stmRetryReadSet.remove();
+        stm().txn = null;
+        stm().depth = 0;
+        stm().atomicDepth = 0;
+        stm().retryPending = false;
+        stm().retryReadSet = null;
     }
 
     // ── Typed entry points (ConcurrencyOps): the operands arrive directly, so a call is one
@@ -234,10 +256,10 @@ public final class ConcurrencyNatives {
     }
 
     private static Transaction getOrCreateTransaction() {
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
         if (txn == null) {
             txn = new Transaction();
-            currentTransaction.set(txn);
+            stm().txn = txn;
         }
         return txn;
     }
@@ -250,14 +272,14 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmBeginTransaction(MezzeRecord args) {
-        int depth = transactionNestingDepth.get();
+        int depth = stm().depth;
         if (depth == 0) {
             // Create new transaction only at outermost level
             Transaction txn = new Transaction();
-            currentTransaction.set(txn);
+            stm().txn = txn;
         }
         // Increment nesting depth
-        transactionNestingDepth.set(depth + 1);
+        stm().depth = depth + 1;
         return MezzeRecord.empty();
     }
 
@@ -271,7 +293,7 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmCommitTransaction(MezzeRecord args) {
-        int depth = transactionNestingDepth.get();
+        int depth = stm().depth;
         if (depth <= 0) {
             // No transaction to commit - shouldn't happen with proper pairing
             STM_WAIT_QUEUE.signal();
@@ -279,11 +301,11 @@ public final class ConcurrencyNatives {
         }
 
         // Decrement nesting depth
-        transactionNestingDepth.set(depth - 1);
+        stm().depth = depth - 1;
 
         if (depth == 1) {
             // Outermost level - actually commit
-            Transaction txn = currentTransaction.get();
+            Transaction txn = stm().txn;
             if (txn != null) {
                 try {
                     if (!txn.commit()) {
@@ -294,9 +316,9 @@ public final class ConcurrencyNatives {
                         );
                     }
                 } finally {
-                    currentTransaction.remove();
+                    stm().txn = null;
                     // Reset nesting depth on commit (success or failure)
-                    transactionNestingDepth.remove();
+                    stm().depth = 0;
                 }
             }
         }
@@ -314,16 +336,16 @@ public final class ConcurrencyNatives {
         int maxRetries = (int) getLong(args, "max_retries");
         if (maxRetries <= 0) maxRetries = 100; // Default
 
-        int depth = transactionNestingDepth.get();
+        int depth = stm().depth;
         if (depth <= 0) {
             STM_WAIT_QUEUE.signal();
             return MezzeRecord.empty();
         }
 
-        transactionNestingDepth.set(depth - 1);
+        stm().depth = depth - 1;
 
         if (depth == 1) {
-            Transaction txn = currentTransaction.get();
+            Transaction txn = stm().txn;
             if (txn != null) {
                 try {
                     if (!txn.commit()) {
@@ -333,8 +355,8 @@ public final class ConcurrencyNatives {
                         );
                     }
                 } finally {
-                    currentTransaction.remove();
-                    transactionNestingDepth.remove();
+                    stm().txn = null;
+                    stm().depth = 0;
                 }
             }
         }
@@ -1821,13 +1843,13 @@ public final class ConcurrencyNatives {
         // the outer stmAtomic's retry loop govern commit. Creating an
         // independent Transaction here would (a) commit the inner's writes
         // prematurely, (b) leave the outer's ThreadLocal clobbered to null
-        // when the inner's finally runs currentTransaction.remove().
+        // when the inner's finally runs stm().txn = null.
         //
         // We check atomicNestingDepth (not currentTransaction) because the
         // perform OptimisticSTM scope also sets currentTransaction via
         // stmBeginTransaction — stmAtomic must still manage its own
         // transaction and retry loop in that case.
-        int atomicDepth = atomicNestingDepth.get();
+        int atomicDepth = stm().atomicDepth;
         if (atomicDepth > 0) {
             return callNode.call(f.getCallTarget(), f.getClosureValues());
         }
@@ -1835,11 +1857,11 @@ public final class ConcurrencyNatives {
         int maxRetries = 1000;
         for (int i = 0; i < maxRetries; i++) {
             Transaction txn = new Transaction();
-            currentTransaction.set(txn);
+            stm().txn = txn;
             boolean blocked = false;
             try {
                 Object result;
-                atomicNestingDepth.set(atomicDepth + 1);
+                stm().atomicDepth = atomicDepth + 1;
                 try {
                     result = callNode.call(f.getCallTarget(), f.getClosureValues());
                 } catch (StmRetryException retry) {
@@ -1859,15 +1881,15 @@ public final class ConcurrencyNatives {
                     blockUntilReadSetChanged(txn);
                     continue;
                 } finally {
-                    atomicNestingDepth.set(atomicDepth);
+                    stm().atomicDepth = atomicDepth;
                 }
-                Transaction current = currentTransaction.get();
+                Transaction current = stm().txn;
                 if (current != null && current.commit()) {
                     return result;
                 }
                 // Commit conflict: fall through to retry without sleep.
             } finally {
-                currentTransaction.remove();
+                stm().txn = null;
             }
             // Commit-conflict retry path: exponential-ish backoff.
             if (!blocked) {
@@ -1974,7 +1996,7 @@ public final class ConcurrencyNatives {
         Object[] results = new Object[store.length];
 
         // Check if we're in a transaction (OptimisticSTM) or not (SequentialSTM)
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
 
         for (int i = 0; i < store.length; i++) {
             MezzeTVar tvar = unwrapTVar(store[i]);
@@ -1997,7 +2019,7 @@ public final class ConcurrencyNatives {
         if (pairStore == null) return MezzeRecord.empty();
 
         // Check if we have an active transaction (OptimisticSTM) or not (SequentialSTM)
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
 
         if (txn != null) {
             // Transactional write - buffer in transaction
@@ -2301,9 +2323,9 @@ public final class ConcurrencyNatives {
         Object cond = getField(args, "cond");
         if (cond instanceof Boolean b && b) return MezzeRecord.empty();
         // Same path as stmRetry — snapshot read set + flag + abort.
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
         snapshotReadSetForRetry(txn);
-        stmRetryPending.set(Boolean.TRUE);
+        stm().retryPending = true;
         throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException(MezzeRecord.empty());
     }
 
@@ -2331,9 +2353,9 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static Object stmRetry(MezzeRecord args) {
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
         snapshotReadSetForRetry(txn);
-        stmRetryPending.set(Boolean.TRUE);
+        stm().retryPending = true;
         throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException(MezzeRecord.empty());
     }
 
@@ -2342,17 +2364,17 @@ public final class ConcurrencyNatives {
             // Defensive — STM.retry called outside a transaction. Park
             // would deadlock, so we still set the flag but with an empty
             // snapshot. stmParkForRetry surfaces a clear error.
-            stmRetryReadSet.set(java.util.Collections.emptyList());
+            stm().retryReadSet = java.util.Collections.emptyList();
             return;
         }
-        stmRetryReadSet.set(new java.util.ArrayList<>(txn.readSet.values()));
+        stm().retryReadSet = new java.util.ArrayList<>(txn.readSet.values());
     }
 
     /** Read & clear the retry flag — called by stdlib atomically. */
     @TruffleBoundary
     public static boolean stmCheckAndClearRetryFlag(MezzeRecord args) {
-        boolean v = stmRetryPending.get();
-        if (v) stmRetryPending.set(Boolean.FALSE);
+        boolean v = stm().retryPending;
+        if (v) stm().retryPending = false;
         return v;
     }
 
@@ -2365,9 +2387,9 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmParkForRetry(MezzeRecord args) {
-        List<Transaction.ReadEntry> readSet = stmRetryReadSet.get();
+        List<Transaction.ReadEntry> readSet = stm().retryReadSet;
         if (readSet == null || readSet.isEmpty()) {
-            stmRetryReadSet.remove();
+            stm().retryReadSet = null;
             throw new MezzeGuestException("STM.retry: called with an empty read set — retry would deadlock (read at least one TVar before retrying)");
         }
         Thread self = Thread.currentThread();
@@ -2391,7 +2413,7 @@ public final class ConcurrencyNatives {
             for (Transaction.ReadEntry entry : readSet) {
                 entry.tvar().removeWaiter(self);
             }
-            stmRetryReadSet.remove();
+            stm().retryReadSet = null;
         }
     }
 
@@ -2406,11 +2428,11 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static boolean stmReadSetChanged(MezzeRecord args) {
-        List<Transaction.ReadEntry> readSet = stmRetryReadSet.get();
+        List<Transaction.ReadEntry> readSet = stm().retryReadSet;
         if (readSet == null || readSet.isEmpty()) return true;
         for (Transaction.ReadEntry entry : readSet) {
             if (entry.tvar().readVersioned().version() != entry.version()) {
-                stmRetryReadSet.remove();
+                stm().retryReadSet = null;
                 return true;
             }
         }
