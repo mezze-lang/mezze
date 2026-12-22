@@ -265,8 +265,9 @@ public final class TaskMachine {
             java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         /** Userland native loop: each loop thread's own queue (the fibers it took and has not run).
          *  An idle loop steals half of another's (Go, tokio): a fiber that runs long without yielding
-         *  then holds only its own thread, never the fibers queued behind it. Each queue is guarded by
-         *  its own monitor; a steal takes it under the boundary lock (order: boundary, then queue). */
+         *  then holds only its own thread, never the fibers queued behind it. Every queue is read and
+         *  written ONLY under the boundary lock — the loop takes that lock every turn anyway, so its own
+         *  pop costs nothing extra, and no second lock is ever taken inside it. */
         final java.util.concurrent.CopyOnWriteArrayList<ArrayDeque<Task>> loopQueues = new java.util.concurrent.CopyOnWriteArrayList<>();
         /** Userland: scheduler threads idle in `wait_for_ready`, woken when a fiber becomes ready. */
         final java.util.Set<Thread> idlers = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -795,32 +796,22 @@ public final class TaskMachine {
     }
 
     /** Native loop, its own queue empty: take the older half (rounded up) of the fullest other loop's
-     *  queue. Caller holds the boundary lock and {@code mine}'s monitor. The fibers stay held. */
+     *  queue. Caller holds the boundary lock (every loop queue is touched only under it). The fibers stay held. */
     private static void stealInto(Boundary b, ArrayDeque<Task> mine) {
         ArrayDeque<Task> victim = null;
         int most = 0;
         for (ArrayDeque<Task> q : b.loopQueues) {
-            if (q == mine) continue;
-            int n;
-            synchronized (q) { n = q.size(); }
-            if (n > most) { most = n; victim = q; }
+            if (q != mine && q.size() > most) { most = q.size(); victim = q; }
         }
         if (victim == null) return;
-        synchronized (victim) {
-            for (int k = (victim.size() + 1) / 2; k > 0; k--) {
-                Task t = victim.pollFirst();
-                if (t == null) break;
-                mine.addLast(t);
-            }
-        }
+        for (int k = (most + 1) / 2; k > 0; k--) mine.addLast(victim.pollFirst());
     }
 
     /** Another native loop's queue holds a fiber this idle thread could steal. Caller holds the boundary lock. */
     private static boolean stealable(Boundary b) {
         ArrayDeque<Task> mine = LOOP_QUEUE.get();
         for (ArrayDeque<Task> q : b.loopQueues) {
-            if (q == mine) continue;
-            synchronized (q) { if (!q.isEmpty()) return true; }
+            if (q != mine && !q.isEmpty()) return true;
         }
         return false;
     }
@@ -1093,7 +1084,7 @@ public final class TaskMachine {
         ArrayDeque<Task> mine = LOOP_QUEUE.get();      // what this loop took and has not run: back to the others
         if (mine != null && !mine.isEmpty()) {
             lock(b);
-            try { synchronized (mine) { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } } }
+            try { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } }
             finally { unlock(b); }
         }
         TaskMachine m = t.machine;
@@ -1137,24 +1128,22 @@ public final class TaskMachine {
     private Object fifoLoopRun(Boundary b, boolean anchor, ArrayDeque<Task> queue) {
         long spins = 0;
         while (true) {
+            Task t;
             lock(b);
             try {
                 drainInbox(b);
                 wakeParked(b, HandlerChainRegistry.state());
                 Task r;
                 int took = 0;
-                synchronized (queue) {
-                    while ((r = b.ready.pollFirst()) != null) {
-                        if (!r.held) { r.held = true; b.held++; }
-                        queue.addLast(r);
-                        took++;
-                    }
-                    if (queue.isEmpty()) stealInto(b, queue);
-                    else if (took > 1 && !b.idlers.isEmpty()) wakeOne(b);   // more here than this thread runs next: one idle loop may steal
+                while ((r = b.ready.pollFirst()) != null) {
+                    if (!r.held) { r.held = true; b.held++; }
+                    queue.addLast(r);
+                    took++;
                 }
+                if (queue.isEmpty()) stealInto(b, queue);
+                else if (took > 1 && !b.idlers.isEmpty()) wakeOne(b);   // more here than this thread runs next: one idle loop may steal
+                t = queue.pollFirst();
             } finally { unlock(b); }
-            Task t;
-            synchronized (queue) { t = queue.pollFirst(); }
             if (LOCK_DEBUG && (++spins % 100_000) == 0) {
                 System.err.println("[fiber-fifo] " + Thread.currentThread() + " turn " + spins + ": next=" + (t == null ? "none" : t + " id=" + t.id + " state=" + t.state + " inStep=" + t.inStep + " requeue=" + t.requeue)
                     + " | live=" + b.live + " held=" + b.held + " running=" + b.running + " ready=" + b.ready.size() + " parked=" + b.parked.size()
@@ -1175,9 +1164,7 @@ public final class TaskMachine {
                     if (retire) {
                         lock(b);
                         try {
-                            synchronized (queue) {
-                                for (Task q; (q = queue.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } if (q.state == RUNNABLE && !b.ready.contains(q)) b.ready.addLast(q); }
-                            }
+                            for (Task q; (q = queue.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } if (q.state == RUNNABLE && !b.ready.contains(q)) b.ready.addLast(q); }
                         } finally { unlock(b); }
                         wakeOne(b);
                         return MezzeRecord.empty();
