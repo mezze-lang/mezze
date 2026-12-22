@@ -1122,3 +1122,16 @@ missing or CLOSED context falls back to the lookup. Pass 3, x2: read **82-96 -> 
 68 / 73 -> 72 / 76, array control 56 / 57 -> 56 / 54: no gain, reverted. The class-keyed lookup in the profile is
 Truffle's own dispatch for the cross-context proxy either way. What is left of a ~70 ns inner-context read is
 the cross-context message itself.
+
+**Step 4 (same day): a function call takes the direct path; the read is at the per-thread floor.** `execute`
+was the last inner-context op still building an argument record per call. `executeOn` (via
+`marshalArgsOrErrored` — the same unwrap, first-errored-argument answer and not-a-seq failure as
+`firstErroredArg` + `getArgArray`) behind `onForeign`: `polyglot_js` gained row 7 (a JS function call + int),
+**110-127 -> 74-75**; reads and array reads unchanged as controls.
+
+A re-profile of the read (69 ns) after steps 1-3: every remaining `ConcurrentHashMap.get` (56 of 231 samples) is
+Truffle's `LibraryFactory.getUncached` dispatch for the cross-context proxy; the rest is the cross-context send
+(`OtherContextGuestObject`, `PolyglotThreadInfo.enterInternal`) and JS's own uncached property lookup
+(`TrieNode`, `JSNonProxy.getHelper`). Mezze's own frames are a few percent. **For the per-thread design — the
+only one the user allows — the JS read is at its floor.** Since the morning: read 121 -> 69, invoke 166 -> 108,
+array 90 -> 55, function call ~120 -> 75.

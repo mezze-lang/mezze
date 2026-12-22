@@ -1796,6 +1796,9 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object executeGeneric(Object fObj, Object argsVal) {
+        if (fObj instanceof MezzeForeign f) {
+            return onForeign(f, g -> executeOn(g, argsVal));
+        }
         MezzeRecord args = MezzeRecord.fromFields(
                 new String[]{"val", "args"}, new Object[]{fObj, argsVal});
         return inInnerContext(args, null, () -> execute(args));
@@ -1820,11 +1823,20 @@ public final class PolyglotNatives {
 
     @TruffleBoundary
     public static MezzeForeign execute(MezzeRecord args) {
-        MezzeForeign f = asForeign(args);
+        return executeOn(asForeign(args), getField(args, "args"));
+    }
+
+    /**
+     * The body of {@link #execute}, for a caller that holds the foreign and the arguments (2026-12-22, as
+     * readMemberOn / invokeMemberOn). marshalArgsOrErrored is the same unwrap, the same first-errored-argument
+     * answer and the same not-a-seq failure that firstErroredArg + getArgArray gave.
+     */
+    @TruffleBoundary
+    public static MezzeForeign executeOn(MezzeForeign f, Object argsVal) {
         if (f.isErrored()) return f;
-        MezzeForeign badArg = firstErroredArg(args, "args");
-        if (badArg != null) return badArg;
-        Object[] rawArgs = getArgArray(args, "args");
+        Object marshalled = marshalArgsOrErrored(argsVal, "args");
+        if (marshalled instanceof MezzeForeign badArg) return badArg;
+        Object[] rawArgs = (Object[]) marshalled;
         try {
             Object result = InteropLibrary.getUncached().execute(f.getDelegate(), rawArgs);
             return new MezzeForeign(result, f.getSourceLanguage());

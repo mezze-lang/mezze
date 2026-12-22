@@ -77,6 +77,15 @@ let int_loop = { x, n, acc } ->
       Err { ... } -> 0
     int_loop { x = x, n = n - 1, acc = acc + got }
 
+## 7 — function call + coercion: `call` IS `Polyglot.execute` (2026-12-22).
+let call_loop = { fn, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match fn.call { args = [] }.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    call_loop { fn = fn, n = n - 1, acc = acc + got }
+
 let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
@@ -143,6 +152,17 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let fg = int_loop { x = x, n = iters, acc = 0 }
         let f1 = monotonic {}
         say { label = "int alone pass 3", per = ns_per { n = iters, t0 = f0, t1 = f1 }, got = fg }
+      else {}
+
+      if want { sel = sel, row = 7 } then match Js.eval { source = "(function(){ return 7; })" } is
+        Err { ... } -> println { msg = "js function eval FAILED" }
+        Ok { val = fn } -> do
+          call_loop { fn = fn, n = 3000000, acc = 0 }
+          call_loop { fn = fn, n = iters, acc = 0 }
+          let g0 = monotonic {}
+          let gg = call_loop { fn = fn, n = iters, acc = 0 }
+          let g1 = monotonic {}
+          say { label = "call + int (function) pass 3", per = ns_per { n = iters, t0 = g0, t1 = g1 }, got = gg }
       else {}
 
       if want { sel = sel, row = 4 } then do
