@@ -187,6 +187,39 @@ class ParallelFibersTest {
         """),
     )
 
+    /** The native loop runs an awaited, not-yet-started fiber INLINE when it is the only ready one
+     *  (no park of the awaiter). The child may itself park: it is then an ordinary parked fiber, and
+     *  every value still arrives. */
+    @Test
+    fun `an awaited fresh fiber that parks inside still delivers`() = assertEquals(
+        5050L,
+        eval("""
+            $imports
+            perform SystemTime, VirtualThreads, ParallelFibers { workers = 1 } in
+              seq::fold { xs = seq::range { start = 1, end = 101 }, init = 0, f = { acc, x } -> do
+                let p = Async.spawn { f = {} -> do
+                  yield_now {}
+                  x }
+                acc + result::get_or { result = await { p = p }, def = 0 } }
+        """),
+    )
+
+    /** Inline children nest on the stack (a child awaiting its own fresh child runs inside it): a
+     *  deep spawn-await chain must not overflow it — past a depth the awaiter parks the ordinary way. */
+    @Test
+    fun `a deep spawn-await chain does not overflow the stack`() = assertEquals(
+        5000L,
+        eval("""
+            $imports
+            let chain = { n } -> match n == 0 is
+              True -> 0
+              False -> do
+                let p = Async.spawn { f = {} -> chain { n = n - 1 } }
+                1 + result::get_or { result = await { p = p }, def = 0 }
+            perform SystemTime, VirtualThreads, ParallelFibers { workers = 2 } in chain { n = 5000 }
+        """),
+    )
+
     @Test
     fun `nested spawn and await across workers`() = assertEquals(
         42L,

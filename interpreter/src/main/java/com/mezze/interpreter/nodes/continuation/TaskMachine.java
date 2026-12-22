@@ -379,6 +379,7 @@ public final class TaskMachine {
         Boundary inNativeLoop;    // the boundary whose native loop runs on this thread
         boolean handedOff;        // this thread handed its loop off during the step it is finishing
         ArrayDeque<Task> loopQueue;   // the native loop's own queue on this thread
+        int inlineDepth;          // inline children nested on this thread's stack right now
     }
     private static final ThreadLocal<Here> HERE = ThreadLocal.withInitial(Here::new);
     static Here here() { return HERE.get(); }
@@ -1505,7 +1506,14 @@ public final class TaskMachine {
             if (child != null) {
                 // The carrier machine's inline child, without the handoff: the awaited task runs here,
                 // nested on this carrier; if it ends, the parent's wait already holds.
-                if (!runInlineBdsl(t, child, es)) {
+                boolean userland = t.owner.userland;
+                Here h = userland ? here() : null;
+                if (userland) h.inlineDepth++;
+                boolean childSuspended;
+                try { childSuspended = runInlineBdsl(t, child, es); }
+                finally { if (userland) h.inlineDepth--; }
+                if (userland) finishInlineChild(t.owner, child, childSuspended);
+                if (!childSuspended) {
                     int which = readyIndex(request);
                     if (which >= 0) return parkReady(which);
                 }
@@ -1522,7 +1530,7 @@ public final class TaskMachine {
         if (t == null) return parkForeign(request);
         Boundary b = t.owner;
         if (b.abandoning) throw new BoundaryAbandoned();   // a task that swallowed its abandonment and parked again
-        Task child = inlineChild(b, request);
+        Task child = b.userland ? null : inlineChild(b, request);   // userland: only the BDSL path, which keeps its books
         if (child != null) {
             // Zero handoffs: the awaited task runs on THIS carrier, nested above the awaiter. The
             // awaiter could not have run before it anyway (it waits for exactly this task), and a
@@ -1721,7 +1729,7 @@ public final class TaskMachine {
      * runnable one, and nothing is waiting in the inbox ahead of it.
      */
     private Task inlineChild(Boundary b, ParkRequest request) {
-        if (b.userland) return null;                   // the userland scheduler picks; the machine never runs a fiber behind its back
+        if (b.userland) return inlineChildUnderNativeLoop(b, request);
         if (!(request.on instanceof MezzeVariant on) || on.getTag() != tagOnPromises()) return null;
         if (b.ready.size() != 1 || !b.inbox.isEmpty()) return null;
         Object payload = on.getPayloadFieldByName("ids");
@@ -1731,6 +1739,39 @@ public final class TaskMachine {
         if (c.state != RUNNABLE || c.carrier != null || c.thunk == null || b.ready.peekFirst() != c) return null;
         b.ready.pollFirst();
         return c;
+    }
+
+    /**
+     * The inline child for a userland boundary, ONLY under the native FIFO loop (a scheduler written in
+     * Mezze picks its own order; the machine never runs a fiber behind its back): a fiber stepped in
+     * place awaits exactly one promise, of a fiber that has not started and is the ONLY ready one, with
+     * nothing left in this loop thread's own queue. FIFO would pick that fiber next on this thread, so
+     * running it here, nested in the awaiter's step, changes nothing observable — and saves the
+     * awaiter's park, its re-queue and its resume. Marked in-step so another loop thread's `step` of
+     * it is `Busy` meanwhile. Returns null when any condition fails.
+     */
+    /** Inline children nest on the Java stack (a child awaiting its own fresh child runs inside it); past
+     *  this depth the awaiter parks the ordinary way, so a deep spawn-await chain cannot overflow it. */
+    private static final int MAX_INLINE_DEPTH = 64;
+
+    private Task inlineChildUnderNativeLoop(Boundary b, ParkRequest request) {
+        Here h = here();
+        if (!FIBER_INLINE || h.inNativeLoop != b || h.inlineDepth >= MAX_INLINE_DEPTH) return null;
+        if (!(request.on instanceof MezzeVariant on) || on.getTag() != tagOnPromises()) return null;
+        Object payload = on.getPayloadFieldByName("ids");
+        if (seqSize(payload) != 1) return null;
+        MezzePromise p = promiseOf(seqAt(payload, 0));
+        if (p.isDone() || !(p.machineTask instanceof Task c) || c.owner != b) return null;
+        ArrayDeque<Task> mine = h.loopQueue;
+        lock(b);
+        try {
+            if (mine != null && !mine.isEmpty()) return null;
+            if (b.ready.size() != 1 || b.ready.peekFirst() != c || !b.inbox.isEmpty()) return null;
+            if (c.state != RUNNABLE || c.carrier != null || c.thunk == null || c.leaf != null || c.inStep || c.held) return null;
+            b.ready.pollFirst();
+            c.inStep = true;
+            return c;
+        } finally { unlock(b); }
     }
 
     /** Run {@code child} to completion (or until it parks and is later resumed on this same
@@ -2291,6 +2332,21 @@ public final class TaskMachine {
             if (child.state == DONE) child.promise.complete(child.result); else settleFailed(child.owner, child.promise, child.failure);
         }
         return suspended;
+    }
+
+    /** A userland inline child's bookkeeping, as {@link #step}'s and {@link #stepInline}'s end would do
+     *  it: no longer in a step (a wake that came meanwhile re-queues it), and one fiber fewer alive when
+     *  it ended. */
+    private static void finishInlineChild(Boundary b, Task child, boolean suspended) {
+        boolean wake = false, finished = false;
+        lock(b);
+        try {
+            child.inStep = false;
+            if (!suspended) b.live--;
+            if (child.requeue) { child.requeue = false; if (child.state == RUNNABLE) { b.ready.addLast(child); wake = true; } }
+            finished = b.live == 0;
+        } finally { unlock(b); }
+        if (finished) wakeAll(b); else if (wake) wakeOne(b);
     }
 
     /** Park {@code t} on {@code t.parkedOn} holding no thread. Returns the outcome when the wait
