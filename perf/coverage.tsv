@@ -3867,3 +3867,5 @@ polyglot	js_read_inner_context	83	1e7	1	polyglot_js:3	2026-12-22
 polyglot	js_invoke_inner_context	125	1e7	1	polyglot_js:4	2026-12-22
 polyglot	js_read_ambient_context_PROBE	3	1e7	1	polyglot_js:3	2026-12-22
 polyglot	js_invoke_ambient_context_PROBE	12	1e7	1	polyglot_js:4	2026-12-22
+polyglot	js_array_index_inner_context	68	1e7	1	polyglot_js:5	2026-12-22
+polyglot	js_as_int_inner_context	4	1e7	1	polyglot_js:6	2026-12-22

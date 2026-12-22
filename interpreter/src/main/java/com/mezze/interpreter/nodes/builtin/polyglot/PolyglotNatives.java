@@ -906,6 +906,9 @@ public final class PolyglotNatives {
     /** Slow path of {@code InlineForeignReadArray} — see {@link #readMemberGeneric}. */
     @TruffleBoundary
     public static Object readArrayGeneric(Object fObj, Object idxObj) {
+        if (fObj instanceof MezzeForeign f && idxObj instanceof Long index) {
+            return onForeign(f, g -> readArrayOn(g, index));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(
                 new String[]{"val", "index"}, new Object[]{fObj, idxObj});
         return inInnerContext(rec, null, () -> readArray(rec));
@@ -914,6 +917,9 @@ public final class PolyglotNatives {
     /** Slow path of {@code InlineForeignAsLong} — see {@link #readMemberGeneric}. */
     @TruffleBoundary
     public static Object asLongGeneric(Object fObj) {
+        if (fObj instanceof MezzeForeign f) {
+            return onForeign(f, g -> coerceScalar(g, (lib, v) -> lib.asLong(v)));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(new String[]{"val"}, new Object[]{fObj});
         return inInnerContext(rec, null, () -> asLong(rec));
     }
@@ -1211,15 +1217,17 @@ public final class PolyglotNatives {
      * interop dispatch itself. Same semantics: an errored foreign answers itself; a tagged one is messaged
      * with its context entered and its result re-tagged.
      */
-    private static Object onForeign(MezzeForeign f, java.util.function.Function<MezzeForeign, MezzeForeign> op) {
-        if (f.isErrored()) return f;
+    private static Object onForeign(MezzeForeign f, java.util.function.Function<MezzeForeign, Object> op) {
+        // An errored foreign goes to the op, as in inInnerContext: each op answers it its own way (a read
+        // returns it, a coercion answers Err).
         Long cid = f.getInnerContextId();
         if (cid == null) return op.apply(f);
         com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
         if (ctx == null) return op.apply(f);
         Object prev = ctx.enter(null);
         try {
-            return op.apply(f).withInnerContext(cid);
+            Object result = op.apply(f);
+            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid) : result;
         } finally {
             ctx.leave(null, prev);
         }
@@ -1434,9 +1442,13 @@ public final class PolyglotNatives {
 
     @TruffleBoundary
     public static MezzeForeign readArray(MezzeRecord args) {
-        MezzeForeign f = asForeign(args);
+        return readArrayOn(asForeign(args), getLong(args, "index"));
+    }
+
+    /** The body of {@link #readArray}, for a caller that holds the foreign and the index. */
+    @TruffleBoundary
+    public static MezzeForeign readArrayOn(MezzeForeign f, long index) {
         if (f.isErrored()) return f;
-        long index = getLong(args, "index");
         try {
             Object result = InteropLibrary.getUncached().readArrayElement(
                 f.getDelegate(), index);

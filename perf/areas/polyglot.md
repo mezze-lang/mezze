@@ -1099,3 +1099,10 @@ call only to pass two values to `inInnerContext`, which read them back by name. 
 `invokeMemberGeneric` now hand the foreign straight to `onForeign` (errored -> itself; context entered, result
 re-tagged): read **121 -> 80-86**, invoke **164-168 -> 122-127** ns/iter. Left in the profile: the uncached
 library's class-keyed dispatch and the context-map lookup.
+
+**Step 2 (same day):** array reads (`read_array` with an Int index) and coercions take the same direct path.
+`polyglot_js` gained row 5 (`arr[i]` + int) **89-91 -> 66-71** and row 6 (`.int` alone on a foreign read once):
+4 ns both sides — `as_int` already keeps its cached specialization for a tagged foreign (it sends no
+argument), so that change is off the hot path. Row 6 also prices the coercion inside rows 3-5: a read's ~83 ns
+is ~79 of the read crossing itself. `execute` stays on the record path (its arguments go through
+`getArgArray`, a different helper).
