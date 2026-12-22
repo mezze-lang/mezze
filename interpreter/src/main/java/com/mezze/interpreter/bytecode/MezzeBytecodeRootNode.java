@@ -6083,23 +6083,68 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class MakeSeqWithSpread {
         @Specialization
         @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        @SuppressWarnings("unchecked")
         public static MezzeSeq<Object> doMake(long isSpreadBits, @Variadic Object[] elements) {
-            java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+            // Sized exactly, in one pass, and built straight into its final array (2026-12-22): this was an
+            // un-presized ArrayList filled by boxed get(j), copied out by toArray, then scanned and copied again
+            // into the storage — `[...base, i]` 40 ns against 19 for seq::push (bench/cases/mechsurface k6/k10).
+            // When every part is an Int — a spread over unboxed long storage, or a Long — the result is a long[]
+            // with no boxing at all.
+            int total = 0;
+            boolean allLong = true;
             for (int i = 0; i < elements.length; i++) {
+                Object v = elements[i];
                 if (((isSpreadBits >>> i) & 1L) != 0L) {
-                    Object v = elements[i];
                     if (v instanceof MezzeSeq<?> seq) {
-                        for (int j = 0; j < seq.size(); j++) result.add(seq.get(j));
-                    } else if (v instanceof Object[] arr) {
-                        for (Object elem : arr) result.add(elem);
-                    } else {
-                        result.add(v);
+                        int n = seq.size();
+                        total += n;
+                        if (n > 0 && !(seq.getStorage() instanceof com.mezze.datastructures.seq.LongSeqStorage)) allLong = false;
+                        continue;
                     }
-                } else {
-                    result.add(elements[i]);
+                    if (v instanceof Object[] arr) {
+                        total += arr.length;
+                        allLong = false;
+                        continue;
+                    }
                 }
+                total++;
+                if (!(v instanceof Long)) allLong = false;
             }
-            return MezzeSeq.of(result.toArray());
+            if (allLong) {
+                long[] out = new long[total];
+                int k = 0;
+                for (int i = 0; i < elements.length; i++) {
+                    Object v = elements[i];
+                    if (((isSpreadBits >>> i) & 1L) != 0L && v instanceof MezzeSeq<?> seq) {
+                        int n = seq.size();
+                        if (n > 0) {
+                            com.mezze.datastructures.seq.LongSeqStorage ls = (com.mezze.datastructures.seq.LongSeqStorage) seq.getStorage();
+                            for (int j = 0; j < n; j++) out[k++] = ls.getLong(j);
+                        }
+                    } else {
+                        out[k++] = (Long) v;
+                    }
+                }
+                return (MezzeSeq<Object>) (MezzeSeq<?>) MezzeSeq.ownLongs(out);
+            }
+            Object[] out = new Object[total];
+            int k = 0;
+            for (int i = 0; i < elements.length; i++) {
+                Object v = elements[i];
+                if (((isSpreadBits >>> i) & 1L) != 0L) {
+                    if (v instanceof MezzeSeq<?> seq) {
+                        for (int j = 0, n = seq.size(); j < n; j++) out[k++] = seq.get(j);
+                        continue;
+                    }
+                    if (v instanceof Object[] arr) {
+                        System.arraycopy(arr, 0, out, k, arr.length);
+                        k += arr.length;
+                        continue;
+                    }
+                }
+                out[k++] = v;
+            }
+            return MezzeSeq.ownArray(out);
         }
     }
 

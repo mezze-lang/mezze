@@ -233,6 +233,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `MakeSeq` | 3-element literal, element 0 read via seq::get (Option, unmatched at the call) — kernel total, control 419 | 15 989 |  | mechsurface:4 |
 | `MakeSeq` | 3-element literal, only its size used — kernel total, control 419 | 5 036 |  | mechsurface:5 |
 | `MakeSeqWithSpread` | [...3-element base, i], last element read via seq::get — kernel total, control 419 | 40 083 |  | mechsurface:6 |
+| `MakeSeqWithSpread` | [...base, i] over a 3-element base, last element read — sized once, long[] for Ints (2026-12-22; was 39 162: ArrayList + boxed get + toArray + re-scan) — kernel total, control 473 | 18 637 |  | mechsurface:6 |
 | `NewLongSeqBuilder` | — | | | emitted, no number |
 | `NewSeqBuilder` | — | | | emitted, no number |
 | `SeqBuilderAdd` | — | | | emitted, no number |

@@ -494,3 +494,4 @@ SeqGet	seq::get on a range built once, Option passed to a helper — TYPED OLO, 
 SeqSlice	one-element seq::slice of a prebuilt range, element 0 read — TYPED OLLO, handler @TruffleBoundary (2026-12-22; was 20 061 on CallNativeScalar) — kernel total, control 443	14947	1e7	1	mechsurface:11	2026-12-22
 SeqPush	seq::push onto a 3-element base, last element read — CallNativeScalar (typed+boundaried measured 19 155, noise: the copy dominates) — kernel total	19797	1e7	1	mechsurface:10	2026-12-22
 SeqConcat	[i] concatenated after a 3-element base, element 3 read — CallNativeScalar (typed+boundaried measured 26 659, noise) — kernel total	28321	1e7	1	mechsurface:12	2026-12-22
+MakeSeqWithSpread	[...base, i] over a 3-element base, last element read — sized once, long[] for Ints (2026-12-22; was 39 162: ArrayList + boxed get + toArray + re-scan) — kernel total, control 473	18637	1e7	1	mechsurface:6	2026-12-22
