@@ -25,7 +25,7 @@
 | `fold` | 2 898 | 20000 | 0 | — | iterops:12 |
 | `for_each` | 2 535 | 20000 | 0 | — | iterops2:1 |
 | `from_list` | 3 170 | 20000 | 0 | — | iterops:13 |
-| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, intloop, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
+| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, filtercap, intloop, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
 | `last` | 1 792 | 20000 | 0 | — | iterops:15 |
 | `map` | 8 080 | 20000 | 0 | — | iterops:16 |
 | `once` | — | | | | called in iterops, no number |

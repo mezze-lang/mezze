@@ -3841,3 +3841,7 @@ effects	op_churned_tier_NO_CHURN	462	2e6	2000000	effectsurface:9	2026-12-21
 effects	install_per_iteration	12490	2e6	2000000	effectsurface:5	2026-12-21
 map	fold_fused_one_walk_200000	5875	200000	40000000	collfold:36	2026-12-21
 map	count_fused_one_walk_200000	8365	200000	40000000	collfold:40	2026-12-21
+seq	filter_kept_capture_free	1084	2e4	20000	filtercap:4	2026-12-22
+seq	filter_kept_capturing	807	2e4	20000	filtercap:5	2026-12-22
+seq	map_kept	741	2e4	20000	filtercap:7	2026-12-22
+seq	filter_kept_via_iter_to_seq_UNFUSED	11462	2e4	20000	filtercap:6	2026-12-22

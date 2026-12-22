@@ -216,7 +216,8 @@ object ChainCanonicalizer {
             // One extender per function: a relocated capture may need a slot
             // in THIS function's frame, and the frame grows only here.
             val ext = FrameExtender(fn)
-            val newBody = rewrite(fn.body, classifier, allFunctions, ext)
+            val walked = rewrite(fn.body, classifier, allFunctions, ext)
+            val newBody = if (BARE_STAGES) materializeBareStages(walked, classifier, allFunctions, ext) else walked
             if (newBody === fn.body && ext.isEmpty()) {
                 out[hash] = fn
             } else {
@@ -229,6 +230,63 @@ object ChainCanonicalizer {
             }
         }
         return if (anyChanged) out else functions
+    }
+
+    /** `MEZZE_NO_BARE_STAGE_FUSE=1` turns [materializeBareStages] off (A/B, triage). */
+    private val BARE_STAGES: Boolean = System.getenv("MEZZE_NO_BARE_STAGE_FUSE") == null
+
+    /**
+     * A SEQ `filter` / `map` WHOSE RESULT IS KEPT is a chain with a to-seq sink.
+     *
+     * Every chain needs a sink, and the walk above finds a chain only by starting from one — so a bare
+     * `let lo = seq::filter { xs, p = { x } -> x < pivot }`, whose result is bound and recursed on, was never
+     * a chain: it ran the record-ABI native filter, a non-inlined indirect call of the predicate per element
+     * behind a boundary. `bench/cases/filtercap` (2026-12-22): kept 6 349-7 565 ps/elem against 739 for the
+     * same filter ending in `seq::size` (fused into a count); `qsort_pure` calls it ~1M times.
+     *
+     * This runs AFTER the walk, top-down, so a stage some sink already absorbed is gone and what is left is
+     * exactly the stages nothing consumes; chains the walk built are not entered. SEQ only: the sink's result
+     * is a seq, which is what a seq stage returns (an iter stage returns an Iter, a list stage a List). The
+     * original call stays as the fallback, so an emitter that cannot classify the chain runs it as before.
+     */
+    private fun materializeBareStages(
+        node: NodeIR,
+        classifier: ChainHofClassifier,
+        allFunctions: Map<Hash, FunctionIR>,
+        ext: FrameExtender,
+    ): NodeIR {
+        if (node is FusedChainIR) return node
+        if (isBareSeqStage(node, classifier, allFunctions)) {
+            val mark = ext.mark()
+            val (stages, source) = peelSource(node, classifier, allFunctions, ext)
+            val eff = if (stages.isEmpty()) null else promoteOpaqueSource(source, CollectionKind.SEQ, true)
+            val candidate = eff?.let { FusedChainIR(it, stages, SinkIR.ToSeq, node.src) }
+            if (candidate != null && isEffectSafe(candidate, allFunctions)) {
+                val fused = candidate.copy(fallback = node)
+                val lets = ext.letsSince(mark)
+                return if (lets.isEmpty()) fused else BlockIR(lets, fused, fused.src)
+            }
+            ext.rollback(mark)
+        }
+        return recurseChildren(node) { materializeBareStages(it, classifier, allFunctions, ext) }
+    }
+
+    private fun isBareSeqStage(
+        node: NodeIR,
+        classifier: ChainHofClassifier,
+        allFunctions: Map<Hash, FunctionIR>,
+    ): Boolean {
+        val native = when (node) {
+            is CallNativeIR -> node
+            is CallDirectIR -> {
+                val kind = classifier.lookup(node.targetHash)?.kind
+                if (kind != ChainHofClassifier.HofKind.FILTER && kind != ChainHofClassifier.HofKind.MAP) return false
+                allFunctions[node.targetHash]?.body as? CallNativeIR ?: return false
+            }
+            else -> return false
+        }
+        return !native.isScalarABI && native.ownerKind == CollectionKind.SEQ &&
+            (native.isElementOp(NativeOp.FILTER) || native.isElementOp(NativeOp.MAP))
     }
 
     /**

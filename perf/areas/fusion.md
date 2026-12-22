@@ -445,3 +445,29 @@ Found on the way: `seq::sum` wraps on overflow where `+` traps — known-bugs B-
 under an `all` sink, after the same size guard: 21 509 -> 1 412 ps an element at 20 000
 (`seqops` k23). A built probe checks the route and six answers (tail, off by one, longer,
 empty, itself, first-of-tail differs); `SeqPairScanTest` checks the values on the native path.
+
+## A seq filter or map whose result is KEPT was never a chain (2026-12-22)
+
+The walk finds a chain only by starting from a sink. `let lo = seq::filter { xs = rest, p = { x } -> x < pivot }`,
+bound and recursed on, has none, so it ran the record-ABI native filter: a non-inlined indirect call of the
+predicate per element behind a boundary. Found by a `MEZZE_LOG_SCALAR_NATIVE` census of the realistic cases —
+`qsort_pure` made ~1M `rec:__native_seq_filter` calls. `bench/cases/filtercap`, ps/elem:
+
+| kernel | before | after |
+|---|---|---|
+| k1 filter ending in `seq::size` (already a count) | 750 | 711 |
+| k4 kept, predicate captures nothing | 6 558 | 1 084 |
+| k5 kept, predicate captures (qsort's shape) | 9 815 | 807 |
+| k7 kept `seq::map` | 6 394 | 741 |
+| k6 the same spelled `iter::to_seq(iter::filter(iter::from_seq xs))` | 10 911 | 11 462 — still unfused, OPEN |
+
+`qsort_pure` 49.8 -> **17 ms** (best of 2-3). Capturing was never the cause (k4 ~ k5).
+
+`ChainCanonicalizer.materializeBareStages`: a second pass after the walk, top-down, so a stage a sink already
+absorbed is gone and what is left is exactly the stages nothing consumes; a SEQ filter/map (native, or the stdlib
+wrapper whose body is that native) becomes `FusedChainIR(source, stages, ToSeq)` with the call as its fallback.
+`MEZZE_NO_BARE_STAGE_FUSE=1` turns it off. `BareSeqStageFusionTest`.
+
+Building the test for an effectful predicate found an older ORDERING bug in `ChainLetInliner` (fixed in the
+commit before this one): it moved a single-use strict stage with an effectful callback past the use expression's
+earlier effects. Its comment relied on `ChainCanonicalizer.isEffectSafe`, which is a stub returning true.
