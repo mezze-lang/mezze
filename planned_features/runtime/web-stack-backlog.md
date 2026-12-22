@@ -356,7 +356,12 @@ delta transfers.
 The old 15.5% walker gap is consistent with this: the walk itself got 1.44x
 faster, the request does more than encode, and the request-level gain is +16%.
 
-#### Where to look next
+#### Where to look next — SUPERSEDED: fixed, and re-checked 2026-12-22
+
+`bench/cases/ability-captured-receiver/README.md` ("After") records the fix: `lamp` 30.9 s -> 14.9 s, level with
+the plain-function control. Re-run 2026-12-22 on 6c1e5f6bc (built jars, capped, two rounds, same answer
+84000000): `lamplain` 852-895 ms, `lamp` 814-819 ms, `lamc` 626-632 ms — the captured-receiver ability op is
+no longer slower than a plain call. The paragraph below is the history of the hunt.
 
 The IR is IDENTICAL except the receiver read (`ReadCaptureIR` vs
 `ReadGlobalByHashIR`), both a `CallDirect` with the same two-field record, and
