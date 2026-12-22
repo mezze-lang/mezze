@@ -1435,6 +1435,32 @@ public final class ConcurrencyNatives {
         @Override public String toString() { return "<cancellation-token:" + (isCancelled() ? "cancelled" : "active") + ">"; }
     }
 
+    // Typed forms (ConcurrencyOps): the same answers without a record per call.
+    @TruffleBoundary public static Object cancellationTokenNewT() { return new MezzeCancellationToken(); }
+    @TruffleBoundary public static boolean cancellationTokenIsCancelledT(Object t) { return asToken(t).isCancelled(); }
+    @TruffleBoundary public static Object cancellationTokenGetReasonT(Object t) {
+        String reason = asToken(t).getReason();
+        return reason != null ? createSome(reason) : createNone();
+    }
+    @TruffleBoundary public static Object cancellationTokenThrowIfCancelledT(Object t) {
+        MezzeCancellationToken token = asToken(t);
+        if (token.isCancelled()) {
+            String reason = token.getReason();
+            throw new CancellationException(reason != null ? reason : "Operation cancelled");
+        }
+        return MezzeRecord.empty();
+    }
+    private static MezzeCancellationToken asToken(Object value) {
+        if (value instanceof MezzeCancellationToken t) return t;
+        if (value instanceof MezzeRecord rec) {   // as getCancellationToken: a record carrying one
+            for (int i = 0; i < rec.getShape().getFieldCount(); i++) {
+                if (rec.getField(i) instanceof MezzeCancellationToken t) return t;
+            }
+        }
+        throw new NativeTypeMismatchException("Expected CancellationToken, got: " +
+            (value != null ? value.getClass().getSimpleName() : "null"));
+    }
+
     @TruffleBoundary
     public static MezzeCancellationToken cancellationTokenNew(MezzeRecord args) {
         return new MezzeCancellationToken();

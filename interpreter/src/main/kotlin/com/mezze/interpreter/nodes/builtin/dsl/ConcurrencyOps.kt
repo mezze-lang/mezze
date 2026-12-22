@@ -103,6 +103,22 @@ object ConcurrencyOps {
     private val WAITGROUP_WAIT = NativeOp("__native_waitgroup_wait",
         listOf(Param("wg", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.waitgroupWaitT(a.obj(0)) }
+    // Cancellation tokens (2026-12-22): `is_token_cancelled` read 6 917 ps an iteration in a hot loop
+    // (bench/cases/asynccancel k3, control 420) — a record per call and CallNativeRecord's boundary for one
+    // volatile read. `check_cancelled` is what a long-running task calls per unit of work.
+    private val CTOKEN_NEW = NativeOp("__native_cancellation_token_new",
+        emptyList(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.cancellationTokenNewT() }
+    private val CTOKEN_IS_CANCELLED = NativeOp("__native_cancellation_token_is_cancelled",
+        listOf(Param("token", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> ConcurrencyNatives.cancellationTokenIsCancelledT(a.obj(0)) }
+    private val CTOKEN_GET_REASON = NativeOp("__native_cancellation_token_get_reason",
+        listOf(Param("token", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.cancellationTokenGetReasonT(a.obj(0)) }
+    private val CTOKEN_THROW_IF_CANCELLED = NativeOp("__native_cancellation_token_throw_if_cancelled",
+        listOf(Param("token", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> ConcurrencyNatives.cancellationTokenThrowIfCancelledT(a.obj(0)) }
+
     private val LATCH_NEW = NativeOp("__native_latch_new",
         listOf(Param("count", SlotKind.LONG)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.latchNewT(a.long(0)) }
@@ -213,6 +229,10 @@ object ConcurrencyOps {
         TypedNativeHandlers.registerOLO("__native_waitgroup_add", ConcurrencyNatives::waitgroupAddT)
         TypedNativeHandlers.registerOL("__native_waitgroup_get_count", ConcurrencyNatives::waitgroupGetCountT)
         TypedNativeHandlers.registerOO("__native_waitgroup_wait", ConcurrencyNatives::waitgroupWaitT)
+        TypedNativeHandlers.registerZ("__native_cancellation_token_new", ConcurrencyNatives::cancellationTokenNewT)
+        TypedNativeHandlers.registerOB("__native_cancellation_token_is_cancelled", ConcurrencyNatives::cancellationTokenIsCancelledT)
+        TypedNativeHandlers.registerOO("__native_cancellation_token_get_reason", ConcurrencyNatives::cancellationTokenGetReasonT)
+        TypedNativeHandlers.registerOO("__native_cancellation_token_throw_if_cancelled", ConcurrencyNatives::cancellationTokenThrowIfCancelledT)
         TypedNativeHandlers.registerLO("__native_latch_new", ConcurrencyNatives::latchNewT)
         TypedNativeHandlers.registerOO("__native_latch_count_down", ConcurrencyNatives::latchCountDownT)
         TypedNativeHandlers.registerOL("__native_latch_get_count", ConcurrencyNatives::latchGetCountT)
