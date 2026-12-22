@@ -566,3 +566,22 @@ writer-closure encoder. The JIT already eliminates them.
 The only two changes that paid were STRUCTURAL: deleting a per-request thread
 handoff (+18.5%), and moving per-request work to startup (+7.3%). Prefer
 removing a layer over removing an allocation.
+
+### Profile of `/work/20?mul=3` after the 2026-12-22 batch — where a request goes now
+
+One start, `-t4 -c64`, 6 s warm + 15 s measured, JFR over 12 s (`bench/cases/http-work-route`; the case
+listens on **8111 hard-coded** — its `PORT=` comment is stale): **286.6k req/s** (not comparable to the `-t8 -c256`
+saturation figures above). 1 628 samples:
+
+- **JSON encode ~39%** (`DslJsonCodec.serialize*` on the stack). Leaves: `serializeMember` 99,
+  `serializeObject` 63, `serializeValue` 57, double formatting (dsl-json Grisu3) ~117 (7%), `writeString` 28.
+  The per-node reads are already index-based (2026-12-20); what remains is the walk itself plus the TREE it
+  walks: the derived `Encode` builds a `Json` value (records `{key, value}`, variants, seqs) and only then is it
+  serialized — two passes and an intermediate tree per response.
+- **Building that tree**: `MakeSeq` 130 (allocation attributed to `MezzeSeq.<init>`), `SeqNatives.map` 129,
+  `CallNativeRecord` 140.
+- Helidon write, Truffle call machinery and the rest: spread thin.
+
+**The lever is structural, not a hot spot:** an encode that writes straight to the `JsonWriter` (no `Json` tree)
+would remove the tree allocation and one of the two passes — a codec-architecture change (derived `Encode` for
+`JsonC` emitting writer calls), not a local fix. Not started; recorded so the next look starts here.
