@@ -254,6 +254,22 @@ let go_dsp = { i, acc, r } ->
   else go_dsp { i = i - 1, acc = acc + geta { x = { ...r, a = i } }, r = r }
 let k_spread_dropped = { n } -> go_dsp { i = n, acc = 0, r = { a = 1, b = 7 } }
 
+## 14. THE TOP-LEVEL SPREAD LOOP ALSO USED AS A VALUE (records.md "step 2", 2026-12-22): k5's loop,
+## called directly the same way, but ALSO handed to `apply` once. The splitter refuses a non-generic
+## function taken as a value, so the direct calls keep the record too.
+let go_v = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_v { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+let apply_once = { f, n } -> f { i = 1, acc = n, r = { a = 0, b = 7 } }
+let k_spread_value = { n } -> go_v { i = n, acc = 0, r = { a = 0, b = 7 } } + apply_once { f = go_v, n = 0 } - 1
+
+## 15. THE SAME LOOP CALLED WITH TWO RECORD SHAPES (records.md "step 3"): once with `{ a, b }`, once with
+## `{ a, b, c }`. The call sites disagree on the field set, so the splitter refuses both.
+let go_w = { i, acc, r } ->
+  if i <= 0 then acc + r.a
+  else go_w { i = i - 1, acc = acc + r.a, r = { ...r, a = i } }
+let k_spread_two_shapes = { n } -> go_w { i = n, acc = 0, r = { a = 0, b = 7 } } + go_w { i = 1, acc = 0, r = { a = 0, b = 7, c = 9 } } - 1
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -343,6 +359,20 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
     report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
     report { name = "13 spread, LOCAL go", n = n, r = time_it { f = {} -> k_spread_local { n = n } } }
+  else if k == 14 then do
+    k_spread_value { n = n }
+    k_spread_value { n = n }
+    k_spread_value { n = n }
+    report { name = "14 spread, also val", n = n, r = time_it { f = {} -> k_spread_value { n = n } } }
+    report { name = "14 spread, also val", n = n, r = time_it { f = {} -> k_spread_value { n = n } } }
+    report { name = "14 spread, also val", n = n, r = time_it { f = {} -> k_spread_value { n = n } } }
+  else if k == 15 then do
+    k_spread_two_shapes { n = n }
+    k_spread_two_shapes { n = n }
+    k_spread_two_shapes { n = n }
+    report { name = "15 spread, 2 shapes", n = n, r = time_it { f = {} -> k_spread_two_shapes { n = n } } }
+    report { name = "15 spread, 2 shapes", n = n, r = time_it { f = {} -> k_spread_two_shapes { n = n } } }
+    report { name = "15 spread, 2 shapes", n = n, r = time_it { f = {} -> k_spread_two_shapes { n = n } } }
   else do
     k_spread_const { n = n }
     k_spread_const { n = n }

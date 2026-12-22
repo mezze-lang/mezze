@@ -3852,3 +3852,6 @@ sorted_map	partition_natural_int_cmp	30523	200	20000	sorted_mapops2:3	2026-12-22
 sorted_set	union_natural_int_cmp	5390	200	20000	sorted_setops:41	2026-12-22
 # str repeat 741155 (strops:12, 2026-12-20) is a GENERATOR ARTIFACT, not a cliff: the kernel repeats an n-char string n/2 times,
 # so the output is n^2/2 chars and "per input char" grows with n. Per OUTPUT char it is ~74 ps (14.8 ms for 2e8 chars) — copy rate.
+records	carried_spread_update_toplevel_two_shapes_before	3790	2e8	1	recsplit:15	2026-12-22
+records	carried_spread_update_toplevel_two_shapes	427	2e8	1	recsplit:15	2026-12-22
+records	carried_spread_update_toplevel_also_value	416	2e8	1	recsplit:14	2026-12-22
