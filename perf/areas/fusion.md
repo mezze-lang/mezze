@@ -459,7 +459,7 @@ predicate per element behind a boundary. Found by a `MEZZE_LOG_SCALAR_NATIVE` ce
 | k4 kept, predicate captures nothing | 6 558 | 1 084 |
 | k5 kept, predicate captures (qsort's shape) | 9 815 | 807 |
 | k7 kept `seq::map` | 6 394 | 741 |
-| k6 the same spelled `iter::to_seq(iter::filter(iter::from_seq xs))` | 10 911 | 11 462 — still unfused, OPEN |
+| k6 the same spelled `iter::to_seq(iter::filter(iter::from_seq xs))` | 10 911 | 11 462 — then **836** (next section) |
 
 `qsort_pure` 49.8 -> **17 ms** (best of 2-3). Capturing was never the cause (k4 ~ k5).
 
@@ -471,3 +471,20 @@ wrapper whose body is that native) becomes `FusedChainIR(source, stages, ToSeq)`
 Building the test for an effectful predicate found an older ORDERING bug in `ChainLetInliner` (fixed in the
 commit before this one): it moved a single-use strict stage with an effectful callback past the use expression's
 earlier effects. Its comment relied on `ChainCanonicalizer.isEffectSafe`, which is a stub returning true.
+
+## `iter::from_seq` of an opaque seq is a seq source — when there is a stage (2026-12-22)
+
+`peelSource` classified the inner of `from_seq` with `classifyTerminalSource`, which returns Opaque for anything
+that is not a range or a seq native — a parameter, a local — and every ITER sink rejects an Opaque source. But
+`from_seq` takes `['a]` and its native accepts only a MezzeSeq, so the source is a RawSeq whatever it is.
+filtercap k6 (`iter::to_seq(iter::filter(iter::from_seq xs))`) **11 462 -> 836 ps/elem**, size unchanged.
+
+ONLY WITH A STAGE, like the list and set promotions: without the guard, a bare `iter::count(iter::from_seq base)`
+(iterops k14) went 285-357 -> 688-784 — the native counts faster than a fused generic walk with nothing to fuse.
+With it, k14 is A's level again (356-446 / 318-438).
+
+A MEASUREMENT NOTE: at iterops' default `reps=50` the first A/B showed k5 drop 7 662 -> 1 753, k22 take
+6 302 -> 1 235 and k13/k16/k19 swings of 40-200% in BOTH directions — k19 does not even use `from_seq`. At
+reps=500, three runs each, every one of them is flat. Those kernels build the iter OUTSIDE the timed function, so
+this change cannot reach them. Do not read iterops at reps=50.
+

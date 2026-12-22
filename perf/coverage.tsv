@@ -3845,3 +3845,4 @@ seq	filter_kept_capture_free	1084	2e4	20000	filtercap:4	2026-12-22
 seq	filter_kept_capturing	807	2e4	20000	filtercap:5	2026-12-22
 seq	map_kept	741	2e4	20000	filtercap:7	2026-12-22
 seq	filter_kept_via_iter_to_seq_UNFUSED	11462	2e4	20000	filtercap:6	2026-12-22
+iter	filter_to_seq_from_seq_param	836	2e4	20000	filtercap:6	2026-12-22

@@ -44,7 +44,7 @@
 
 `cursor`, `cursor_next`
 
-## Rows that bind to no declared op (34)
+## Rows that bind to no declared op (35)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -58,6 +58,7 @@ real; the name needs a home.
 | `iter::drop_while_200` | 1 979 | iterops:6 |
 | `iter::enumerate_200` | 11 399 | iterops:8 |
 | `iter::filter_200` | 8 618 | iterops:9 |
+| `iter::filter_to_seq_from_seq_param` | 836 | filtercap:6 |
 | `iter::find_200` | 212 | iterops:10 |
 | `iter::fold_200` | 2 692 | iterops:12 |
 | `iter::fold_cmp_sum_range_no_mod` | 528 | collfold:27 |

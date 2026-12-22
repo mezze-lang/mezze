@@ -2848,7 +2848,19 @@ object ChainCanonicalizer {
             if (fromSeqPeeled != null) {
                 // from_seq terminates the iter chain — the peeled inner is
                 // now a Seq expression. Classify it and return.
-                return foldLeadingDropIntoRange(stages, classifyTerminalSource(fromSeqPeeled, allFunctions))
+                //
+                // AN OPAQUE SEQ IS STILL A SEQ (2026-12-22). `from_seq` takes `['a]` and its native accepts
+                // only a MezzeSeq, so whatever the inner expression is, it is indexable — but it came back
+                // Opaque for anything that is not a range or a seq native (a parameter, a local), and an
+                // ITER sink rejects an Opaque source. `iter::to_seq(iter::filter(iter::from_seq xs))`
+                // therefore ran three record-ABI natives: `bench/cases/filtercap` k6 11 462 ps/elem against
+                // 807 for the same filter spelled with `seq::`.
+                // ONLY WITH A STAGE, the rule the list and set promotions follow: `iter::count(from_seq xs)`
+                // with nothing to fuse is faster as the native (iterops k14 285-357 ps/elem) than as a fused
+                // generic walk (688-784).
+                val terminal = classifyTerminalSource(fromSeqPeeled, allFunctions)
+                return foldLeadingDropIntoRange(stages,
+                    if (terminal is SourceIR.Opaque && stages.isNotEmpty()) SourceIR.RawSeq(terminal.expr) else terminal)
             }
             // Nothing peeled. If this is a call to a forwarding wrapper,
             // look through it and try again — the stages may be on the other
