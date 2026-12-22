@@ -1166,10 +1166,29 @@ public final class HandlerChainRegistry {
      * with it. Left behind they would be another task's handlers on this thread, and missing on the
      * thread it resumes on. Returns what {@link #reattachTaskPushes} puts back, or null for none.
      */
-    static Object[] detachTaskPushes(EffectState s) {
+    /** A suspended task's ONE push (the common case: the performer whose op body suspended), kept
+     *  as fields — the general path copies five arrays on every suspend and back on every resume,
+     *  ~14% of a CoopAsync yield on SVM. */
+    private static final class OnePush {
+        final MezzeRecord handler; final com.mezze.language.typedast.Hash effectHash;
+        final Object scope, prevScope, currentScope; final boolean caught;
+        OnePush(MezzeRecord h, com.mezze.language.typedast.Hash e, Object sc, Object psc, boolean c, Object cur) {
+            handler = h; effectHash = e; scope = sc; prevScope = psc; caught = c; currentScope = cur;
+        }
+    }
+
+    static Object detachTaskPushes(EffectState s) {
         int base = s.taskChain != null ? s.taskChainBaseDepth : 0;
         int n = s.depth - base;
         if (n <= 0) return null;
+        if (n == 1) {
+            OnePush one = new OnePush(s.handlers[base], s.effectHashes[base], s.scopes[base], s.prevScopes[base], s.caught[base], s.currentScope);
+            if (one.caught) s.bdslHandleDepth--;
+            s.handlers[base] = null; s.effectHashes[base] = null; s.scopes[base] = null; s.prevScopes[base] = null; s.caught[base] = false;
+            s.depth = base;
+            s.generation++;
+            return one;
+        }
         MezzeRecord[] h = java.util.Arrays.copyOfRange(s.handlers, base, s.depth);
         com.mezze.language.typedast.Hash[] e = java.util.Arrays.copyOfRange(s.effectHashes, base, s.depth);
         Object[] sc = java.util.Arrays.copyOfRange(s.scopes, base, s.depth);
@@ -1187,7 +1206,20 @@ public final class HandlerChainRegistry {
     }
 
     /** The task RESUMING: its own pushes back on this thread, above its chain's floor. */
-    static void reattachTaskPushes(EffectState s, Object[] saved) {
+    static void reattachTaskPushes(EffectState s, Object pushes) {
+        if (pushes instanceof OnePush one) {
+            if (s.depth + 1 > s.handlers.length) s.grow();
+            int d = s.depth;
+            s.handlers[d] = one.handler; s.effectHashes[d] = one.effectHash; s.scopes[d] = one.scope;
+            s.prevScopes[d] = one.prevScope; s.caught[d] = one.caught;
+            s.depth = d + 1;
+            if (one.caught) s.bdslHandleDepth++;
+            s.currentScope = one.currentScope;
+            s.generation++;
+            if (one.effectHash != null) invalidateAssumptions(s, one.effectHash);
+            return;
+        }
+        Object[] saved = (Object[]) pushes;
         MezzeRecord[] h = (MezzeRecord[]) saved[0];
         com.mezze.language.typedast.Hash[] e = (com.mezze.language.typedast.Hash[]) saved[1];
         int n = h.length;

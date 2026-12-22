@@ -17,6 +17,10 @@ import com.oracle.truffle.api.interop.TruffleObject;
  */
 public final class ParkRequest implements TruffleObject {
     public final Object on;
+    /** {@code TaskMachine.isYield}, computed once: 0 = not yet, 1 = a yield, 2 = not. A park asks up to
+     *  five times, and each answer read a payload field by name and fetched the language (~8% of a
+     *  CoopAsync yield on SVM). */
+    byte yieldState;
 
     public ParkRequest(Object on) {
         this.on = on;

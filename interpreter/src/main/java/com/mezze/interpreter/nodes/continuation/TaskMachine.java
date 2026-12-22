@@ -129,7 +129,7 @@ public final class TaskMachine {
          *  Written and taken under the boundary lock. */
         Object pendingCancel;
         /** The handlers it pushed itself, taken off the thread when it suspended (detachTaskPushes). */
-        Object[] pushes;
+        Object pushes;
         /** Userland: the thread waiting in `step` for this fiber's carrier, and whether it has handed back. */
         volatile Thread stepper;
         volatile boolean stepDone;
@@ -1996,6 +1996,14 @@ public final class TaskMachine {
 
     /** A park that is ready at once by construction: `Immediately`, or the READY predicate alone. */
     private static boolean isYield(ParkRequest pr) {
+        byte known = pr.yieldState;
+        if (known != 0) return known == 1;
+        boolean y = computeIsYield(pr);
+        pr.yieldState = y ? (byte) 1 : (byte) 2;
+        return y;
+    }
+
+    private static boolean computeIsYield(ParkRequest pr) {
         if (!(pr.on instanceof MezzeVariant on)) return false;
         if (on.getTag() == tagImmediately()) return true;
         if (on.getTag() != tagOnPredicates()) return false;
