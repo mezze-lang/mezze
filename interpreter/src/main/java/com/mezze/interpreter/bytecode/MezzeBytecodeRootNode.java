@@ -8294,6 +8294,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = Hash.class)   // effect hash (unused — Mut is hermetic)
     @ConstantOperand(type = Hash.class)   // original function hash (unused)
+    // THE LOOP CONDITION IS THE STDLIB'S, `if step > 0 then i < end else i > end` (2026-12-22). Every loop
+    // below was `i < end`, so `for_range` with a NEGATIVE step ran zero iterations (10..0 step -2 summed 0, not 30)
+    // or, from below its end, never stopped (0..10 step -2). Found by calling each unmeasured Mut helper; a copy of
+    // the stdlib body under another name worked, because only the stdlib's own `for_range` reaches this operation
+    // (KnownMutOps, by name). MutForRangeStepTest.
     public static final class CompiledForRange {
 
         @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
@@ -8307,7 +8312,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached("createForceInlined(resolved)") DirectCallNode callNode,
                 @Bind("$node") Node node) {
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(i);
                 count++;
             }
@@ -8327,7 +8332,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Bind("$node") Node node) {
             Object c0 = ((MezzeFunction) bodyFn).getClosureValues()[0];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, i);
                 count++;
             }
@@ -8348,7 +8353,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
             Object c0 = cv[0], c1 = cv[1];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, c1, i);
                 count++;
             }
@@ -8369,7 +8374,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
             Object c0 = cv[0], c1 = cv[1], c2 = cv[2];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, c1, c2, i);
                 count++;
             }
@@ -8390,7 +8395,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] args = new Object[closureLen + 1];
             System.arraycopy(cv, 0, args, 0, closureLen);
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 args[closureLen] = i;
                 callNode.call(args);
                 count++;
@@ -8414,7 +8419,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 com.oracle.truffle.api.nodes.IndirectCallNode callNode =
                     com.oracle.truffle.api.nodes.IndirectCallNode.getUncached();
                 CallTarget ct = fn.getCallTarget();
-                for (long i = start; i < end; i += step) {
+                for (long i = start; step > 0 ? i < end : i > end; i += step) {
                     args[closureLen] = i;
                     callNode.call(ct, args);
                 }
