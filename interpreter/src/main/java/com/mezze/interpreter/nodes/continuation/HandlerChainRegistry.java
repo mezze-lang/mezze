@@ -730,7 +730,11 @@ public final class HandlerChainRegistry {
         s.depth = d + 1;
         s.generation++;
         s.bdslHandleDepth++;
-        invalidateAssumptions(effectHash);
+        // As pushSimple (2026-12-22): a scoped handler re-installed per use — `OptimisticSTM` per `atomically`,
+        // the same constant record each time — invalidated unconditionally and churned every perform site
+        // of its effect. Its SCOPE value differs per install, but dispatch caches the handler record, never the
+        // scope (operations read it through lookupScopeVar at run time), so the same rule holds.
+        invalidateAssumptions(s, effectHash, handler);
     }
 
     /**
@@ -776,7 +780,7 @@ public final class HandlerChainRegistry {
         s.depth = d;
         s.generation++;
         s.bdslHandleDepth--;
-        invalidateAssumptions(effectHash);
+        invalidateAssumptions(s, effectHash, AFTER_POP);
         return result;
     }
 
