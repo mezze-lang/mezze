@@ -187,7 +187,7 @@ public final class PolyglotNatives {
             long cid = threadContextId(lang, currentNode);
             com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
             Object result = support.evalRawIn(ctx, lang, source, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -552,7 +552,7 @@ public final class PolyglotNatives {
             // so later value ops re-enter it (inInnerContext).
             MezzePolyglotSupport support = MezzeContext.get(currentNode).getPolyglotSupport();
             Object result = support.evalRawIn(ctx, lang, source, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -665,7 +665,7 @@ public final class PolyglotNatives {
         try {
             MezzePolyglotSupport support = MezzeContext.get(currentNode).getPolyglotSupport();
             Object result = support.evalRawBytesIn(ctx, lang, data, name, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -702,7 +702,7 @@ public final class PolyglotNatives {
         Object prev = ctx.enter(node);
         try {
             Object result = op.run();
-            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid) : result;
+            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid, ctx) : result;
         } finally {
             ctx.leave(node, prev);
         }
@@ -1222,12 +1222,13 @@ public final class PolyglotNatives {
         // returns it, a coercion answers Err).
         Long cid = f.getInnerContextId();
         if (cid == null) return op.apply(f);
-        com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
+        com.oracle.truffle.api.TruffleContext ctx = f.getInnerContext();
+        if (ctx == null || ctx.isClosed()) ctx = innerContexts().byId.get(cid);
         if (ctx == null) return op.apply(f);
         Object prev = ctx.enter(null);
         try {
             Object result = op.apply(f);
-            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid) : result;
+            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid, ctx) : result;
         } finally {
             ctx.leave(null, prev);
         }
