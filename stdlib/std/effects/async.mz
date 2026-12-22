@@ -150,7 +150,7 @@ let settle_by
 ## Chain another async step: run `f` on `p`'s value once it succeeds.
 ## On upstream failure the new Promise fails with the same error.
 pub let and_then
-  : { p: Promise 'a, f: { val: 'a } -> Promise 'b <Async, ...> }
+  : { p: Promise 'a, f: { val: 'a } -> Promise 'b <...> }
   -> Promise 'b <Async, ...>
   = { p, f } -> settle_by { body = { complete, fail } -> match await { p = p } is
       Ok { val } -> match await { p = f { val = val } } is
