@@ -598,12 +598,19 @@ public final class AsyncNatives {
         // answered a record `{ _scope_ref }` instead, so every token operation on it failed ("Expected
         // CancellationToken, got: MezzeRecord"). One token per scope, made on first ask: cancelling the scope
         // cancels it (firing its callbacks), and cancelling it cancels the scope.
-        private com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token;
+        private volatile com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token;
 
-        synchronized com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token() {
+        // Lock-free once made (a volatile read): `scope_get_token` per iteration took the monitor every call.
+        com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token() {
+            var t = token;
+            return t != null ? t : makeToken();
+        }
+
+        private synchronized com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken makeToken() {
             if (token == null) {
-                token = new com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken(null, this::cancelAll);
-                if (cancelled.get()) token.cancel("Scope cancelled");
+                var t = new com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken(null, this::cancelAll);
+                if (cancelled.get()) t.cancel("Scope cancelled");
+                token = t;
             }
             return token;
         }
