@@ -3777,6 +3777,12 @@ public final class BytecodeCompiler {
                 var calleeIR = language.lookupFunctionIR(ml.getFunctionHash());
                 if (calleeIR != null) {
                     paramNames = calleeIR.getParamNames().toArray(new String[0]);
+                    // A sorted container's comparator that IS Int's natural comparison compares natively
+                    // (ElementComparator.NaturalInt) — registered by the target this lambda carries.
+                    if (ml.getCaptures().isEmpty()
+                            && com.mezze.language.truffleir.NaturalIntOrder.isIntCompare(calleeIR)) {
+                        com.mezze.interpreter.nodes.builtin.collections.ElementComparator.noteNaturalIntOrder(target);
+                    }
                 }
             }
             b.beginMakeLambda(target, "lambda", paramNames);

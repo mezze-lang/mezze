@@ -59,7 +59,7 @@
 
 none
 
-## Rows that bind to no declared op (38)
+## Rows that bind to no declared op (39)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -104,4 +104,5 @@ real; the name needs a home.
 | `sorted_set::to_seq_200_elements` | 3 429 | sorted_setops:39 |
 | `sorted_set::to_set_200_elements` | 15 357 | sorted_setops:40 |
 | `sorted_set::union_200_elements` | 1 470 | sorted_setops:41 |
+| `sorted_set::union_natural_int_cmp` | 5 390 | sorted_setops:41 |
 | `sorted_set::walk_floor_fold` | 60 | sorted_setops:0 |

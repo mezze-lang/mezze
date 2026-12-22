@@ -250,6 +250,13 @@ chain must not assume the original map's key order (a filtered trie walks in ano
 — the first version silently dropped keys and was caught by the checksum); and the general
 one — a materialising fused chain over Ints builds an `ArrayList<Object>` when the emitter cannot prove the element kind. **Priced the same day and NOT worth it on its own:** an adaptive builder (a `long[]` until the first non-Int) left `seq::filter` / `seq::map` over a materialised Int sequence unchanged (196 vs 188, 174 vs 164 ps/elem, `parallelops` k30/k31) — those chains already take a primitive route; the boxed builder was only on the reverted filter's path. Reverted.
 
+**A mask sink, priced 2026-12-22 and NOT built.** The keys-list route failed on its boxed builder and
+second copy; a fused loop writing a `boolean[]` in `keys_seq` order (the order `filterByMask` reads — both
+walk a node's inline entries, then its children) avoids both. Estimate: trie rebuild 12.2 + column copy ~3
++ inlined predicate ~1 = ~16 ns against 29 today and Java's 11.7. It needs a new `SinkIR` and a new
+`FusedSinkMode` (six emitter switches, ten exhaustive `when`s) and a native, for one operation whose floor is
+the rebuild. Left for when a mask sink pays for several operations at once (`set::filter`, `sorted_*`).
+
 ## Quadratic builders — found by the sweep, fixed 2026-12-19
 
 Two defects, both O(n^2), both invisible at the sizes anyone had tried:
@@ -314,3 +321,14 @@ guest comparator is unavoidable while the comparator is a guest call; and `to_ma
 natural-order path is not allowed on "the keys are Longs" alone, since a newtype over Int is
 erased and may carry its own `Ord`. `SortedMapBulkTest` checks every changed operation against
 a Kotlin `sortedMapOf`.
+
+**Int keys compare natively — 2026-12-22.** The comparator every builder stores is the stdlib's
+`{ a, b } -> if a < b then 0 - 1 else if b < a then 1 else 0`; specialised for Int its body is two inline
+long comparisons. `NaturalIntOrder` recognises exactly that body (structurally — operator, slots, kinds;
+never a name), the bytecode compiler registers the lambda's call target, and `ElementComparator.of`
+compares such keys with `Long.compare` / the BigInteger compare. A newtype over Int with its own `Ord`
+builds a different body and keeps the guest call (`NaturalIntOrderComparatorTest` has a reversed one).
+`from_map` **449 345 -> 138 218** ps/entry, `insert` 8 983 -> 6 793, `partition` 36 215 -> 30 523,
+`sorted_set::union` 7 733 -> 5 390; `from_set` flat (102-111 / 108-113 thousand, three runs each).
+NOT reached: `get` / `contains_key` (~14 ns) binary-search in MEZZE (`find_index` over the `Ord`
+dictionary), not through the Java comparator — the next item.

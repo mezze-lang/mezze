@@ -35,7 +35,48 @@ public final class ElementComparator implements Comparator<Object> {
     /** The comparator for [cmpFn], or null when no closure was supplied (the
      *  container then keeps its natural ordering, which is right for primitives). */
     public static Comparator<Object> of(MezzeFunction cmpFn) {
-        return cmpFn == null ? null : new ElementComparator(cmpFn);
+        if (cmpFn == null) return null;
+        if (cmpFn.getClosureValues().length == 0 && isNaturalIntOrder(cmpFn.getCallTarget())) {
+            return new NaturalInt(new ElementComparator(cmpFn));
+        }
+        return new ElementComparator(cmpFn);
+    }
+
+    // ── Int's own comparison, compared natively (2026-12-22) ──────────────────────────────────────
+    // A call target is registered here by the bytecode compiler when the lambda it was built for IS
+    // Int's natural three-way comparison (NaturalIntOrder — a structural match on the IR, never a name).
+    // Identity-keyed and weak: a target belongs to one compiled program.
+
+    private static final java.util.Set<com.oracle.truffle.api.CallTarget> NATURAL_INT =
+        java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+
+    /** Called by the bytecode compiler for a lambda whose IR is Int's natural comparison. */
+    public static void noteNaturalIntOrder(com.oracle.truffle.api.CallTarget target) {
+        NATURAL_INT.add(target);
+    }
+
+    private static boolean isNaturalIntOrder(com.oracle.truffle.api.CallTarget target) {
+        return NATURAL_INT.contains(target);
+    }
+
+    /**
+     * Int's comparison without the guest call: {@code Long.compare}, or the BigInteger compare for a grown
+     * Int — the same answer the lambda gives. Anything that is not an Int (it cannot be, by type) goes to the
+     * guest comparator, so the result is never a guess.
+     */
+    private static final class NaturalInt implements Comparator<Object> {
+        private final Comparator<Object> guest;
+        NaturalInt(Comparator<Object> guest) { this.guest = guest; }
+
+        @Override
+        public int compare(Object a, Object b) {
+            if (a instanceof Long x && b instanceof Long y) return Long.compare(x, y);
+            if ((a instanceof Long || a instanceof java.math.BigInteger)
+                    && (b instanceof Long || b instanceof java.math.BigInteger)) {
+                return com.mezze.interpreter.values.BigInts.compare(a, b);
+            }
+            return guest.compare(a, b);
+        }
     }
 
     @Override

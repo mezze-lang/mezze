@@ -51,7 +51,7 @@
 
 none
 
-## Rows that bind to no declared op (34)
+## Rows that bind to no declared op (37)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,8 +74,10 @@ real; the name needs a home.
 | `sorted_map::from_list_200_entries` | 128 861 | sorted_mapops:11 |
 | `sorted_map::from_list_after` | 75 190 | sorted_mapops:11 |
 | `sorted_map::from_map_200_entries` | 157 436 | sorted_mapops:12 |
+| `sorted_map::from_map_natural_int_cmp` | 138 218 | sorted_mapops:12 |
 | `sorted_map::head_map_200_entries` | 387 | sorted_mapops:14 |
 | `sorted_map::insert_200_entries` | 375 | sorted_mapops:15 |
+| `sorted_map::insert_natural_int_cmp` | 6 793 | sorted_mapops:15 |
 | `sorted_map::invert_200_entries` | 123 957 | sorted_mapops:16 |
 | `sorted_map::invert_after` | 50 014 | sorted_mapops:16 |
 | `sorted_map::keys_200_entries` | 3 050 | sorted_mapops:18 |
@@ -83,6 +85,7 @@ real; the name needs a home.
 | `sorted_map::map_keys_after` | 66 909 | sorted_mapops:19 |
 | `sorted_map::map_values_200_entries` | 137 931 | sorted_mapops:20 |
 | `sorted_map::map_values_after` | 20 111 | sorted_mapops:20 |
+| `sorted_map::partition_natural_int_cmp` | 30 523 | sorted_mapops2:3 |
 | `sorted_map::partition_ofsorted` | 9 132 | sorted_mapops2:3 |
 | `sorted_map::remove_200_entries` | 581 | sorted_mapops:26 |
 | `sorted_map::size_200_entries` | 45 | sorted_mapops:28 |
