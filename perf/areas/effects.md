@@ -332,3 +332,23 @@ Probed and NOT the cost: skipping `HANDLER_CHAIN_STABLE.invalidate()` (`MEZZE_SK
 moves k5 only 12 546 -> 11 973. The `state()` / `invalidateAssumptions` share is most likely the
 push and pop boundary entries themselves (samples land on the first inlined frame); a push without
 its boundary measured 4.6x worse (2026-12-11), so those two stay.
+
+## STM transactions — priced for the first time, then three fixes (2026-12-22)
+
+`bench/cases/stmcore` (new): one `atomically` per iteration under LoomAsync. `atomically`, `read_all` and
+`write_all` had no number. Before: a transaction reading ONE TVar **202-219 ns**, increment 236-245, `read_all` of
+four 279-296, `write_all` of two 315-320 (control 0.5 ns). A JVM STM spends tens of ns on a one-read transaction.
+
+| commit | what | one read | incr | read_all | write_all |
+|---|---|---|---|---|---|
+| 07eb70bad | five STM ThreadLocals -> one `StmState` (last-thread cache) | 219 -> 170 | 236 -> 208 | 279 -> 241 | 320 -> 277 |
+| 5f5e37f6e | `pushScoped` / `popScoped` keep the effect's assumption when it resolves to the same handler (as `pushSimple`) — `OptimisticSTM` is re-installed per transaction | 175 -> 156 | 189 -> 186 | 256 -> 243 | 297 -> 275 |
+| 004c51feb | `stmBeginTransaction` clears the slot instead of allocating — `__native_stm_atomic` installs its own transaction, so the scope hook's was discarded every call | 155 = 155 | 194 -> 178 | 250 -> 230 | 269 -> 243 |
+
+**Where the remaining ~146 ns goes** (JFR, k2, 1 334 samples), spread thin: the Transaction's `HashMap`s (hash 90,
+putVal 57, resize 38, get 29, iteration 42 — ~19%: boxed `Long` keys and a table allocated per transaction for
+sets that hold one to four entries); handler push/pop + assumption checks (~15%); `CallNativeRecord` (85 — the
+begin/commit/atomic/retry-flag natives are record-ABI); `D8ScopeHooks.invokeFinalizeScope` (56). The cheapest
+next lever is small inline arrays for the read/write sets — but `readSet` / `writeSet` / `ensureSet` are used as
+Maps OUTSIDE Transaction (the retry read set, `or_else`'s snapshot/restore), so it needs an abstraction there
+first. Not started.
