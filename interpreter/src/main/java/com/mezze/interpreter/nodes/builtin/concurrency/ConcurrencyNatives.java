@@ -274,9 +274,11 @@ public final class ConcurrencyNatives {
     public static MezzeRecord stmBeginTransaction(MezzeRecord args) {
         int depth = stm().depth;
         if (depth == 0) {
-            // Create new transaction only at outermost level
-            Transaction txn = new Transaction();
-            stm().txn = txn;
+            // CLEAR the slot, do not allocate (2026-12-22): a transaction is made lazily by the first read or write
+            // (getOrCreateTransaction). Every `atomically` runs this scope hook AND __native_stm_atomic, which
+            // installs a transaction of its own — so the one allocated here was built (three collections) and
+            // thrown away on every call. Clearing still guarantees no stale transaction leaks into this scope.
+            stm().txn = null;
         }
         // Increment nesting depth
         stm().depth = depth + 1;

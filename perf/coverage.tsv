@@ -3883,3 +3883,5 @@ stm	atomically_incr	207983	2e6	1	stmcore:3	2026-12-22
 stm	atomically_read_all_4	240645	2e6	1	stmcore:4	2026-12-22
 stm	atomically_write_all_2	277068	2e6	1	stmcore:5	2026-12-22
 stm	atomically_one_read_scoped_nochurn	155643	2e6	1	stmcore:2	2026-12-22
+stm	atomically_incr_lazy_txn	178034	2e6	1	stmcore:3	2026-12-22
+stm	atomically_write_all_lazy_txn	242835	2e6	1	stmcore:5	2026-12-22
