@@ -328,7 +328,7 @@ public final class TaskMachine {
 
         private void loop() {
             es = HandlerChainRegistry.state();
-            CURRENT_CARRIER.set(this);
+            here().currentCarrier = this;
             while (true) {
                 Task t;
                 long start = System.nanoTime();
@@ -367,8 +367,22 @@ public final class TaskMachine {
     private volatile boolean closing;
     private Env env;
     private static final Task POISON = new Task(-1, null, null);
-    private static final ThreadLocal<Carrier> CURRENT_CARRIER = new ThreadLocal<>();
-    private static Task currentTask() { Carrier c = CURRENT_CARRIER.get(); return c == null ? null : c.current; }
+    /** Everything the machine keeps per thread, behind ONE thread-local: a scheduling turn used to read
+     *  seven separate ones (carrier, scheduler, loop, loop queue, hand-off, waking), each a hash-map
+     *  probe with a weak-reference check — measured at ~12% of a LoomAsync spawn+await on SVM. Hot paths
+     *  fetch the holder once and pass it on. */
+    static final class Here {
+        Carrier currentCarrier;   // the carrier running a machine task on this thread
+        Carrier schedCarrier;     // this scheduler thread's own carrier, for fibers stepped in place
+        Task waking;              // the parker whose wait this thread is re-checking (tryWake)
+        Boundary scheduling;      // the userland boundary whose scheduler runs on this thread
+        Boundary inNativeLoop;    // the boundary whose native loop runs on this thread
+        boolean handedOff;        // this thread handed its loop off during the step it is finishing
+        ArrayDeque<Task> loopQueue;   // the native loop's own queue on this thread
+    }
+    private static final ThreadLocal<Here> HERE = ThreadLocal.withInitial(Here::new);
+    static Here here() { return HERE.get(); }
+    private static Task currentTask() { Carrier c = here().currentCarrier; return c == null ? null : c.current; }
 
     /** A wait queue signalled this parked task (from any thread): wake the boundary's idler so
      *  the next step re-evaluates it. Nothing to do when a carrier is already stepping. */
@@ -385,7 +399,7 @@ public final class TaskMachine {
         b.signalled.add(t);
         // A scheduler thread of this same boundary woke it (a fiber it is stepping settled a promise):
         // that thread takes it on its next `take_ready`. Waking another would move the fiber to it.
-        if (b.userland && SCHEDULING.get() == b) return;
+        if (b.userland && here().scheduling == b) return;
         wakeIdler(b);
     }
 
@@ -435,13 +449,14 @@ public final class TaskMachine {
 
     /** Who holds a lock taken here: the running machine task (it may resume on another thread), else the thread. */
     public static Object currentTaskOrThread() {
-        Task w = WAKING.get();
+        Here h = here();
+        Task w = h.waking;
         if (w != null) return w.foreign != null ? w.foreign.thread : w;
-        Task t = currentTask();
+        Carrier c = h.currentCarrier;
+        Task t = c == null ? null : c.current;
         return t != null ? t : Thread.currentThread();
     }
     /** The parked task whose wait is being re-checked on this thread (see tryWake). */
-    private static final ThreadLocal<Task> WAKING = new ThreadLocal<>();
 
     /**
      * A Java-level wait by code running ON A CARRIER — a Loom-style promise await, a sleep, a
@@ -809,7 +824,7 @@ public final class TaskMachine {
 
     /** Another native loop's queue holds a fiber this idle thread could steal. Caller holds the boundary lock. */
     private static boolean stealable(Boundary b) {
-        ArrayDeque<Task> mine = LOOP_QUEUE.get();
+        ArrayDeque<Task> mine = here().loopQueue;
         for (ArrayDeque<Task> q : b.loopQueues) {
             if (q != mine && !q.isEmpty()) return true;
         }
@@ -879,20 +894,20 @@ public final class TaskMachine {
     // ---------------------------------------------------------------- userland schedulers (fibers)
 
     /** The userland boundary whose scheduler runs on this thread (`run_fibers` nesting). */
-    private static final ThreadLocal<Boundary> SCHEDULING = new ThreadLocal<>();
     private static final Object EMPTY_FIBERS = com.mezze.datastructures.seq.MezzeSeq.fromArray(new Object[0]);
 
     /** The userland scheduler this thread works for, to hand to a thread it starts (`Threads.start`):
      *  a worker started from a scheduler's loop steps the same scheduler's fibers. */
-    public static Object currentScheduling() { return SCHEDULING.get(); }
+    public static Object currentScheduling() { return here().scheduling; }
     public static Object installScheduling(Object scheduler) {
-        Object prev = SCHEDULING.get();
-        SCHEDULING.set((Boundary) scheduler);
+        Here h = here();
+        Object prev = h.scheduling;
+        h.scheduling = (Boundary) scheduler;
         return prev;
     }
 
     private static Boundary scheduling(String what) {
-        Boundary b = SCHEDULING.get();
+        Boundary b = here().scheduling;
         if (b == null) throw new MezzeGuestException(what + " outside a userland scheduler: it is for the `schedule` function `run_fibers` calls");
         return b;
     }
@@ -919,8 +934,9 @@ public final class TaskMachine {
         b.reportLost = PENDING_LOST.get() != null; PENDING_LOST.remove();
         boundaries.push(b);
         if (handler != null) b.prevForHandler = openByHandler.put(handler, b);
-        Boundary outer = SCHEDULING.get();
-        SCHEDULING.set(b);
+        Here here = here();
+        Boundary outer = here.scheduling;
+        here.scheduling = b;
         try {
             Task main = new Task(nextTaskId.getAndIncrement(), body, null);
             main.machine = this;
@@ -940,7 +956,7 @@ public final class TaskMachine {
             return main.result;
         } finally {
             endForeignParks(b);
-            SCHEDULING.set(outer);
+            here.scheduling = outer;
             boundaries.pop();
             if (handler != null) { if (b.prevForHandler != null) openByHandler.put(handler, b.prevForHandler); else openByHandler.remove(handler); }
             if (boundaries.isEmpty()) releaseIdleCarriers();
@@ -989,7 +1005,9 @@ public final class TaskMachine {
      */
     @TruffleBoundary
     public Object step(Task t) {
-        Boundary b = scheduling("step");
+        Here h = here();
+        Boundary b = h.scheduling;
+        if (b == null) throw new MezzeGuestException("step outside a userland scheduler: it is for the `schedule` function `run_fibers` calls");
         if (t.owner != b) throw new MezzeGuestException("step: this fiber belongs to another scheduler");
         lock(b);
         try {
@@ -1015,7 +1033,7 @@ public final class TaskMachine {
         try {
             // In place only under the native loop, which can move to another thread when the fiber
             // must keep this one (handOffScheduler); a scheduler written in Mezze cannot.
-            return FIBER_INLINE && t.carrier == null && IN_NATIVE_LOOP.get() == b ? stepInline(b, t) : stepOnCarrier(b, t);
+            return FIBER_INLINE && t.carrier == null && h.inNativeLoop == b ? stepInline(b, t, h) : stepOnCarrier(b, t);
         } finally {
             boolean wakeOne = false, finished = false;
             lock(b);
@@ -1060,11 +1078,8 @@ public final class TaskMachine {
     public Object fifoLoop() { return fifoLoop(true); }
 
     /** The native loop's thread, per boundary: steps fibers in place (see {@link #step}). */
-    private static final ThreadLocal<Boundary> IN_NATIVE_LOOP = new ThreadLocal<>();
     /** This thread handed its loop off during the step it is finishing. */
-    private static final ThreadLocal<Boolean> HANDED_OFF = new ThreadLocal<>();
     /** The native loop's own queue on this thread (fibers it took from the ready set). */
-    private static final ThreadLocal<ArrayDeque<Task>> LOOP_QUEUE = new ThreadLocal<>();
 
     /**
      * A fiber stepped in place reached a call that pins its thread (a native with a callback that may
@@ -1074,14 +1089,16 @@ public final class TaskMachine {
      */
     @TruffleBoundary
     public static void handOffScheduler() {
-        Boundary b = IN_NATIVE_LOOP.get();
-        Task t = currentTask();
+        Here h = here();
+        Boundary b = h.inNativeLoop;
+        Carrier c = h.currentCarrier;
+        Task t = c == null ? null : c.current;
         if (b == null || t == null || t.owner != b) return;
         HandlerChainRegistry.EffectState es = HandlerChainRegistry.state();
         es.inlineFiber = false;                        // once per step: this thread is the fiber's now
         t.handedOff = true;
-        HANDED_OFF.set(Boolean.TRUE);
-        ArrayDeque<Task> mine = LOOP_QUEUE.get();      // what this loop took and has not run: back to the others
+        h.handedOff = true;
+        ArrayDeque<Task> mine = h.loopQueue;      // what this loop took and has not run: back to the others
         if (mine != null && !mine.isEmpty()) {
             lock(b);
             try { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } }
@@ -1110,22 +1127,23 @@ public final class TaskMachine {
     @TruffleBoundary
     public Object fifoLoop(boolean anchor) {
         Boundary b = scheduling("fifo");
-        Boundary prevLoop = IN_NATIVE_LOOP.get();
-        IN_NATIVE_LOOP.set(b);
-        try { return fifoLoopIn(b, anchor); } finally { IN_NATIVE_LOOP.set(prevLoop); }
+        Here h = here();
+        Boundary prevLoop = h.inNativeLoop;
+        h.inNativeLoop = b;
+        try { return fifoLoopIn(b, anchor, h); } finally { h.inNativeLoop = prevLoop; }
     }
 
-    private Object fifoLoopIn(Boundary b, boolean anchor) {
+    private Object fifoLoopIn(Boundary b, boolean anchor, Here h) {
         if (LOCK_DEBUG) WORKERS.add(Thread.currentThread());
         ArrayDeque<Task> queue = new ArrayDeque<>();
-        ArrayDeque<Task> prevQueue = LOOP_QUEUE.get();
-        LOOP_QUEUE.set(queue);
+        ArrayDeque<Task> prevQueue = h.loopQueue;
+        h.loopQueue = queue;
         b.loopQueues.add(queue);
-        try { return fifoLoopRun(b, anchor, queue); }
-        finally { b.loopQueues.remove(queue); LOOP_QUEUE.set(prevQueue); }
+        try { return fifoLoopRun(b, anchor, queue, h); }
+        finally { b.loopQueues.remove(queue); h.loopQueue = prevQueue; }
     }
 
-    private Object fifoLoopRun(Boundary b, boolean anchor, ArrayDeque<Task> queue) {
+    private Object fifoLoopRun(Boundary b, boolean anchor, ArrayDeque<Task> queue, Here h) {
         long spins = 0;
         while (true) {
             Task t;
@@ -1152,8 +1170,8 @@ public final class TaskMachine {
             }
             if (t != null) {
                 step(t);
-                if (HANDED_OFF.get() != null) {          // the loop has a new thread: one of us is now surplus
-                    HANDED_OFF.remove();
+                if (h.handedOff) {                       // the loop has a new thread: one of us is now surplus
+                    h.handedOff = false;
                     lock(b);
                     try { b.surplus++; } finally { unlock(b); }
                 }
@@ -1214,7 +1232,7 @@ public final class TaskMachine {
                 if (b.held > 0) {
                     // another scheduler thread holds fibers it has taken and will step: nothing to decide here,
                     // unless this is a native loop and one of those fibers waits in another loop's queue
-                    if (IN_NATIVE_LOOP.get() == b && stealable(b)) return false;
+                    if (here().inNativeLoop == b && stealable(b)) return false;
                 } else if (b.running == 0 && b.parked.isEmpty()) {
                     if (b.live == 0) return true;
                     throw new MezzeGuestException("the scheduler dropped " + b.live + " fiber(s): "
@@ -1282,13 +1300,12 @@ public final class TaskMachine {
      *  keeps this one, so a blocking park never holds the scheduler. `MEZZE_FIBER_INLINE=0` steps every fiber on a carrier (A/B only). */
     private static final boolean FIBER_INLINE = com.mezze.interpreter.bytecode.BytecodeCompiler.BDSL_PARK   // stepping in place IS suspending: without BDSL, every park blocks
         && !"0".equals(System.getenv("MEZZE_FIBER_INLINE"));
-    private static final ThreadLocal<Carrier> SCHED_CARRIER = new ThreadLocal<>();
 
-    private Object stepInline(Boundary b, Task t) {
-        Carrier me = SCHED_CARRIER.get();
-        if (me == null) { me = new Carrier(Thread.currentThread()); SCHED_CARRIER.set(me); }
-        Carrier prevCarrier = CURRENT_CARRIER.get();
-        CURRENT_CARRIER.set(me);
+    private Object stepInline(Boundary b, Task t, Here h) {
+        Carrier me = h.schedCarrier;
+        if (me == null) { me = new Carrier(Thread.currentThread()); h.schedCarrier = me; }
+        Carrier prevCarrier = h.currentCarrier;
+        h.currentCarrier = me;
         t.state = RUNNING;
         t.carrier = me;
         HandlerChainRegistry.EffectState es = me.es;
@@ -1336,7 +1353,7 @@ public final class TaskMachine {
             me.current = prevCurrent;
             HandlerChainRegistry.restoreScopeVar(es, prevScope);
             HandlerChainRegistry.restoreTaskChain(prev);
-            CURRENT_CARRIER.set(prevCarrier);
+            h.currentCarrier = prevCarrier;
         }
         t.carrier = null;
         if (!suspended) {
@@ -1778,6 +1795,7 @@ public final class TaskMachine {
             t.signalled = false;
             if (tryWake(b, t, es)) any = true;
         }
+        if (b.deadlines.isEmpty() && b.plain.isEmpty()) return any;   // nothing timed or polled: no clock read (a vDSO call per turn on SVM)
         long now = System.nanoTime();
         while ((t = b.deadlines.peek()) != null && t.deadlineAt - now <= 0) {
             b.deadlines.poll();
@@ -1799,11 +1817,12 @@ public final class TaskMachine {
     private boolean tryWake(Boundary b, Task t, HandlerChainRegistry.EffectState es) {
         // The parker's wait is re-checked HERE, on whatever thread runs this; a check that takes what
         // it tests for (`try_lock`) takes it for the parker, so for its length the parker is "current".
-        Task prevWaking = WAKING.get();
-        WAKING.set(t);
+        Here h = here();
+        Task prevWaking = h.waking;
+        h.waking = t;
         int which;
         try { which = needsChain(t.parkedOn) ? readyIndexUnderChain(t, es) : readyIndex(t.parkedOn); }
-        finally { if (prevWaking == null) WAKING.remove(); else WAKING.set(prevWaking); }
+        finally { h.waking = prevWaking; }
         if (which < 0) return false;
         removeParked(b, t);
         deliver(b, t, parkReady(which));
