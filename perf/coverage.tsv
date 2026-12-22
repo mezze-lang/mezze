@@ -3855,3 +3855,7 @@ sorted_set	union_natural_int_cmp	5390	200	20000	sorted_setops:41	2026-12-22
 records	carried_spread_update_toplevel_two_shapes_before	3790	2e8	1	recsplit:15	2026-12-22
 records	carried_spread_update_toplevel_two_shapes	427	2e8	1	recsplit:15	2026-12-22
 records	carried_spread_update_toplevel_also_value	416	2e8	1	recsplit:14	2026-12-22
+async	is_token_cancelled_in_loop	6917	2e7	1	asynccancel:3	2026-12-22
+async	get_reason_in_loop	7736	2e7	1	asynccancel:4	2026-12-22
+async	token_new_in_loop	13277	2e7	1	asynccancel:5	2026-12-22
+# asynccancel k2 check_cancelled did not RUN before 2026-12-22: __native_cancellation_token_throw_if_cancelled was never registered (no-handler compile failure).

@@ -3430,11 +3430,16 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_cancellation_token_new", (r, c) -> ConcurrencyNatives.cancellationTokenNew(r));
         reg("__native_cancellation_token_cancel", (r, c) -> ConcurrencyNatives.cancellationTokenCancel(r));
         reg("__native_cancellation_token_is_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenIsCancelled(r));
+        reg("__native_cancellation_token_throw_if_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenThrowIfCancelled(r));
+        reg("__native_cancellation_token_on_cancellation", (r, c) -> ConcurrencyNatives.cancellationTokenOnCancellation(r));
+        reg("__native_cancellation_token_remove_callback", (r, c) -> ConcurrencyNatives.cancellationTokenRemoveCallback(r));
 
         // === Agent ===
         reg("__native_agent_new", (r, c) -> ConcurrencyNatives.agentNew(r));
         reg("__native_agent_deref", (r, c) -> ConcurrencyNatives.agentDeref(r));
         reg("__native_agent_send", (r, c) -> ConcurrencyNatives.agentSend(r, null));
+        reg("__native_agent_send_off", (r, c) -> ConcurrencyNatives.agentSendOff(r, null));
+        reg("__native_agent_set_error_handler", (r, c) -> ConcurrencyNatives.agentSetErrorHandler(r, null));
         reg("__native_agent_await", (r, c) -> ConcurrencyNatives.agentAwait(r));
         reg("__native_agent_error", (r, c) -> ConcurrencyNatives.agentError(r));
 

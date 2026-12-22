@@ -1388,9 +1388,29 @@ public final class ConcurrencyNatives {
             this.parent = parent;
         }
 
+        // `on_cancel` registrations (2026-12-22). A registration on a token is ALSO entered in every ancestor's
+        // map — a child reads as cancelled when an ancestor is — and runs at most once (its own guard).
+        private final java.util.concurrent.ConcurrentHashMap<String, Runnable> callbacks = new java.util.concurrent.ConcurrentHashMap<>();
+
         public void cancel(String reason) {
             this.reason = reason;
-            cancelled.set(true);
+            if (cancelled.compareAndSet(false, true)) {
+                for (Runnable cb : callbacks.values()) {
+                    try { cb.run(); } catch (Throwable ignored) { /* one failing callback must not stop the rest */ }
+                }
+            }
+        }
+
+        /** Runs [action] once when this token (or an ancestor) is cancelled — at once if it already is. */
+        public void onCancelled(String id, Runnable action) {
+            AtomicBoolean fired = new AtomicBoolean(false);
+            Runnable once = () -> { if (fired.compareAndSet(false, true)) action.run(); };
+            for (MezzeCancellationToken t = this; t != null; t = t.parent) t.callbacks.put(id, once);
+            if (isCancelled()) once.run();
+        }
+
+        public void removeCallback(String id) {
+            for (MezzeCancellationToken t = this; t != null; t = t.parent) t.callbacks.remove(id);
         }
 
         public void cancel() {
@@ -1426,6 +1446,59 @@ public final class ConcurrencyNatives {
         Object reasonObj = args.getField("reason");
         String reason = reasonObj instanceof String s ? s : "no reason";
         token.cancel(reason);
+        return MezzeRecord.empty();
+    }
+
+    /**
+     * `async::check_cancelled` / `throw_if_cancelled`: a cancelled token ends the running task as cancelled —
+     * the {@link java.util.concurrent.CancellationException} every blocking concurrency native already throws,
+     * which the task runner turns into a cancelled promise. Declared in async.mz and never registered until
+     * 2026-12-22: any program calling it failed to compile.
+     */
+    @TruffleBoundary
+    public static MezzeRecord cancellationTokenThrowIfCancelled(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        if (token.isCancelled()) {
+            String reason = token.getReason();
+            throw new CancellationException(reason != null ? reason : "Operation cancelled");
+        }
+        return MezzeRecord.empty();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong CANCEL_CALLBACK_IDS = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * `async::on_cancel` / `on_cancellation`: run `callback` when the token is cancelled (at once if it already
+     * is), under the handler chain it was registered with. Answers the id `remove_callback` takes. Never
+     * registered until 2026-12-22.
+     */
+    @TruffleBoundary
+    public static String cancellationTokenOnCancellation(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        Object cb = getField(args, "callback");
+        if (!(cb instanceof MezzeFunction callback)) {
+            throw new NativeTypeMismatchException("on_cancel expects a function, got: " +
+                (cb != null ? cb.getClass().getSimpleName() : "null"));
+        }
+        var chain = HandlerChainRegistry.snapshotHandlerChainEntries();
+        Object scope = HandlerChainRegistry.lookupScopeVar();
+        String id = "cancel-cb-" + CANCEL_CALLBACK_IDS.incrementAndGet();
+        token.onCancelled(id, () -> {
+            Object[] closure = callback.getClosureValues();
+            Object[] callArgs = new Object[closure.length + 1];
+            System.arraycopy(closure, 0, callArgs, 0, closure.length);
+            callArgs[closure.length] = MezzeRecord.empty();
+            HandlerChainRegistry.runWithHandlerChain(chain, scope, () -> callback.getCallTarget().call(callArgs));
+        });
+        return id;
+    }
+
+    /** `async::remove_callback` (never registered until 2026-12-22). */
+    @TruffleBoundary
+    public static MezzeRecord cancellationTokenRemoveCallback(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        Object id = getField(args, "id");
+        if (id instanceof String s) token.removeCallback(s);
         return MezzeRecord.empty();
     }
 
@@ -1474,8 +1547,32 @@ public final class ConcurrencyNatives {
         // Threads parked in await() — unparked when processing finishes or errors.
         private final ConcurrentLinkedQueue<Thread> awaitWaiters = new ConcurrentLinkedQueue<>();
 
+        // The guest handler `set_error_handler` installed, with the handler chain it was installed under:
+        // called as { agent, error } after a failed action is recorded (the agent still stops).
+        private volatile AgentAction errorHandler;
+
         public MezzeAgent(Object initialState) {
             this.state = new AtomicReference<>(initialState);
+        }
+
+        public void setErrorHandler(MezzeFunction handler, com.oracle.truffle.api.TruffleLanguage.Env env) {
+            this.errorHandler = new AgentAction(handler, env,
+                HandlerChainRegistry.snapshotHandlerChainEntries(), HandlerChainRegistry.lookupScopeVar());
+        }
+
+        private void reportError(String message) {
+            AgentAction h = errorHandler;
+            if (h == null) return;
+            try {
+                MezzeRecord arg = MezzeRecord.fromFields(new String[] {"agent", "error"}, new Object[] {this, message});
+                Object[] closure = h.func.getClosureValues();
+                Object[] callArgs = new Object[closure.length + 1];
+                System.arraycopy(closure, 0, callArgs, 0, closure.length);
+                callArgs[closure.length] = arg;
+                HandlerChainRegistry.runWithHandlerChain(h.chain, h.scope, () -> h.func.getCallTarget().call(callArgs));
+            } catch (Throwable ignored) {
+                // A failing error handler must not take the agent's thread down with it; the error is recorded.
+            }
         }
 
         public Object deref() { return state.get(); }
@@ -1555,6 +1652,7 @@ public final class ConcurrencyNatives {
                             // could re-issue on a fiber, but agents are
                             // fire-and-forget so we just record and stop.
                             error.set(e.getMessage() != null ? e.getMessage() : e.getClass().getName());
+                            reportError(error.get());
                             // Stop processing on error
                             break;
                         }
@@ -1640,6 +1738,29 @@ public final class ConcurrencyNatives {
         com.oracle.truffle.api.TruffleLanguage.Env env =
             com.mezze.interpreter.runtime.MezzeContext.get(node).getEnv();
         agent.send(func, env);
+        return MezzeRecord.empty();
+    }
+
+    /**
+     * `agent::send_off`: queue an action. The stdlib distinguishes it from `send` as "for I/O-bound work"; every
+     * action already runs on its own virtual Truffle thread, so both go through the same queue (2026-12-22 —
+     * the native was declared in agent.mz and never registered: calling it failed to compile).
+     */
+    @TruffleBoundary
+    public static MezzeRecord agentSendOff(MezzeRecord args, com.mezze.interpreter.nodes.MezzeNode node) {
+        return agentSend(args, node);
+    }
+
+    /** `agent::set_error_handler` (never registered until 2026-12-22): called as { agent, error } when an action fails. */
+    @TruffleBoundary
+    public static MezzeRecord agentSetErrorHandler(MezzeRecord args, com.mezze.interpreter.nodes.MezzeNode node) {
+        MezzeAgent agent = getAgent(args, "agent");
+        Object h = getField(args, "handler");
+        if (!(h instanceof MezzeFunction handler)) {
+            throw new NativeTypeMismatchException("Agent set_error_handler expects a function, got: " +
+                (h != null ? h.getClass().getSimpleName() : "null"));
+        }
+        agent.setErrorHandler(handler, com.mezze.interpreter.runtime.MezzeContext.get(node).getEnv());
         return MezzeRecord.empty();
     }
 
