@@ -12,6 +12,9 @@
 ##   7 SeqGet, prebuilt       an element of a range built once outside the loop (element i == i)
 ##   8 call, top-level        the same loop calling a top-level function instead of a local closure
 ##   9 MakeLambda, unused     the closure built every iteration and never called
+##  10 seq::push              push i onto a 3-element base, read the last element back
+##  11 seq::slice             a one-element slice [i, i+1) of a prebuilt range, element 0
+##  12 seq::concat            [i] concatenated after a 3-element base, element 3
 use std::collections::seq
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
@@ -89,6 +92,27 @@ let k_lambda_unused = { n } -> do
     go { i = i - 1, acc = acc + i }
   go { i = n, acc = 0 }
 
+let k_push = { n } -> do
+  let base = [1, 2, 3]
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let xs = seq::push { xs = base, x = i }
+    go { i = i - 1, acc = acc + got { o = seq::get { xs = xs, i = 3 } } }
+  go { i = n, acc = 0 }
+
+let k_slice = { n } -> do
+  let base = seq::range { start = 0, end = n + 1 }
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let xs = seq::slice { xs = base, start = i, end = i + 1 }
+    go { i = i - 1, acc = acc + got { o = seq::get { xs = xs, i = 0 } } }
+  go { i = n, acc = 0 }
+
+let k_concat = { n } -> do
+  let base = [1, 2, 3]
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let xs = seq::concat { xs = base, ys = [i] }
+    go { i = i - 1, acc = acc + got { o = seq::get { xs = xs, i = 3 } } }
+  go { i = n, acc = 0 }
+
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
@@ -111,5 +135,8 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
   else if k == 5 then run { name = "5 seq literal, size ", n = n, f = {} -> k_seq_size { n = n } }
   else if k == 6 then run { name = "6 seq spread, get   ", n = n, f = {} -> k_spread { n = n } }
   else if k == 8 then run { name = "8 top-level call   ", n = n, f = {} -> k_toplevel_call { n = n } }
+  else if k == 10 then run { name = "10 seq push         ", n = n, f = {} -> k_push { n = n } }
+  else if k == 11 then run { name = "11 seq slice        ", n = n, f = {} -> k_slice { n = n } }
+  else if k == 12 then run { name = "12 seq concat       ", n = n, f = {} -> k_concat { n = n } }
   else if k == 9 then run { name = "9 lambda, unused    ", n = n, f = {} -> k_lambda_unused { n = n } }
   else run { name = "7 seq get, prebuilt ", n = n, f = {} -> k_prebuilt { n = n } }

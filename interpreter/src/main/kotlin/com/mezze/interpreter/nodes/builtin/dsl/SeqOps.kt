@@ -117,7 +117,15 @@ object SeqOps {
 
     init {
         TypedNativeHandlers.registerOLO("__native_seq_get", ::getT)
+        TypedNativeHandlers.registerOLLO("__native_seq_slice", ::sliceT)
     }
+
+    // The same typed-and-boundaried shape for `slice` (2026-12-22): mechsurface k11 20 061 -> 14 947 ps. Tried
+    // for push / concat too (qsort_pure calls each ~530 000 times through CallNativeScalar): k10 19 797 -> 19 155,
+    // k12 28 321 -> 26 659, qsort_pure flat — noise, their copy dominates; NOT registered.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    @JvmStatic
+    fun sliceT(xs: Any, start: Long, end: Long): Any = SeqNatives.slice(NativeHelpers.asSeq(xs, "xs"), start, end)
 
     private val GET_UNCHECKED = NativeOp("__native_seq_get_unchecked",
         listOf(Param("xs", SlotKind.OBJECT), Param("i", SlotKind.LONG)),
