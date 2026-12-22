@@ -73,6 +73,120 @@ class ParallelFibersTest {
         """),
     )
 
+    /** E10: a scheduler written entirely in Mezze can run fibers on N threads ("N batons").
+     *  `TwoLoops` runs a `take_one` loop on two threads (the second started through `Threads`): no
+     *  native loop of its own. With `take_ready` each thread took every ready fiber, and one that
+     *  spun held the rest (False under two `fifo` loops too). `b` runs first (FIFO) and yields; `a` then spins WITHOUT yielding until
+     *  `b` settles, so `b` can only finish on the other loop's thread; with one loop the spin sees its deadline and returns False. */
+    @Test
+    fun `a scheduler written in Mezze runs fibers on two threads at once`() = assertEquals(
+        true,
+        eval("""
+            use std::effects::async::{ Async, await, yield_now, inspect, promise_id, settled_result, ParkOn, ParkOutcome, PromiseState, AsyncError }
+            use std::effects::async::fiber::{ FiberWait, take_one, step, wait_for_ready, run_fibers, new_fiber, cancel_promise }
+            use std::effects::threads::{ Threads, Thread, VirtualThreads }
+            use std::effects::time::{ SystemTime, now }
+            use std::datetime::{ duration_millis, add, after }
+            use std::result
+
+            let shared = {} -> match take_one {} is
+              Some { val } -> do
+                let stepped = step { fiber = val }
+                shared {}
+              None -> match wait_for_ready {} is
+                FiberWoke -> shared {}
+                FiberFinished -> {}
+
+            let two_loops = {} -> do
+              let t = Threads.start { f = shared }
+              shared {}
+              Threads.join { t = t }
+
+            impl Async for TwoLoops where {
+              run_body = { body } -> run_fibers { body = body, schedule = two_loops },
+              spawn = { f } -> new_fiber { f = f },
+              await = { p } -> match inspect { p = p } is
+                PromiseCompleted { val } -> Ok { val = val }
+                PromiseFailed { err } -> Err { error = err }
+                PromisePending -> match cont.park { on = OnPromises { ids = [promise_id { p = p }] } } is
+                  ParkReady { which } -> settled_result { p = p }
+                  ParkCancelled { reason } -> Err { error = AsyncCancelled { reason = reason } },
+              cancel = { p, reason } -> cancel_promise { p = p, reason = reason },
+              park = { predicate } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
+                ParkReady { which } -> {}
+                ParkCancelled { reason } -> {},
+              park_until = { predicate, ms } -> match cont.park { on = OnPredicates { fs = [predicate] } } is
+                ParkReady { which } -> True
+                ParkCancelled { reason } -> False,
+            }
+
+            let spin = { p, deadline } -> match inspect { p = p } is
+              PromiseCompleted { val } -> True
+              PromiseFailed { err } -> False
+              PromisePending -> match after { a = now {}, b = deadline } is
+                True -> False
+                False -> spin { p = p, deadline = deadline }
+
+            perform SystemTime, VirtualThreads, TwoLoops in do
+              let b = Async.spawn { f = {} -> do
+                yield_now {}
+                7 }
+              let a = Async.spawn { f = {} -> spin { p = b, deadline = add { i = now {}, d = duration_millis { n = 5000 } } } }
+              result::get_or { result = await { p = a }, def = False }
+        """),
+    )
+
+    /** The native loop's twin: each worker took every ready fiber into its own queue, so `b`, queued
+     *  behind the spinning `a`, waited while the other worker idled. Idle workers now steal (Go, tokio). */
+    @Test
+    fun `an idle worker takes a fiber queued behind one that never yields`() = assertEquals(
+        true,
+        eval("""
+            $imports
+            use std::effects::async::{ inspect, PromiseState }
+            use std::effects::time::{ now }
+            use std::datetime::{ duration_millis, add, after }
+
+            let spin = { p, deadline } -> match inspect { p = p } is
+              PromiseCompleted { val } -> True
+              PromiseFailed { err } -> False
+              PromisePending -> match after { a = now {}, b = deadline } is
+                True -> False
+                False -> spin { p = p, deadline = deadline }
+
+            perform SystemTime, VirtualThreads, ParallelFibers { workers = 2 } in do
+              let b = Async.spawn { f = {} -> do
+                yield_now {}
+                7 }
+              let a = Async.spawn { f = {} -> spin { p = b, deadline = add { i = now {}, d = duration_millis { n = 5000 } } } }
+              result::get_or { result = await { p = a }, def = False }
+        """),
+    )
+
+    /** A `recv` check TAKES the item (into the receiver's slot). The park's late re-check ran it
+     *  outside the scheduler lock while a scheduler thread, woken by a `send`, ran it too: both took
+     *  an item, the slot kept one, and a later `recv` waited for ever (CrossEffectCompositionTest
+     *  hung ~1 run in 4 on the carrier path). Many rounds of senders racing the receiver. */
+    @Test
+    fun `no value is lost when senders race a parked receiver`() = assertEquals(
+        24000L,
+        eval("""
+            $imports
+            use std::effects::async::channel::{ chan_bounded, send, recv }
+
+            let round = { i } -> do
+              let ch = chan_bounded { cap = 64 }
+              let ps = seq::map { xs = seq::range { start = 0, end = 16 }, f = { x } -> Async.spawn { f = {} -> send { ch = ch, val = x } } }
+              let got = seq::fold { xs = seq::range { start = 0, end = 16 }, init = 0, f = { acc, x } -> acc + recv { ch = ch } }
+              seq::fold { xs = ps, init = got, f = { acc, x } -> do
+                let r = await { p = x }
+                acc }
+
+            perform SystemTime, VirtualThreads, ParallelFibers { workers = 4 } in
+              seq::fold { xs = seq::range { start = 0, end = 200 }, init = 0, f = { acc, x } -> acc + round { i = x } }
+        """),
+    )
+
     @Test
     fun `nested spawn and await across workers`() = assertEquals(
         42L,

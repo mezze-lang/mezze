@@ -57,8 +57,14 @@ pub let new_fiber: { f: {} -> 'a <...> } -> Promise 'a <...> = { f } -> spawn_ta
 ## Run `fiber` until it parks or ends.
 pub let step: { fiber: Fiber } -> FiberStep <Async> = { fiber } -> __native_fiber_step { fiber = fiber }
 
-## Every fiber that became ready since the last call (new or woken), in order.
+## Every fiber that became ready since the last call (new or woken), in order. For a scheduler on
+## ONE thread: on several, use `take_one`, or a fiber that runs long without yielding holds up every
+## fiber its thread took with it.
 pub let take_ready: {} -> [Fiber] <Async> = {} -> __native_fiber_take_ready {}
+
+## The next ready fiber, oldest first, or `None`. For a scheduler on several threads: each thread
+## takes only what it runs next and the rest stay shared, so an idle thread always finds them.
+pub let take_one: {} -> Option Fiber <Async> = {} -> __native_fiber_take_one {}
 
 ## Cancel a fiber's promise, for a scheduler's `cancel`: a parked fiber wakes with `ParkCancelled`.
 pub let cancel_promise: { p: Promise 'a, reason: CancelReason } -> CancelOutcome = { p, reason } ->

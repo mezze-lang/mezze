@@ -263,12 +263,18 @@ public final class TaskMachine {
         /** Loop threads started by hand-offs, joined (or abandoned to `Finished`) at the end. */
         final java.util.List<com.mezze.interpreter.nodes.builtin.effects.ThreadNatives.MezzeThread> extraLoops =
             java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        /** Userland native loop: each loop thread's own queue (the fibers it took and has not run).
+         *  An idle loop steals half of another's (Go, tokio): a fiber that runs long without yielding
+         *  then holds only its own thread, never the fibers queued behind it. Each queue is guarded by
+         *  its own monitor; a steal takes it under the boundary lock (order: boundary, then queue). */
+        final java.util.concurrent.CopyOnWriteArrayList<ArrayDeque<Task>> loopQueues = new java.util.concurrent.CopyOnWriteArrayList<>();
         /** Userland: scheduler threads idle in `wait_for_ready`, woken when a fiber becomes ready. */
         final java.util.Set<Thread> idlers = java.util.concurrent.ConcurrentHashMap.newKeySet();
         Boundary(MezzeRecord handler, Object[] stall) { this(handler, stall, false); }
         Boundary(MezzeRecord handler, Object[] stall, boolean userland) {
             this.stallAfterNanos = (Long) stall[0]; this.stallHook = (MezzeFunction) stall[1];
             this.userland = userland;
+            if (LOCK_WATCH && userland) WATCHED.add(lock);
             this.handler = handler; this.entryThread = Thread.currentThread(); }
     }
 
@@ -788,6 +794,37 @@ public final class TaskMachine {
         if (it.hasNext()) LockSupport.unpark(it.next());
     }
 
+    /** Native loop, its own queue empty: take the older half (rounded up) of the fullest other loop's
+     *  queue. Caller holds the boundary lock and {@code mine}'s monitor. The fibers stay held. */
+    private static void stealInto(Boundary b, ArrayDeque<Task> mine) {
+        ArrayDeque<Task> victim = null;
+        int most = 0;
+        for (ArrayDeque<Task> q : b.loopQueues) {
+            if (q == mine) continue;
+            int n;
+            synchronized (q) { n = q.size(); }
+            if (n > most) { most = n; victim = q; }
+        }
+        if (victim == null) return;
+        synchronized (victim) {
+            for (int k = (victim.size() + 1) / 2; k > 0; k--) {
+                Task t = victim.pollFirst();
+                if (t == null) break;
+                mine.addLast(t);
+            }
+        }
+    }
+
+    /** Another native loop's queue holds a fiber this idle thread could steal. Caller holds the boundary lock. */
+    private static boolean stealable(Boundary b) {
+        ArrayDeque<Task> mine = LOOP_QUEUE.get();
+        for (ArrayDeque<Task> q : b.loopQueues) {
+            if (q == mine) continue;
+            synchronized (q) { if (!q.isEmpty()) return true; }
+        }
+        return false;
+    }
+
     /** Userland: every idle scheduler thread — everything has ended, and each must see `Finished`. */
     private static void wakeAll(Boundary b) {
         for (Thread t : b.idlers) LockSupport.unpark(t);
@@ -799,17 +836,20 @@ public final class TaskMachine {
         Thread owner() { return getOwner(); }
     }
     private static final boolean LOCK_DEBUG = System.getenv("MEZZE_FIBER_LOCK_DEBUG") != null;
+    /** Only the lock-owner report, with none of the other debug output (which changes the timing
+     *  enough to hide a race): MEZZE_FIBER_LOCK_WATCH=1. */
+    private static final boolean LOCK_WATCH = LOCK_DEBUG || System.getenv("MEZZE_FIBER_LOCK_WATCH") != null;
     private static final java.util.Set<OwnedLock> WATCHED = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final java.util.Set<Thread> WORKERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static long EARLY;
     static {
-        if (LOCK_DEBUG) {
+        if (LOCK_WATCH) {
             Thread w = new Thread(() -> {
                 java.util.Map<OwnedLock, Long> since = new java.util.HashMap<>();
                 int tick = 0;
                 while (true) {
                     try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-                    if (++tick % 10 == 0) {
+                    if (LOCK_DEBUG && ++tick % 10 == 0) {
                         StringBuilder sb = new StringBuilder("[fiber-workers] " + WORKERS.size() + " threads\n");
                         for (Thread wt : WORKERS) {
                             sb.append("  ").append(wt).append(' ').append(wt.getState()).append('\n');
@@ -933,6 +973,24 @@ public final class TaskMachine {
         return com.mezze.datastructures.seq.MezzeSeq.fromArray(out);
     }
 
+    /** One ready fiber, or none: for a scheduler that runs on several threads. Taking one at a
+     *  time from the shared ready set (Go's and tokio's global queue) means no thread ever holds
+     *  fibers it is not about to run, so one that runs long without yielding delays nobody else. */
+    @TruffleBoundary
+    public Object takeOne() {
+        Boundary b = scheduling("take_one");
+        lock(b);
+        try {
+            drainInbox(b);
+            wakeParked(b, HandlerChainRegistry.state());
+            Task t = b.ready.pollFirst();
+            if (t == null) return MezzeVariant.none();
+            if (!t.held) { t.held = true; b.held++; }
+            if (!b.ready.isEmpty() && !b.idlers.isEmpty()) wakeOne(b);   // more is ready: another scheduler thread may take it
+            return MezzeVariant.some(t);
+        } finally { unlock(b); }
+    }
+
     /**
      * Run {@code t} until it parks or ends, on a carrier, and report how it stopped. A fiber that is
      * already running is `Busy`; one that is parked and not yet woken, ended, or failed is reported
@@ -1035,7 +1093,7 @@ public final class TaskMachine {
         ArrayDeque<Task> mine = LOOP_QUEUE.get();      // what this loop took and has not run: back to the others
         if (mine != null && !mine.isEmpty()) {
             lock(b);
-            try { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } }
+            try { synchronized (mine) { for (Task q; (q = mine.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } b.ready.addLast(q); } } }
             finally { unlock(b); }
         }
         TaskMachine m = t.machine;
@@ -1071,7 +1129,9 @@ public final class TaskMachine {
         ArrayDeque<Task> queue = new ArrayDeque<>();
         ArrayDeque<Task> prevQueue = LOOP_QUEUE.get();
         LOOP_QUEUE.set(queue);
-        try { return fifoLoopRun(b, anchor, queue); } finally { LOOP_QUEUE.set(prevQueue); }
+        b.loopQueues.add(queue);
+        try { return fifoLoopRun(b, anchor, queue); }
+        finally { b.loopQueues.remove(queue); LOOP_QUEUE.set(prevQueue); }
     }
 
     private Object fifoLoopRun(Boundary b, boolean anchor, ArrayDeque<Task> queue) {
@@ -1082,12 +1142,19 @@ public final class TaskMachine {
                 drainInbox(b);
                 wakeParked(b, HandlerChainRegistry.state());
                 Task r;
-                while ((r = b.ready.pollFirst()) != null) {
-                    if (!r.held) { r.held = true; b.held++; }
-                    queue.addLast(r);
+                int took = 0;
+                synchronized (queue) {
+                    while ((r = b.ready.pollFirst()) != null) {
+                        if (!r.held) { r.held = true; b.held++; }
+                        queue.addLast(r);
+                        took++;
+                    }
+                    if (queue.isEmpty()) stealInto(b, queue);
+                    else if (took > 1 && !b.idlers.isEmpty()) wakeOne(b);   // more here than this thread runs next: one idle loop may steal
                 }
             } finally { unlock(b); }
-            Task t = queue.pollFirst();
+            Task t;
+            synchronized (queue) { t = queue.pollFirst(); }
             if (LOCK_DEBUG && (++spins % 100_000) == 0) {
                 System.err.println("[fiber-fifo] " + Thread.currentThread() + " turn " + spins + ": next=" + (t == null ? "none" : t + " id=" + t.id + " state=" + t.state + " inStep=" + t.inStep + " requeue=" + t.requeue)
                     + " | live=" + b.live + " held=" + b.held + " running=" + b.running + " ready=" + b.ready.size() + " parked=" + b.parked.size()
@@ -1106,7 +1173,12 @@ public final class TaskMachine {
                     lock(b);
                     try { if (b.surplus > 0) { b.surplus--; retire = true; } } finally { unlock(b); }
                     if (retire) {
-                        for (Task q; (q = queue.pollFirst()) != null; ) { lock(b); try { if (q.held) { q.held = false; b.held--; } if (q.state == RUNNABLE && !b.ready.contains(q)) b.ready.addLast(q); } finally { unlock(b); } }
+                        lock(b);
+                        try {
+                            synchronized (queue) {
+                                for (Task q; (q = queue.pollFirst()) != null; ) { if (q.held) { q.held = false; b.held--; } if (q.state == RUNNABLE && !b.ready.contains(q)) b.ready.addLast(q); }
+                            }
+                        } finally { unlock(b); }
                         wakeOne(b);
                         return MezzeRecord.empty();
                     }
@@ -1153,7 +1225,9 @@ public final class TaskMachine {
                 if (!b.ready.isEmpty()) return false;
                 boolean bodyEnded = b.body.state == DONE || b.body.state == FAILED;
                 if (b.held > 0) {
-                    // another scheduler thread holds fibers it has taken and will step: nothing to decide here
+                    // another scheduler thread holds fibers it has taken and will step: nothing to decide here,
+                    // unless this is a native loop and one of those fibers waits in another loop's queue
+                    if (IN_NATIVE_LOOP.get() == b && stealable(b)) return false;
                 } else if (b.running == 0 && b.parked.isEmpty()) {
                     if (b.live == 0) return true;
                     throw new MezzeGuestException("the scheduler dropped " + b.live + " fiber(s): "
@@ -1485,18 +1559,22 @@ public final class TaskMachine {
             } finally { unlock(b); }
             // The event may have landed between the pre-check and the registration (a foreign thread
             // settling the promise, a signal on the queue): nobody will signal again, so look once more.
-            int nowReady = readyIndex(request);
-            if (nowReady >= 0) {
-                lock(b);
-                try {
-                    if (t.state == PARKED) {               // not woken by another thread meanwhile
+            // UNDER THE LOCK and only while still parked: once registered, a scheduler thread may be
+            // re-checking this same wait (tryWake), and a check can TAKE what it tests for (`recv`
+            // takes the item into its slot, `try_lock` the lock). Two checks at once took two items
+            // and the slot kept one: the other was lost and a later `recv` waited for ever.
+            lock(b);
+            try {
+                if (t.state == PARKED) {                   // not woken by another thread meanwhile
+                    int nowReady = readyIndex(request);
+                    if (nowReady >= 0) {
                         removeParked(b, t);
                         t.state = RUNNING;
                         t.parkedOn = null;
                         return parkReady(nowReady);
                     }
-                } finally { unlock(b); }
-            }
+                }
+            } finally { unlock(b); }
         }
         if (b.userland) {
             // A fiber that cannot suspend (a pinned native between the park and its boundary) keeps
@@ -2237,18 +2315,15 @@ public final class TaskMachine {
             return null;
         }
         lock(b);
-        try { t.state = PARKED; addParked(b, t, request); } finally { unlock(b); }
-        int nowReady = readyIndex(request);
-        if (nowReady >= 0) {
-            lock(b);
-            try {
-                if (t.state == PARKED) {                   // not woken by another thread meanwhile
-                    removeParked(b, t);
-                    t.state = RUNNING;
-                    return parkReady(nowReady);
-                }
-            } finally { unlock(b); }
-        }
+        try {
+            t.state = PARKED; addParked(b, t, request);
+            int nowReady = readyIndex(request);            // the registration race, under the lock as in park()
+            if (nowReady >= 0) {
+                removeParked(b, t);
+                t.state = RUNNING;
+                return parkReady(nowReady);
+            }
+        } finally { unlock(b); }
         return null;
     }
 
