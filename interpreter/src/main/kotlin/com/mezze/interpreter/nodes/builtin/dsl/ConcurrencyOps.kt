@@ -119,6 +119,18 @@ object ConcurrencyOps {
         listOf(Param("token", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.cancellationTokenThrowIfCancelledT(a.obj(0)) }
 
+    // OptimisticSTM's per-transaction bracket (2026-12-22): every `atomically` ran all three on the record ABI —
+    // a record built per call behind a boundary (stmcore census: 1 each per transaction).
+    private val STM_BEGIN_TRANSACTION = NativeOp("__native_stm_begin_transaction",
+        listOf(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.stmBeginTransactionT() }
+    private val STM_COMMIT_TRANSACTION = NativeOp("__native_stm_commit_transaction",
+        listOf(), SlotKind.OBJECT,
+    ) { _ -> ConcurrencyNatives.stmCommitTransactionT() }
+    private val STM_CHECK_AND_CLEAR_RETRY_FLAG = NativeOp("__native_stm_check_and_clear_retry_flag",
+        listOf(), SlotKind.BOOLEAN,
+    ) { _ -> ConcurrencyNatives.stmCheckAndClearRetryFlagT() }
+
     private val SCOPE_IS_CANCELLED = NativeOp("__native_async_scope_is_cancelled",
         listOf(Param("sc", SlotKind.OBJECT)), SlotKind.BOOLEAN,
     ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.scopeIsCancelledT(a.obj(0)) }
@@ -248,6 +260,9 @@ object ConcurrencyOps {
         TypedNativeHandlers.registerOO("__native_tvar_new", ConcurrencyNatives::tvarNewT)
         TypedNativeHandlers.registerOO("__native_tvar_deref", ConcurrencyNatives::tvarDerefT)
         TypedNativeHandlers.registerOO("__native_stm_read", ConcurrencyNatives::stmReadT)
+        TypedNativeHandlers.registerZ("__native_stm_begin_transaction", ConcurrencyNatives::stmBeginTransactionT)
+        TypedNativeHandlers.registerZ("__native_stm_commit_transaction", ConcurrencyNatives::stmCommitTransactionT)
+        TypedNativeHandlers.registerZ("__native_stm_check_and_clear_retry_flag", ConcurrencyNatives::stmCheckAndClearRetryFlagT)
         TypedNativeHandlers.registerOOO("__native_stm_write", ConcurrencyNatives::stmWriteT)
         TypedNativeHandlers.registerOO("__native_atom_new", ConcurrencyNatives::atomNewT)
         TypedNativeHandlers.registerOO("__native_atom_deref", ConcurrencyNatives::atomDerefT)

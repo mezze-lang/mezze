@@ -272,6 +272,12 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmBeginTransaction(MezzeRecord args) {
+        return stmBeginTransactionT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): every `atomically` runs it as OptimisticSTM's scope hook. */
+    @TruffleBoundary
+    public static MezzeRecord stmBeginTransactionT() {
         int depth = stm().depth;
         if (depth == 0) {
             // CLEAR the slot, do not allocate (2026-12-22): a transaction is made lazily by the first read or write
@@ -295,6 +301,12 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmCommitTransaction(MezzeRecord args) {
+        return stmCommitTransactionT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): OptimisticSTM's finalize hook, once per `atomically`. */
+    @TruffleBoundary
+    public static MezzeRecord stmCommitTransactionT() {
         int depth = stm().depth;
         if (depth <= 0) {
             // No transaction to commit - shouldn't happen with proper pairing
@@ -2375,6 +2387,12 @@ public final class ConcurrencyNatives {
     /** Read & clear the retry flag — called by stdlib atomically. */
     @TruffleBoundary
     public static boolean stmCheckAndClearRetryFlag(MezzeRecord args) {
+        return stmCheckAndClearRetryFlagT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): stdlib `atomically` asks it once per transaction. */
+    @TruffleBoundary
+    public static Boolean stmCheckAndClearRetryFlagT() {
         boolean v = stm().retryPending;
         if (v) stm().retryPending = false;
         return v;
