@@ -490,3 +490,4 @@ SeqGet	seq::get on a range built once, Option passed to a helper (CallNativeScal
 MakeLambda	local closure only ever called directly — NOT BUILT since 2026-12-21 (was 4 933) — kernel total, control 422	638	2e7	1	mechsurface:2	2026-12-21
 MakeLambda	local closure never used — NOT BUILT since 2026-12-21 (was 4 444) — kernel total	635	2e7	1	mechsurface:9	2026-12-21
 CallDirect	same loop calling a TOP-LEVEL function — kernel total, control 422	428	2e7	1	mechsurface:8	2026-12-21
+SeqGet	seq::get on a range built once, Option passed to a helper — TYPED OLO, handler @TruffleBoundary (2026-12-22; was 13 743 on CallNativeScalar) — kernel total, control 429	10196	2e7	1	mechsurface:7	2026-12-22

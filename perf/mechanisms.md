@@ -240,6 +240,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `SeqBuilderToSeq` | — | | | emitted, no number |
 | `SeqDrop` | — | | | emitted, no number |
 | `SeqGet` | seq::get on a range built once, Option passed to a helper (CallNativeScalar) — kernel total, control 419; the TYPED OLO route measured 6x SLOWER (80 740) and was reverted | 13 306 |  | mechsurface:7 |
+| `SeqGet` | seq::get on a range built once, Option passed to a helper — TYPED OLO, handler @TruffleBoundary (2026-12-22; was 13 743 on CallNativeScalar) — kernel total, control 429 | 10 196 |  | mechsurface:7 |
 | `SeqGetAt` | — | | | emitted, no number |
 | `SeqGetFromEnd` | — | | | emitted, no number |
 | `SeqSize` | — | | | emitted, no number |

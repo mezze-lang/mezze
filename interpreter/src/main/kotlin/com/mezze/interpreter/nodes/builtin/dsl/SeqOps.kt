@@ -103,6 +103,22 @@ object SeqOps {
         SlotKind.OBJECT, pure = true,
     ) { a -> SeqNatives.get(seq(a, 0), idx(a, 1, "i")) }
 
+    /**
+     * TYPED (Object, long) -> Object, the handler BEHIND A BOUNDARY (2026-12-22). `seq::get` whose Option is
+     * not matched right at the call went through CallNativeScalar — a boundary plus a variadic Object[], a
+     * boxed index and a PositionalArgs per call. This keeps the boundary (the seq storage dispatch stays out of
+     * the caller's compilation) and drops the rest: `mechsurface` k7 13 743 -> 10 196 ps, k4 16 344 -> 13 030.
+     * WITHOUT the boundary the same shape measured 6x SLOWER (k7 80 740) — the storage dispatch inlined into
+     * the loop — so the annotation is the point.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    @JvmStatic
+    fun getT(xs: Any, i: Long): Any = SeqNatives.get(NativeHelpers.asSeq(xs, "xs"), i)
+
+    init {
+        TypedNativeHandlers.registerOLO("__native_seq_get", ::getT)
+    }
+
     private val GET_UNCHECKED = NativeOp("__native_seq_get_unchecked",
         listOf(Param("xs", SlotKind.OBJECT), Param("i", SlotKind.LONG)),
         SlotKind.OBJECT, pure = true,
