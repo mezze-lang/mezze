@@ -37,6 +37,12 @@ class DerivedArbitraryAnywhereTest {
     }
 
     private fun check(main: String): TypeCheckResult {
+        // The native declarations must be visible to the LOWERING, which runs here, before this test touches the
+        // interpreter: with neither NativeBootstrap's hook nor the baked table on this classpath, NativeSignatures
+        // is empty and `sample::choose` lowers `__native_seeded_random_int` on the record ABI — which a DSL-declared
+        // native has no handler for ("BDSL rejected IR … no-handler"). Run alone, this class failed; in the full
+        // suite an earlier test had already loaded MezzeLanguage.
+        com.mezze.interpreter.nodes.builtin.dsl.NativeBootstrap.install()
         ModuleResolver.clearCache()
         TypeChecker.clearCache()
         ModuleTypeChecker.clearCache()
