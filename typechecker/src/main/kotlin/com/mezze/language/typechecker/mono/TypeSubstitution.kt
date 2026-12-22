@@ -656,10 +656,16 @@ object LambdaSubstitution {
         if (argRecord !is com.mezze.language.typedast.TypedRecord) {
             return originalCall.copy(function = lambda, arg = argRecord)
         }
-        // Build fieldName → value substitution.
+        // Build fieldName → value substitution. Substitution evaluates an argument once per use of its
+        // param — never, for a param the body ignores — so it is sound only for arguments whose
+        // evaluation cannot be observed. An effectful one (`r = await { p }`, `r = println { … }`)
+        // must run exactly once whatever the lambda does with it: keep the plain call. Dropping it
+        // was the `fold_concurrent_ordered` bug — a `step` that ignored `r` never awaited the task.
         val fieldValues = HashMap<String, TypedExpr>(lambda.params.size)
         for (entry in argRecord.entries) {
-            if (entry !is com.mezze.language.typedast.TypedRecordEntry.Field) continue
+            if (entry !is com.mezze.language.typedast.TypedRecordEntry.Field || !isPureArgument(entry.value)) {
+                return originalCall.copy(function = lambda, arg = argRecord)
+            }
             fieldValues[entry.name] = entry.value
         }
         // If any param is missing a matching field, bail — safer than
@@ -689,6 +695,30 @@ object LambdaSubstitution {
         // Illegal frame value at runtime.
         return substituteParamRefs(lambda.body, fieldValues)
     }
+
+    /** True when evaluating [e] has no observable effect, so substituting it zero or several times is
+     *  the same as evaluating it once: variables, literals, field reads and record literals of such,
+     *  and calls of a NAMED function whose type carries no effect (a closed, empty row) — the
+     *  `__native_seq_get_unchecked { xs, i }` a folder's arguments are made of. Anything else is
+     *  treated as effectful. */
+    private fun isPureArgument(e: TypedExpr): Boolean = when (e) {
+        is TypedVar, is com.mezze.language.typedast.TypedIntLit, is com.mezze.language.typedast.TypedNatLit,
+        is com.mezze.language.typedast.TypedFloatLit, is com.mezze.language.typedast.TypedFracLit,
+        is com.mezze.language.typedast.TypedBoolLit, is com.mezze.language.typedast.TypedCharLit,
+        is com.mezze.language.typedast.TypedStringLit -> true
+        is com.mezze.language.typedast.TypedFieldAccess -> isPureArgument(e.record)
+        is com.mezze.language.typedast.TypedRecord -> e.entries.all {
+            it is com.mezze.language.typedast.TypedRecordEntry.Field && isPureArgument(it.value)
+        }
+        is TypedCall -> {
+            val ft = e.function.type as? MezzeType.FunctionType
+            e.function is TypedVar && ft != null && isPureRow(ft.effects) && isPureArgument(e.arg)
+        }
+        else -> false
+    }
+
+    private fun isPureRow(row: MezzeType.EffectRow?): Boolean =
+        row == null || (row.effects.isEmpty() && row.effectInstances.isEmpty() && row.rowVar == null)
 
     /** Walk `expr` and replace every `TypedVar(Param|Local, name = n)`
      *  with `fieldValues[n]` when a mapping exists. Doesn't descend into
