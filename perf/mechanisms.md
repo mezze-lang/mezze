@@ -125,6 +125,7 @@ carried through a loop phi costs 3 994 — both `MakeSingleFieldRecord`.
 | `PushHandlerChainSimple` | install and pop, invalidation skipped (UNSOUND probe) | 12 007 |  | effectsurface:5 |
 | `PushHandlerChainSimple` | install and pop, no parameters | 21 264 |  | effectsurface:11 |
 | `PushHandlerChainSimple` | install and pop, NO boundary (probe, 4.6x WORSE) | 100 146 |  | effectsurface:5 |
+| `PushHandlerChainSimple` | install AND pop per iter — suspended-result check now inline, only a suspension crosses a boundary (2026-12-22; was 12 484 / 12 460) — kernel total, control 420 | 10 641 |  | effectsurface:5 |
 | `UnwrapAbortValue` | abort per iter; RAW k6 — read as k6-k5 = 75 806 ps, the largest here | 97 642 |  | effectsurface:6 |
 
 ## Suspension and continuations (0 of 5 numbered)

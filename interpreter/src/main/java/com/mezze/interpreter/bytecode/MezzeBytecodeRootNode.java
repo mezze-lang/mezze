@@ -7455,12 +7455,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
     @Operation
     public static final class AutoForceIfSuspended {
-        @TruffleBoundary
+        /**
+         * The type test is OUTSIDE the boundary (2026-12-22): this runs on the result of every handled body, and
+         * the result is almost never a suspension, but the whole method was a {@code @TruffleBoundary} — a third
+         * out-of-line call per handler install beside the push and the pop (JFR, `effectsurface` k5, a handler
+         * installed per iteration: ~12% of samples). Only a real suspension takes the boundary now.
+         */
         @Specialization
         public static Object doForce(Object value) {
             if (!(value instanceof com.mezze.interpreter.values.MezzeSuspend s)) {
                 return value;
             }
+            return forceSuspended(s);
+        }
+
+        @TruffleBoundary
+        private static Object forceSuspended(com.mezze.interpreter.values.MezzeSuspend s) {
+            Object value = s;
             if (s.isPathE()) {
                 // Path E full-body continuation. Only force if the current
                 // thread's live chain can discharge at least one of the

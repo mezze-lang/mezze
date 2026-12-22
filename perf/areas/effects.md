@@ -318,3 +318,17 @@ own, so the probes miss. All reads now go through `state()`: a one-entry cache o
 asking thread and its state (an immutable pair, so a thread can only ever get its own).
 Install per iteration 22 790 -> 14 439 ps; abort per iteration 99 049 -> 87 305 as a side
 effect. Op with one install and the control unchanged.
+
+## The suspended-result check after a handled body is inline — 2026-12-22
+
+JFR on `effectsurface` k5 (a handler installed per iteration, 12.5 ns): `state()` 28%,
+`invalidateAssumptions` 28%, and `AutoForceIfSuspended` ~12% — a `@TruffleBoundary` around an
+`instanceof MezzeSuspend` test on the result of EVERY handled body, a third out-of-line call per
+install beside the push and the pop. The test is now outside the boundary; only a real suspension
+calls `forceSuspended`. k5 12 484 / 12 460 -> **10 931 / 10 641**, `itereffect` k4 (install per
+element) 12 663 -> 11 509; control and install-once (k1, k3) unchanged.
+
+Probed and NOT the cost: skipping `HANDLER_CHAIN_STABLE.invalidate()` (`MEZZE_SKIP_CHAIN_ASSUMPTION=1`)
+moves k5 only 12 546 -> 11 973. The `state()` / `invalidateAssumptions` share is most likely the
+push and pop boundary entries themselves (samples land on the first inlined frame); a push without
+its boundary measured 4.6x worse (2026-12-11), so those two stay.

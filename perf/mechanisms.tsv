@@ -495,3 +495,4 @@ SeqSlice	one-element seq::slice of a prebuilt range, element 0 read — TYPED OL
 SeqPush	seq::push onto a 3-element base, last element read — CallNativeScalar (typed+boundaried measured 19 155, noise: the copy dominates) — kernel total	19797	1e7	1	mechsurface:10	2026-12-22
 SeqConcat	[i] concatenated after a 3-element base, element 3 read — CallNativeScalar (typed+boundaried measured 26 659, noise) — kernel total	28321	1e7	1	mechsurface:12	2026-12-22
 MakeSeqWithSpread	[...base, i] over a 3-element base, last element read — sized once, long[] for Ints (2026-12-22; was 39 162: ArrayList + boxed get + toArray + re-scan) — kernel total, control 473	18637	1e7	1	mechsurface:6	2026-12-22
+PushHandlerChainSimple	install AND pop per iter — suspended-result check now inline, only a suspension crosses a boundary (2026-12-22; was 12 484 / 12 460) — kernel total, control 420	10641	1e8	1	effectsurface:5	2026-12-22
