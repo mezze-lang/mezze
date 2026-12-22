@@ -1116,3 +1116,9 @@ tagged in (set by the eval sites, `onForeign` and `inInnerContext`); a message u
 missing or CLOSED context falls back to the lookup. Pass 3, x2: read **82-96 -> 70**, invoke **127-131 -> 105-111**,
 `arr[i]` **68-70 -> 56-57**, `.int` alone 4 = 4. Since the morning: read 121 -> 70, invoke 166 -> 108, array 90 -> 57.
 
+
+*Priced and NOT kept (same day):* `readMemberOn` through the DISPATCHED uncached library
+(`InteropLibrary.getUncached()`, as `readArrayOn` / `invokeMemberOn` use) instead of `getUncached(recv)` — read
+68 / 73 -> 72 / 76, array control 56 / 57 -> 56 / 54: no gain, reverted. The class-keyed lookup in the profile is
+Truffle's own dispatch for the cross-context proxy either way. What is left of a ~70 ns inner-context read is
+the cross-context message itself.
