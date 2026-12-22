@@ -1387,6 +1387,18 @@ public final class AsyncNatives {
         return MezzeRecord.empty();
     }
 
+    // Typed forms (ConcurrencyOps, 2026-12-22): the record path built a MezzeRecord per call for one read —
+    // bench/cases/asynccancel k6, scope_is_cancelled every iteration, 6 356 ps against 1 922 for a typed token read.
+    @TruffleBoundary public static boolean scopeIsCancelledT(Object sc) { return asScope(sc).isCancelled(); }
+    @TruffleBoundary public static Object scopeGetTokenT(Object sc) { return asScope(sc).token(); }
+
+    /** As getScope, for a value already in hand: the Scope newtype's payload. */
+    private static MezzeScope asScope(Object val) {
+        if (val instanceof MezzeVariant v) val = v.getPayloadValue();
+        if (val instanceof MezzeScope s) return s;
+        throw new NativeTypeMismatchException("Expected Scope for 'sc'");
+    }
+
     @TruffleBoundary
     public static boolean scopeIsCancelled(MezzeRecord args) {
         return getScope(args, "sc").isCancelled();

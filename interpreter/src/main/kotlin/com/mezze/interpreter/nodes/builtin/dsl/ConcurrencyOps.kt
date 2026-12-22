@@ -119,6 +119,13 @@ object ConcurrencyOps {
         listOf(Param("token", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.cancellationTokenThrowIfCancelledT(a.obj(0)) }
 
+    private val SCOPE_IS_CANCELLED = NativeOp("__native_async_scope_is_cancelled",
+        listOf(Param("sc", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.scopeIsCancelledT(a.obj(0)) }
+    private val SCOPE_GET_TOKEN = NativeOp("__native_async_scope_get_token",
+        listOf(Param("sc", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.scopeGetTokenT(a.obj(0)) }
+
     private val LATCH_NEW = NativeOp("__native_latch_new",
         listOf(Param("count", SlotKind.LONG)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.latchNewT(a.long(0)) }
@@ -233,6 +240,8 @@ object ConcurrencyOps {
         TypedNativeHandlers.registerOB("__native_cancellation_token_is_cancelled", ConcurrencyNatives::cancellationTokenIsCancelledT)
         TypedNativeHandlers.registerOO("__native_cancellation_token_get_reason", ConcurrencyNatives::cancellationTokenGetReasonT)
         TypedNativeHandlers.registerOO("__native_cancellation_token_throw_if_cancelled", ConcurrencyNatives::cancellationTokenThrowIfCancelledT)
+        TypedNativeHandlers.registerOB("__native_async_scope_is_cancelled", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::scopeIsCancelledT)
+        TypedNativeHandlers.registerOO("__native_async_scope_get_token", com.mezze.interpreter.nodes.builtin.effects.AsyncNatives::scopeGetTokenT)
         TypedNativeHandlers.registerLO("__native_latch_new", ConcurrencyNatives::latchNewT)
         TypedNativeHandlers.registerOO("__native_latch_count_down", ConcurrencyNatives::latchCountDownT)
         TypedNativeHandlers.registerOL("__native_latch_get_count", ConcurrencyNatives::latchGetCountT)

@@ -4,7 +4,7 @@
 
 # async
 
-`std::effects::async` · 78 operations · 29 with a bench row · 12 with a number
+`std::effects::async` · 78 operations · 32 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -59,12 +59,12 @@
 | `runq_len` | **UNMEASURED** | | | | |
 | `scope_cancel_all` | **UNMEASURED** | | | | |
 | `scope_eq` | **UNMEASURED** | | | | |
-| `scope_get_token` | **UNMEASURED** | | | | |
-| `scope_is_cancelled` | **UNMEASURED** | | | | |
+| `scope_get_token` | — | | | | called in asynccancel, no number |
+| `scope_is_cancelled` | — | | | | called in asynccancel, no number |
 | `scope_join_until` | **UNMEASURED** | | | | |
 | `scope_neq` | **UNMEASURED** | | | | |
 | `scope_spawn` | **UNMEASURED** | | | | |
-| `scoped` | **UNMEASURED** | | | | |
+| `scoped` | — | | | | called in asynccancel, no number |
 | `scoped_with` | **UNMEASURED** | | | | |
 | `select` | **UNMEASURED** | | | | |
 | `settle` | **UNMEASURED** | | | | |
@@ -87,11 +87,11 @@
 | `with_timeout` | 76 257 | 2000 | 38 | — | asyncops:24 |
 | `yield_now` | 556 974 | 2000 | 278 | — | asyncops:25 |
 
-## Unmeasured (49 of 78)
+## Unmeasured (46 of 78)
 
-`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_get_token`, `scope_is_cancelled`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
+`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
 
-## Rows that bind to no declared op (37)
+## Rows that bind to no declared op (40)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -122,6 +122,9 @@ real; the name needs a home.
 | `async::promise_neq_typed` | 587 | asyncops:7 |
 | `async::promise_of_typed` | 10 401 | asyncops:8 |
 | `async::run_direct` | 7 436 504 | asyncops:16 |
+| `async::scope_get_token_read_typed` | 5 258 | asynccancel:7 |
+| `async::scope_is_cancelled_in_loop` | 6 356 | asynccancel:6 |
+| `async::scope_is_cancelled_typed` | 1 724 | asynccancel:6 |
 | `async::scoped_empty` | 456 990 | asyncsurface:4 |
 | `async::scoped_one_task` | 5 994 338 | asyncsurface:5 |
 | `async::settled_result_typed` | 12 420 | asyncops:9 |

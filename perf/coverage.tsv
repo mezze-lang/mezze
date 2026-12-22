@@ -3875,3 +3875,5 @@ polyglot	js_array_index_inner_context_ctx_carried	57	1e7	1	polyglot_js:5	2026-12
 polyglot	js_call_inner_context	75	1e7	1	polyglot_js:7	2026-12-22
 async	scope_is_cancelled_in_loop	6356	2e7	1	asynccancel:6	2026-12-22
 # asynccancel k7 (scope_get_token + is_token_cancelled) could not run before the fix below: scope_get_token answered a record.
+async	scope_is_cancelled_typed	1724	2e7	1	asynccancel:6	2026-12-22
+async	scope_get_token_read_typed	5258	2e7	1	asynccancel:7	2026-12-22
