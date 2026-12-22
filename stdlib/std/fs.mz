@@ -1,6 +1,6 @@
 ## Pure "/"-separated path manipulation on Str; never touches the disk.
 ## Filesystem operations live in std::effects::filesystem.
-use std::str::{ split, join }
+use std::str::{ split, join, starts_with }
 use std::collections::seq
 use std::int
 
@@ -19,7 +19,8 @@ pub let file_name: { path: Str } -> Str = { path } -> do
     False -> ""
 
 
-## Get the parent directory of a path.
+## Get the parent directory of a path: "" for a bare relative name (it has none),
+## "/" for a top-level absolute one.
 pub let parent: { path: Str } -> Str = { path } -> do
   let parts = split { s = path, delimiter = "/" }
   let len = seq::size { xs = parts }
@@ -30,7 +31,7 @@ pub let parent: { path: Str } -> Str = { path } -> do
       match joined == "" is
         True -> "/"
         False -> joined
-    False -> "/"
+    False -> if starts_with { s = path, prefix = "/" } then "/" else ""
 
 
 ## Get the file extension, if any.
@@ -56,9 +57,5 @@ pub let components: { path: Str } -> [Str] = { path } ->
     p = { x } -> x != "",
   }
 
-## Return True iff path begins with "/".
-pub let is_absolute: { path: Str } -> Bool = { path } -> match seq::size { xs = split { s = path, delimiter = "/" } } is
-  0 -> False
-  _ -> match seq::get { xs = split { s = path, delimiter = "/" }, i = 0 } is
-    Some { val } -> val == ""
-    None -> False
+## Return True iff path begins with "/" ("" is not absolute).
+pub let is_absolute: { path: Str } -> Bool = { path } -> starts_with { s = path, prefix = "/" }
