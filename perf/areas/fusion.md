@@ -348,6 +348,13 @@ map-if 888 → 685, cond sum 965 → 926. (Narrowing first also accepted an inde
 `data` field of `LongSeqStorage`, `data[offset + index]`), and how `%` is emitted in a
 tree. The count-with-`if` predicate is still called per element.
 
+*Priced 2026-12-22 and NOT the cost:* reading the storage directly (the guard already proved
+long storage) instead of through `MezzeSeq.getLong`'s second type test — `collfold` k10 / k25 /
+k18 / k23 / k2, two runs each, A/B within noise in both directions (k10 636/639, 633/638; the
+range control k24 moved as much). The compiler already folds the second test. And the gap to
+Java is smaller than "range vs seq" says: Java's 411 includes the load the range kernel never
+does, so the read's real overhead is ~150 ps of the 233.
+
 **Two mechanisms priced and NOT built (2026-12-18):**
 
 - *"Inline the predicate instead of calling it."* The count with an `if` in its
