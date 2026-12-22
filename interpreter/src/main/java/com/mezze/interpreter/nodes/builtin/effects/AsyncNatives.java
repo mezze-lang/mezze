@@ -594,8 +594,25 @@ public final class AsyncNatives {
             return cancelled.get();
         }
 
+        // The scope's CancellationToken (2026-12-22). `scope_get_token` was typed to answer a CancellationToken and
+        // answered a record `{ _scope_ref }` instead, so every token operation on it failed ("Expected
+        // CancellationToken, got: MezzeRecord"). One token per scope, made on first ask: cancelling the scope
+        // cancels it (firing its callbacks), and cancelling it cancels the scope.
+        private com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token;
+
+        synchronized com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token() {
+            if (token == null) {
+                token = new com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken(null, this::cancelAll);
+                if (cancelled.get()) token.cancel("Scope cancelled");
+            }
+            return token;
+        }
+
         void cancelAll() {
             if (cancelled.compareAndSet(false, true)) {
+                com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken t;
+                synchronized (this) { t = token; }
+                if (t != null) t.cancel("Scope cancelled");
                 for (MezzePromise child : children) {
                     child.cancel();
                 }
@@ -1376,12 +1393,8 @@ public final class AsyncNatives {
     }
 
     @TruffleBoundary
-    public static MezzeRecord scopeGetToken(MezzeRecord args) {
-        MezzeScope scope = getScope(args, "sc");
-        return MezzeRecord.fromFields(
-            new String[]{"_scope_ref"},
-            new Object[]{scope}
-        );
+    public static Object scopeGetToken(MezzeRecord args) {
+        return getScope(args, "sc").token();
     }
 
     // ==================== OS Thread Operations ====================

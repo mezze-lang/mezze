@@ -8,6 +8,8 @@
 ##   3 is_token_cancelled     the same, as a Bool read
 ##   4 get_reason             None while live
 ##   5 token                  a fresh token every iteration
+##   6 scope_is_cancelled     inside `scoped`, the scope asked every iteration
+##   7 scope_get_token        the scope's token fetched (and read) every iteration
 use std::effects::async
 use std::effects::async::{ LoomAsync }
 use std::effects::log::{ println, Console }
@@ -59,6 +61,16 @@ let k_token = { n } -> perform LoomAsync in do
     go { i = i - 1, acc = acc + (if async::is_token_cancelled { token = t } then 0 else i) }
   go { i = n, acc = 0 }
 
+let k_scope_is: { n: Int } -> Int <*> = { n } -> perform LoomAsync in async::scoped { f = { sc } -> do
+  let go = { i, acc } -> if i <= 0 then acc else
+    go { i = i - 1, acc = acc + (if async::scope_is_cancelled { sc = sc } then 0 else i) }
+  go { i = n, acc = 0 } }
+
+let k_scope_token: { n: Int } -> Int <*> = { n } -> perform LoomAsync in async::scoped { f = { sc } -> do
+  let go = { i, acc } -> if i <= 0 then acc else
+    go { i = i - 1, acc = acc + (if async::is_token_cancelled { token = async::scope_get_token { sc = sc } } then 0 else i) }
+  go { i = n, acc = 0 } }
+
 let report = { name, n, r } ->
   println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
 
@@ -78,4 +90,6 @@ pub let main = {} -> perform Console in perform SystemArgs in do
   else if k == 2 then run { name = "2 check_cancelled  ", n = n, f = {} -> k_check { n = n } }
   else if k == 3 then run { name = "3 is_token_cancel  ", n = n, f = {} -> k_is { n = n } }
   else if k == 4 then run { name = "4 get_reason       ", n = n, f = {} -> k_reason { n = n } }
+  else if k == 6 then run { name = "6 scope_is_cancelled", n = n, f = {} -> k_scope_is { n = n } }
+  else if k == 7 then run { name = "7 scope_get_token  ", n = n, f = {} -> k_scope_token { n = n } }
   else run { name = "5 token            ", n = n, f = {} -> k_token { n = n } }

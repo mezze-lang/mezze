@@ -109,4 +109,40 @@ class MissingConcurrencyNativesTest {
             deref_agent {agent = seen}
         """))
     }
+
+    // scope_get_token answered a record `{ _scope_ref }` typed as a CancellationToken, so every token op on it
+    // failed ("Expected CancellationToken, got: MezzeRecord"). Found 2026-12-22 by bench/cases/asynccancel k7.
+    @Test
+    fun `a scope's token reads the scope's cancellation`() {
+        val r = eval("""
+            use std::effects::async::{ scoped, scope_get_token, scope_cancel_all, is_token_cancelled }
+            use std::effects::async::{ Async, LoomAsync }
+
+            perform LoomAsync in scoped {f = {sc} -> do
+              let t = scope_get_token {sc = sc}
+              let before = is_token_cancelled {token = t}
+              scope_cancel_all {sc = sc}
+              let after = is_token_cancelled {token = t}
+              let again = is_token_cancelled {token = scope_get_token {sc = sc}}
+              {before = before, after = after, again = again}}
+        """) as MezzeRecord
+        assertEquals(false, r.getField("before"))
+        assertEquals(true, r.getField("after"))
+        assertEquals(true, r.getField("again"))
+    }
+
+    @Test
+    fun `cancelling a scope's token cancels the scope`() {
+        val r = eval("""
+            use std::effects::async::{ scoped, scope_get_token, scope_is_cancelled, cancel_token }
+            use std::effects::async::{ Async, LoomAsync }
+
+            perform LoomAsync in scoped {f = {sc} -> do
+              let before = scope_is_cancelled {sc = sc}
+              cancel_token {token = scope_get_token {sc = sc}, reason = "stop"}
+              {before = before, after = scope_is_cancelled {sc = sc}}}
+        """) as MezzeRecord
+        assertEquals(false, r.getField("before"))
+        assertEquals(true, r.getField("after"))
+    }
 }

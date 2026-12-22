@@ -1381,11 +1381,19 @@ public final class ConcurrencyNatives {
         private final MezzeCancellationToken parent;
 
         public MezzeCancellationToken() {
-            this.parent = null;
+            this(null, null);
         }
 
         public MezzeCancellationToken(MezzeCancellationToken parent) {
+            this(parent, null);
+        }
+
+        /** Runs once when THIS token is cancelled — a scope's token cancels its scope. */
+        private final Runnable onOwnCancel;
+
+        public MezzeCancellationToken(MezzeCancellationToken parent, Runnable onOwnCancel) {
             this.parent = parent;
+            this.onOwnCancel = onOwnCancel;
         }
 
         // `on_cancel` registrations (2026-12-22). A registration on a token is ALSO entered in every ancestor's
@@ -1398,6 +1406,7 @@ public final class ConcurrencyNatives {
                 for (Runnable cb : callbacks.values()) {
                     try { cb.run(); } catch (Throwable ignored) { /* one failing callback must not stop the rest */ }
                 }
+                if (onOwnCancel != null) onOwnCancel.run();
             }
         }
 
