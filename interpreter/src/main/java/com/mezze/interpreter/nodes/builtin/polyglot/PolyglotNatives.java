@@ -1194,9 +1194,35 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object readMemberGeneric(Object fObj, Object nameObj) {
+        if (fObj instanceof MezzeForeign f && nameObj instanceof String name) {
+            return onForeign(f, g -> readMemberOn(g, name));
+        }
         MezzeRecord args = MezzeRecord.fromFields(
                 new String[]{"val", "name"}, new Object[]{fObj, nameObj});
         return inInnerContext(args, null, () -> readMember(args));
+    }
+
+    /**
+     * {@link #inInnerContext} for a caller that already holds the foreign — no argument record (2026-12-22).
+     * Every member read / invoke on an INNER-context foreign (js: one context per Mezze thread) takes the
+     * generic path by design (see InlineForeignReadMember), and that path built a MezzeRecord per call just to
+     * hand two values to {@code inInnerContext}, then looked them up again by name: JFR on
+     * `bench/cases/polyglot_js` row 3 put `MezzeRecord.fromFields`' shape lookup and the field reads beside the
+     * interop dispatch itself. Same semantics: an errored foreign answers itself; a tagged one is messaged
+     * with its context entered and its result re-tagged.
+     */
+    private static Object onForeign(MezzeForeign f, java.util.function.Function<MezzeForeign, MezzeForeign> op) {
+        if (f.isErrored()) return f;
+        Long cid = f.getInnerContextId();
+        if (cid == null) return op.apply(f);
+        com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
+        if (ctx == null) return op.apply(f);
+        Object prev = ctx.enter(null);
+        try {
+            return op.apply(f).withInnerContext(cid);
+        } finally {
+            ctx.leave(null, prev);
+        }
     }
 
     /**
@@ -1380,6 +1406,9 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object invokeMemberGeneric(Object fObj, Object nameObj, Object argsObj) {
+        if (fObj instanceof MezzeForeign f && nameObj instanceof String name) {
+            return onForeign(f, g -> invokeMemberOn(g, name, argsObj));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(
                 new String[]{"val", "name", "args"}, new Object[]{fObj, nameObj, argsObj});
         return inInnerContext(rec, null, () -> invokeMember(rec));

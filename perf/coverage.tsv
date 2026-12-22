@@ -3863,3 +3863,7 @@ async	check_cancelled_typed	1913	2e7	1	asynccancel:2	2026-12-22
 async	is_token_cancelled_typed	1895	2e7	1	asynccancel:3	2026-12-22
 async	get_reason_typed	2323	2e7	1	asynccancel:4	2026-12-22
 async	token_new_typed	6617	2e7	1	asynccancel:5	2026-12-22
+polyglot	js_read_inner_context	83	1e7	1	polyglot_js:3	2026-12-22
+polyglot	js_invoke_inner_context	125	1e7	1	polyglot_js:4	2026-12-22
+polyglot	js_read_ambient_context_PROBE	3	1e7	1	polyglot_js:3	2026-12-22
+polyglot	js_invoke_ambient_context_PROBE	12	1e7	1	polyglot_js:4	2026-12-22
