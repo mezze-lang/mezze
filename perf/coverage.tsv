@@ -3897,3 +3897,5 @@ stm	atomically_one_read_hook_index	82910	2e6	1	stmcore:2	2026-12-23
 stm	atomically_incr_hook_index	95258	2e6	1	stmcore:3	2026-12-23
 stm	atomically_read_all_hook_index	144636	2e6	1	stmcore:4	2026-12-23
 stm	atomically_write_all_hook_index	154273	2e6	1	stmcore:5	2026-12-23
+random	random_int_seeded_hot_loop	2313	2e7	1	random_cost:2	2026-12-23
+random	random_float_seeded_hot_loop	3652	2e6	1	random_cost:4	2026-12-23
