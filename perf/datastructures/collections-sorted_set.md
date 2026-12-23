@@ -9,8 +9,8 @@
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 13 552 |  |  | — | dsmore:6 |
-| `all` | 8 441 | 20000 | 0 | — | sorted_setops:2 |
-| `any` | 4 197 | 20000 | 0 | — | sorted_setops:3 |
+| `all` | 1 349 | 20000 | 0 | — | sorted_setops:2 (fused through the chunked cursor, d2deb7275) |
+| `any` | 1 289 | 20000 | 0 | — | sorted_setops:3 (fused through the chunked cursor, d2deb7275) |
 | `collect_list` | 10 074 | 20000 | 0 | — | sorted_setops2:1 |
 | `collect_seq` | 8 303 | 20000 | 0 | — | sorted_setops2:2 |
 | `contains` | 12 334 |  |  | — | dsmore:5 |
@@ -21,7 +21,7 @@
 | `equals` | 8 538 | 20000 | 0 | — | sorted_setops:9 |
 | `filter` | 4 453 | 20000 | 0 | — | sorted_setops:10 |
 | `filter_map` | 26 336 | 20000 | 1 | — | sorted_setops2:3 |
-| `find` | 8 317 | 20000 | 0 | — | sorted_setops:14 |
+| `find` | 1 241 | 20000 | 0 | — | sorted_setops:14 (fused through the chunked cursor, d2deb7275) |
 | `fold` | 3 722 | 20000 | 0 | — | sorted_setops:12 |
 | `for_each` | 4 432 | 20000 | 0 | — | sorted_setops:13 |
 | `from_iter` | 11 039 | 20000 | 0 | — | sorted_setops2:4 |
@@ -36,7 +36,7 @@
 | `max_by` | 12 741 | 20000 | 0 | — | sorted_setops:22 |
 | `min` | 2 | 20000 | 0 | — | sorted_setops:27 (not converged) |
 | `min_by` | 11 837 | 20000 | 0 | — | sorted_setops:24 |
-| `none` | 4 088 | 20000 | 0 | — | sorted_setops:29 |
+| `none` | 1 309 | 20000 | 0 | — | sorted_setops:29 (fused through the chunked cursor, d2deb7275) |
 | `partition` | 25 223 | 20000 | 1 | — | sorted_setops2:5 |
 | `product` | 637 | 20000 | 0 | — | sorted_setops:26 |
 | `product_float` | 653 | 20000 | 0 | — | sorted_setops:27 |

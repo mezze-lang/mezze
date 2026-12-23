@@ -4071,3 +4071,16 @@ int	from_nat	7619	1200	20000	intops:5	2026-12-23
 int	pow	2695	1200	20000	intops:15	2026-12-23
 core	pow_int	2723	1200	20000	coreops:12	2026-12-23
 core	pow_nat	8329	1200	20000	coreops:13	2026-12-23
+deque	any	1358	1200	20000	dequeops:2 (fused through the chunked cursor, d2deb7275)	2026-12-23
+deque	all	1366	1200	20000	dequeops:1 (fused through the chunked cursor, d2deb7275)	2026-12-23
+deque	none	1403	1200	20000	dequeops:37 (fused through the chunked cursor, d2deb7275)	2026-12-23
+deque	find	1358	1200	20000	dequeops:15 (fused through the chunked cursor, d2deb7275)	2026-12-23
+deque	find_index	1494	1200	20000	dequeops:16 (fused through the chunked cursor, d2deb7275)	2026-12-23
+sorted_set	any	1289	1200	20000	sorted_setops:3 (fused through the chunked cursor, d2deb7275)	2026-12-23
+sorted_set	all	1349	1200	20000	sorted_setops:2 (fused through the chunked cursor, d2deb7275)	2026-12-23
+sorted_set	none	1309	1200	20000	sorted_setops:29 (fused through the chunked cursor, d2deb7275)	2026-12-23
+sorted_set	find	1241	1200	20000	sorted_setops:14 (fused through the chunked cursor, d2deb7275)	2026-12-23
+set	any	5223	1200	20000	setops:2 (fused through the chunked cursor, d2deb7275)	2026-12-23
+set	all	5525	1200	20000	setops:1 (fused through the chunked cursor, d2deb7275)	2026-12-23
+set	none	5002	1200	20000	setops:35 (fused through the chunked cursor, d2deb7275)	2026-12-23
+set	find	5657	1200	20000	setops:13 (fused through the chunked cursor, d2deb7275)	2026-12-23

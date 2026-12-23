@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 9 233 | 20000 | 0 | — | dequeops:1 |
-| `any` | 4 416 | 20000 | 0 | — | dequeops:2 |
+| `all` | 1 366 | 20000 | 0 | — | dequeops:1 (fused through the chunked cursor, d2deb7275) |
+| `any` | 1 358 | 20000 | 0 | — | dequeops:2 (fused through the chunked cursor, d2deb7275) |
 | `concat` | 704 | 20000 | 0 | — | dequeops:3 |
 | `contains` | 4 821 | 20000 | 0 | — | dequeops:4 |
 | `count` | 2 411 | 20000 | 0 | — | dequeops:5 |
@@ -22,8 +22,8 @@
 | `enqueue` | 318 | 20000 | 0 | — | dequeops:12 |
 | `equals` | 8 980 | 20000 | 0 | — | dequeops:13 |
 | `filter` | 2 601 | 20000 | 0 | — | dequeops:14 |
-| `find` | 8 944 | 20000 | 0 | — | dequeops:15 |
-| `find_index` | 8 869 | 20000 | 0 | — | dequeops:16 |
+| `find` | 1 358 | 20000 | 0 | — | dequeops:15 (fused through the chunked cursor, d2deb7275) |
+| `find_index` | 1 494 | 20000 | 0 | — | dequeops:16 (fused through the chunked cursor, d2deb7275) |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 489 | 20000 | 0 | — | dequeops:18 |
@@ -45,7 +45,7 @@
 | `max_by` | 17 612 | 20000 | 0 | — | dequeops:33 |
 | `min` | 7 026 | 20000 | 0 | — | dequeops:34 |
 | `min_by` | 16 339 | 20000 | 0 | — | dequeops:35 |
-| `none` | 4 439 | 20000 | 0 | — | dequeops:37 |
+| `none` | 1 403 | 20000 | 0 | — | dequeops:37 (fused through the chunked cursor, d2deb7275) |
 | `partition` | 13 021 | 20000 | 0 | — | dequeops2:2 |
 | `peek_back` | 2 | 20000 | 0 | — | dequeops:39 (not converged) |
 | `peek_front` | 6 744 |  |  | 15.7x | dequeabi:3 |

@@ -510,6 +510,21 @@ predicate that walks everything (n = 20 000, ps/elem, converged):
 seq and list are fused (RawSeq / RawList walk the storage in place). The others run the native, which calls the
 predicate through an indirect call per element with the element boxed. They are deliberately NOT promoted
 (`promoteOpaqueSource`): promotion is a `to_seq` copy, which would make a short-circuit exit O(n). `span` is the
-same shape everywhere, fused nowhere: 15 081 seq, 18 089 deque, 19 152 list. OPEN: a fused source that walks
-each collection's own storage (a BDSL loop per storage, as RawList is for list) — the follow-up the
-`promoteOpaqueSource` note already names.
+same shape everywhere, fused nowhere: 15 081 seq, 18 089 deque, 19 152 list. FIXED the same day, GENERALLY rather than per storage (d2deb7275): `SourceIR.RawCursor`, a fused source
+fed by a chunked cursor (CursorOpen / CursorHasNext / CursorNext). A boundary refill fills a 16..512-element
+buffer from the collection's iterator — in bulk where the iterator implements `ChunkFill` (set tries, sorted
+set, deque) — and the loop runs the inlined predicate over it; an early exit wastes at most one chunk. On for a
+BARE predicate sink over set / sorted_set / deque. ps/elem after (same launcher, native -> cursor):
+
+| sink | deque | sorted_set | set |
+|---|---|---|---|
+| any | 8 492 -> 1 358 | 8 386 -> 1 289 | 7 393 -> 5 223 |
+| all | 4 387 -> 1 366 | 3 971 -> 1 349 | 7 280 -> 5 525 |
+| none | 8 787 -> 1 403 | 4 027 -> 1 309 | 7 464 -> 5 002 |
+| find | 4 746 -> 1 358 | 8 298 -> 1 241 | 7 971 -> 5 657 |
+| find_index | 9 051 -> 1 494 | — | — |
+
+STILL OPEN: the long set pays a `Long.valueOf` per element (its trie stores raw longs) plus the trie walk —
+a `long[]` chunk the loop reads unboxed would take it to the sorted_set's ~1.3 ns. The cursor is also not yet
+used for stages over these collections (they keep the `to_seq` promotion), nor for map / sorted_map (two-arg
+predicates), nonemptylist (no CollectionKind) or iter. `span` is still unfused everywhere.

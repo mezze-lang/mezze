@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 7 672 | 20000 | 0 | — | setops:1 |
-| `any` | 7 543 | 20000 | 0 | — | setops:2 |
+| `all` | 5 525 | 20000 | 0 | — | setops:1 (fused through the chunked cursor, d2deb7275) |
+| `any` | 5 223 | 20000 | 0 | — | setops:2 (fused through the chunked cursor, d2deb7275) |
 | `collect_list` | 17 606 | 20000 | 0 | — | setops2:1 |
 | `collect_seq` | 13 948 | 20000 | 0 | — | setops2:2 |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
@@ -20,7 +20,7 @@
 | `equals` | 2 | 20000 | 0 | — | setops:10 (not converged) |
 | `filter` | 2 678 | 20000 | 0 | — | setops:9 |
 | `filter_map` | 25 746 | 20000 | 1 | — | setops2:3 |
-| `find` | 8 273 | 20000 | 0 | — | setops:13 |
+| `find` | 5 657 | 20000 | 0 | — | setops:13 (fused through the chunked cursor, d2deb7275) |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
@@ -43,7 +43,7 @@
 | `max_by` | 18 649 | 20000 | 0 | — | setops:27 |
 | `min` | 14 204 | 20000 | 0 | — | setops:28 |
 | `min_by` | 19 257 | 20000 | 0 | — | setops:29 |
-| `none` | 7 610 | 20000 | 0 | — | setops:35 |
+| `none` | 5 002 | 20000 | 0 | — | setops:35 (fused through the chunked cursor, d2deb7275) |
 | `partition` | 35 031 | 20000 | 1 | — | setops2:6 |
 | `product` | 914 | 20000 | 0 | — | setops:31 |
 | `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
