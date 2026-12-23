@@ -345,7 +345,8 @@ four 279-296, `write_all` of two 315-320 (control 0.5 ns). A JVM STM spends tens
 | 5f5e37f6e | `pushScoped` / `popScoped` keep the effect's assumption when it resolves to the same handler (as `pushSimple`) — `OptimisticSTM` is re-installed per transaction | 175 -> 156 | 189 -> 186 | 256 -> 243 | 297 -> 275 |
 | 004c51feb | `stmBeginTransaction` clears the slot instead of allocating — `__native_stm_atomic` installs its own transaction, so the scope hook's was discarded every call | 155 = 155 | 194 -> 178 | 250 -> 230 | 269 -> 243 |
 | bbc5cb832 | the per-transaction bracket natives typed (Z): `stm_begin_transaction` / `stm_commit_transaction` (scope hooks) and `stm_check_and_clear_retry_flag` (stdlib `atomically`) — census: only `stm_atomic` (needs a call node) is still record-ABI | 142 -> 126 | 178 -> 157 | 216 = 213 | 240 ~ 250 (noise) |
-| (this) | Transaction read/write sets: small parallel arrays (identity scan, id index past 8) instead of two `HashMap<Long, …>` + a `HashSet<Long>` per transaction; `ensureSet` was written and never read, so `ensure` is now exactly a read | 142 -> 110 | 168 -> 135 | 233 -> 180 | 254 -> 204 |
+| dbdcf7b0b | Transaction read/write sets: small parallel arrays (identity scan, id index past 8) instead of two `HashMap<Long, …>` + a `HashSet<Long>` per transaction; `ensureSet` was written and never read, so `ensure` is now exactly a read | 142 -> 110 | 168 -> 135 | 233 -> 180 | 254 -> 204 |
+| (this) | a scoped handler's install paid by NAME: the finalize argument `{ scope }` was built with `fromFields` (a shape lookup keyed by a List of names, ~100 of 1 400 JFR samples) and push / pop found `initialize_scope` / `finalize_scope` by name in the ~13-field handler (~80); now a fixed shape + a (shape, index) memo. Plus one `stm()` per STM native (19 -> 5 a transaction). Applies to EVERY scoped handler | 110 -> 83 | 120 -> 95 | 173 -> 145 | 187 -> 154 |
 
 **Where the remaining ~146 ns goes** (JFR, k2, 1 334 samples), spread thin: the Transaction's `HashMap`s (hash 90,
 putVal 57, resize 38, get 29, iteration 42 — ~19%: boxed `Long` keys and a table allocated per transaction for
@@ -353,4 +354,6 @@ sets that hold one to four entries); handler push/pop + assumption checks (~15%)
 begin/commit/atomic/retry-flag natives were record-ABI; three are typed since, `stm_atomic` remains); `D8ScopeHooks.invokeFinalizeScope` (56). The HashMaps went next
 (array sets, row above: 20-23% off every kernel; control 0.5 -> 0.8 ns in that run, a layout difference worth 0.3 ns
 against 30-50 ns gained). What remains: handler push/pop + assumption checks, `stm_atomic` (record ABI, needs the
-call node), `D8ScopeHooks.invokeFinalizeScope`.
+call node), `D8ScopeHooks.invokeFinalizeScope`. The scoped-handler row after it took the by-name costs (JFR 2026-12-23:
+`HandlerChainRegistry.state()` in pushScoped 107, `invalidateAssumptions` 107, `TVar.readVersioned` 85, the
+uncached IndirectCallNode calling each hook ~110 are what is left).

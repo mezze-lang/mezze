@@ -3893,3 +3893,7 @@ stm	atomically_one_read_array_sets	110358	2e6	1	stmcore:2	2026-12-22
 stm	atomically_incr_array_sets	135124	2e6	1	stmcore:3	2026-12-22
 stm	atomically_read_all_array_sets	179589	2e6	1	stmcore:4	2026-12-22
 stm	atomically_write_all_array_sets	203761	2e6	1	stmcore:5	2026-12-22
+stm	atomically_one_read_hook_index	82910	2e6	1	stmcore:2	2026-12-23
+stm	atomically_incr_hook_index	95258	2e6	1	stmcore:3	2026-12-23
+stm	atomically_read_all_hook_index	144636	2e6	1	stmcore:4	2026-12-23
+stm	atomically_write_all_hook_index	154273	2e6	1	stmcore:5	2026-12-23

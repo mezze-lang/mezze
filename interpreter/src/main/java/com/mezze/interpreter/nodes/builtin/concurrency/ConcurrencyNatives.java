@@ -256,10 +256,11 @@ public final class ConcurrencyNatives {
     }
 
     private static Transaction getOrCreateTransaction() {
-        Transaction txn = stm().txn;
+        StmState st = stm();
+        Transaction txn = st.txn;
         if (txn == null) {
             txn = new Transaction();
-            stm().txn = txn;
+            st.txn = txn;
         }
         return txn;
     }
@@ -278,16 +279,17 @@ public final class ConcurrencyNatives {
     /** The scalar-ABI form (Z, ConcurrencyOps): every `atomically` runs it as OptimisticSTM's scope hook. */
     @TruffleBoundary
     public static MezzeRecord stmBeginTransactionT() {
-        int depth = stm().depth;
+        StmState st = stm();
+        int depth = st.depth;
         if (depth == 0) {
             // CLEAR the slot, do not allocate (2026-12-22): a transaction is made lazily by the first read or write
             // (getOrCreateTransaction). Every `atomically` runs this scope hook AND __native_stm_atomic, which
             // installs a transaction of its own — so the one allocated here was built (three collections) and
             // thrown away on every call. Clearing still guarantees no stale transaction leaks into this scope.
-            stm().txn = null;
+            st.txn = null;
         }
         // Increment nesting depth
-        stm().depth = depth + 1;
+        st.depth = depth + 1;
         return MezzeRecord.empty();
     }
 
@@ -307,7 +309,8 @@ public final class ConcurrencyNatives {
     /** The scalar-ABI form (Z, ConcurrencyOps): OptimisticSTM's finalize hook, once per `atomically`. */
     @TruffleBoundary
     public static MezzeRecord stmCommitTransactionT() {
-        int depth = stm().depth;
+        StmState st = stm();
+        int depth = st.depth;
         if (depth <= 0) {
             // No transaction to commit - shouldn't happen with proper pairing
             STM_WAIT_QUEUE.signal();
@@ -315,11 +318,11 @@ public final class ConcurrencyNatives {
         }
 
         // Decrement nesting depth
-        stm().depth = depth - 1;
+        st.depth = depth - 1;
 
         if (depth == 1) {
             // Outermost level - actually commit
-            Transaction txn = stm().txn;
+            Transaction txn = st.txn;
             if (txn != null) {
                 try {
                     if (!txn.commit()) {
@@ -330,9 +333,9 @@ public final class ConcurrencyNatives {
                         );
                     }
                 } finally {
-                    stm().txn = null;
+                    st.txn = null;
                     // Reset nesting depth on commit (success or failure)
-                    stm().depth = 0;
+                    st.depth = 0;
                 }
             }
         }
@@ -1934,19 +1937,20 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object stmAtomic(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+        StmState st = stm();
         MezzeFunction f = getFunction(args, "f");
 
         // Nested stmAtomic: run f against the existing transaction and let
         // the outer stmAtomic's retry loop govern commit. Creating an
         // independent Transaction here would (a) commit the inner's writes
         // prematurely, (b) leave the outer's ThreadLocal clobbered to null
-        // when the inner's finally runs stm().txn = null.
+        // when the inner's finally runs st.txn = null.
         //
         // We check atomicNestingDepth (not currentTransaction) because the
         // perform OptimisticSTM scope also sets currentTransaction via
         // stmBeginTransaction — stmAtomic must still manage its own
         // transaction and retry loop in that case.
-        int atomicDepth = stm().atomicDepth;
+        int atomicDepth = st.atomicDepth;
         if (atomicDepth > 0) {
             return callNode.call(f.getCallTarget(), f.getClosureValues());
         }
@@ -1954,11 +1958,11 @@ public final class ConcurrencyNatives {
         int maxRetries = 1000;
         for (int i = 0; i < maxRetries; i++) {
             Transaction txn = new Transaction();
-            stm().txn = txn;
+            st.txn = txn;
             boolean blocked = false;
             try {
                 Object result;
-                stm().atomicDepth = atomicDepth + 1;
+                st.atomicDepth = atomicDepth + 1;
                 try {
                     result = callNode.call(f.getCallTarget(), f.getClosureValues());
                 } catch (StmRetryException retry) {
@@ -1978,15 +1982,15 @@ public final class ConcurrencyNatives {
                     blockUntilReadSetChanged(txn);
                     continue;
                 } finally {
-                    stm().atomicDepth = atomicDepth;
+                    st.atomicDepth = atomicDepth;
                 }
-                Transaction current = stm().txn;
+                Transaction current = st.txn;
                 if (current != null && current.commit()) {
                     return result;
                 }
                 // Commit conflict: fall through to retry without sleep.
             } finally {
-                stm().txn = null;
+                st.txn = null;
             }
             // Commit-conflict retry path: exponential-ish backoff.
             if (!blocked) {
@@ -2477,8 +2481,9 @@ public final class ConcurrencyNatives {
     /** The scalar-ABI form (Z, ConcurrencyOps): stdlib `atomically` asks it once per transaction. */
     @TruffleBoundary
     public static Boolean stmCheckAndClearRetryFlagT() {
-        boolean v = stm().retryPending;
-        if (v) stm().retryPending = false;
+        StmState st = stm();
+        boolean v = st.retryPending;
+        if (v) st.retryPending = false;
         return v;
     }
 

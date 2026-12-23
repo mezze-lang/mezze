@@ -7127,8 +7127,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     "Handler must be a record, got: "
                     + (handler == null ? "null" : handler.getClass().getSimpleName()));
             }
-            Object initFn = rec.getField(
-                com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE);
+            Object initFn = D8ScopeHooks.initializeHook(rec);
             Object scope = null;
             Object prevScope = null;
             if (initFn instanceof MezzeFunction fn) {
@@ -7168,8 +7167,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static void doPop(@Bind Node node) {
             var result = com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.popScoped();
             if (result.handler != null) {
-                Object finFn = result.handler.getField(
-                    com.mezze.language.ast.ScopedEffectConstants.FINALIZE_SCOPE);
+                Object finFn = D8ScopeHooks.finalizeHook(result.handler);
                 if (finFn instanceof MezzeFunction fn) {
                     D8ScopeHooks.invokeFinalizeScope(fn, result.scope);
                 }
@@ -7194,8 +7192,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     "Handler must be a record, got: "
                     + (handler == null ? "null" : handler.getClass().getSimpleName()));
             }
-            Object initFn = rec.getField(
-                com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE);
+            Object initFn = D8ScopeHooks.initializeHook(rec);
             Object scope = null;
             Object prevScope = null;
             if (initFn instanceof MezzeFunction fn) {
@@ -7218,8 +7215,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             var result = com.mezze.interpreter.nodes.continuation.HandlerChainRegistry
                 .popHandlerAndExitHandle();
             if (result.scopeFrame != null && result.handler != null) {
-                Object finFn = result.handler.getField(
-                    com.mezze.language.ast.ScopedEffectConstants.FINALIZE_SCOPE);
+                Object finFn = D8ScopeHooks.finalizeHook(result.handler);
                 if (finFn instanceof MezzeFunction fn) {
                     D8ScopeHooks.invokeFinalizeScope(fn, result.scopeFrame.scope);
                 }
