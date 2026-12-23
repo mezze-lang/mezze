@@ -7577,29 +7577,36 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     public static final class UnwrapAbortValue {
         /**
-         * `@TruffleBoundary` — {@code throw new RuntimeException((Throwable) exception)}
-         * (the non-abort fallthrough) drags the entire Throwable-init closure
-         * (getMessage, Formatter.format, ...) into PE reachability, which
-         * hits ~100 blocklisted methods (java.util.List.of, HashMap.remove,
-         * Sched.sched_yield, StringConcatHelper, ...). The boundary cuts
-         * that closure at this method: PE treats doUnwrap as opaque, so
-         * only the direct callees matter. The boundary is free — the
-         * common path (abort → return value) is one branch, and rethrow is
-         * a cold error path. See #402.
+         * An abort reaching a `perform` block's catch branch: owned, it is the block's value; not owned,
+         * it goes on outward. The rethrow is HERE, in partially evaluated code, so a rethrow to an
+         * enclosing block in the same compiled method is a jump. It used to be inside the boundary
+         * below, which made every block an abort passed a real unwind — on SVM a code-info lookup
+         * and binary search per frame (`effectsurface` 18: half its time, ~51 ns JVM / ~72 ns SVM
+         * per handler passed). Only the ownership read (per-thread state) stays behind a boundary.
          */
         @Specialization
+        public static Object doAbort(com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
+            if (ownsAbort(abort)) return abort.value;
+            throw abort;
+        }
+
         @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
-        public static Object doUnwrap(Object exception) {
-            if (exception instanceof com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
-                // The block has popped its slot by now. An abort from a handler installed further out
-                // ends that handler's block: this one is passed, like any other frame.
-                if (com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.ownsAbort(abort)) return abort.value;
-                throw abort;
-            }
-            // Not an abort — rethrow. Wrap in RuntimeException only if the
-            // exception isn't already unchecked (it always is in practice —
-            // BDSL exceptions are all Truffle/Runtime — but the compiler
-            // doesn't know that at this signature).
+        private static boolean ownsAbort(com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException abort) {
+            // The block has popped its slot by now. An abort from a handler installed further out
+            // ends that handler's block: this one is passed, like any other frame.
+            return com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.ownsAbort(abort);
+        }
+
+        /**
+         * Not an abort — rethrow. `@TruffleBoundary`: {@code throw new RuntimeException((Throwable)
+         * exception)} drags the entire Throwable-init closure (getMessage, Formatter.format, ...)
+         * into PE reachability, which hits ~100 blocklisted methods (java.util.List.of,
+         * HashMap.remove, Sched.sched_yield, StringConcatHelper, ...). See #402. Cold: BDSL
+         * exceptions are all Truffle/Runtime in practice.
+         */
+        @Fallback
+        @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        public static Object doOther(Object exception) {
             if (exception instanceof RuntimeException re) throw re;
             if (exception instanceof Error err) throw err;
             throw new RuntimeException((Throwable) exception);
