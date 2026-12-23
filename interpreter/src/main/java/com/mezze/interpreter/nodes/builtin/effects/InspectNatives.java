@@ -304,7 +304,7 @@ public final class InspectNatives {
     public static Iterable<?> iterableOf(Object value) {
         if (value instanceof MezzeList list) {
             java.util.ArrayList<Object> out = new java.util.ArrayList<>(list.size());
-            for (int i = 0; i < list.size(); i++) out.add(list.get(i));
+            for (Object x : (Iterable<?>) list) out.add(x);
             return out;
         }
         if (value instanceof MezzeSeq<?> seq) {
@@ -315,7 +315,7 @@ public final class InspectNatives {
         if (value instanceof NonEmptyListNatives.MezzeNonEmptyList nel) {
             MezzeList list = NonEmptyListNatives.toList(nel);
             java.util.ArrayList<Object> out = new java.util.ArrayList<>(list.size());
-            for (int i = 0; i < list.size(); i++) out.add(list.get(i));
+            for (Object x : (Iterable<?>) list) out.add(x);
             return out;
         }
         if (value instanceof MezzeSet set) {
@@ -384,9 +384,11 @@ public final class InspectNatives {
         // Lists — `List(1, 2, 3)` / `List()`, distinct from Seq's `[...]`.
         if (value instanceof MezzeList list) {
             StringBuilder sb = new StringBuilder("List(");
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) sb.append(", ");
-                sb.append(valueToString(list.get(i)));
+            boolean first = true;
+            for (Object x : (Iterable<?>) list) {
+                if (!first) sb.append(", ");
+                first = false;
+                sb.append(valueToString(x));
             }
             sb.append(")");
             return sb.toString();
@@ -408,9 +410,11 @@ public final class InspectNatives {
         if (value instanceof NonEmptyListNatives.MezzeNonEmptyList nel) {
             StringBuilder sb = new StringBuilder("NonEmptyList(");
             MezzeList list = NonEmptyListNatives.toList(nel);
-            for (int i = 0; i < list.size(); i++) {
-                if (i > 0) sb.append(", ");
-                sb.append(valueToString(list.get(i)));
+            boolean first = true;
+            for (Object x : (Iterable<?>) list) {
+                if (!first) sb.append(", ");
+                first = false;
+                sb.append(valueToString(x));
             }
             sb.append(")");
             return sb.toString();

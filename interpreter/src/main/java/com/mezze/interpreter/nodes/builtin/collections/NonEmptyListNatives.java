@@ -72,11 +72,11 @@ public final class NonEmptyListNatives {
 
     @TruffleBoundary
     public static MezzeNonEmptyList fromHeadTail(Object head, MezzeList tail) {
-        Object[] elements = new Object[tail.size() + 1];
+        // A cons list walked by index is quadratic (`get(i)` walks from the head): one pass instead (2026-12-23).
+        Object[] t = tail.toArray();
+        Object[] elements = new Object[t.length + 1];
         elements[0] = head;
-        for (int i = 0; i < tail.size(); i++) {
-            elements[i + 1] = tail.get(i);
-        }
+        System.arraycopy(t, 0, elements, 1, t.length);
         return new MezzeNonEmptyList(elements);
     }
 
@@ -87,11 +87,7 @@ public final class NonEmptyListNatives {
             // `nel::from_list` returns Option (NonEmptyList 'a).
             return MezzeVariant.none();
         }
-        Object[] elements = new Object[list.size()];
-        for (int i = 0; i < list.size(); i++) {
-            elements[i] = list.get(i);
-        }
-        return MezzeVariant.some(new MezzeNonEmptyList(elements));
+        return MezzeVariant.some(new MezzeNonEmptyList(list.toArray()));
     }
 
     @TruffleBoundary
@@ -152,11 +148,10 @@ public final class NonEmptyListNatives {
 
     @TruffleBoundary
     public static MezzeNonEmptyList appendList(MezzeNonEmptyList list, MezzeList other) {
-        Object[] result = new Object[list.size() + other.size()];
+        Object[] o = other.toArray();
+        Object[] result = new Object[list.size() + o.length];
         System.arraycopy(list.getElements(), 0, result, 0, list.size());
-        for (int i = 0; i < other.size(); i++) {
-            result[list.size() + i] = other.get(i);
-        }
+        System.arraycopy(o, 0, result, list.size(), o.length);
         return new MezzeNonEmptyList(result);
     }
 
@@ -167,11 +162,9 @@ public final class NonEmptyListNatives {
      */
     @TruffleBoundary
     public static MezzeNonEmptyList prependList(MezzeList list, Object element) {
-        Object[] result = new Object[list.size() + 1];
-        for (int i = 0; i < list.size(); i++) {
-            result[i] = list.get(i);
-        }
-        result[list.size()] = element;
+        Object[] xs = list.toArray();
+        Object[] result = java.util.Arrays.copyOf(xs, xs.length + 1);
+        result[xs.length] = element;
         return new MezzeNonEmptyList(result);
     }
 

@@ -1218,10 +1218,12 @@ public final class ListNatives {
     public static MezzeList chunk(MezzeList list, long size) {
         if (size <= 0 || list.isEmpty()) return MezzeList.empty();
         int chunkSize = (int) size;
+        // `slice(i, end)` walks from the head for every chunk: quadratic. Walk once (2026-12-23).
         java.util.ArrayList<Object> chunks = new java.util.ArrayList<>();
-        for (int i = 0; i < list.size(); i += chunkSize) {
-            int end = Math.min(i + chunkSize, list.size());
-            chunks.add(list.slice(i, end));
+        MezzeList cur = list;
+        while (!cur.isEmpty()) {
+            chunks.add(cur.take(chunkSize));
+            cur = cur.drop(chunkSize);
         }
         return MezzeList.of(chunks.toArray());
     }
@@ -1231,8 +1233,10 @@ public final class ListNatives {
         if (size <= 0 || list.size() < size) return MezzeList.empty();
         int windowSize = (int) size;
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+        MezzeList cur = list;
         for (int i = 0; i <= list.size() - windowSize; i++) {
-            result.add(list.slice(i, i + windowSize));
+            result.add(cur.take(windowSize));
+            cur = cur.tail();
         }
         return MezzeList.of(result.toArray());
     }
@@ -1243,8 +1247,10 @@ public final class ListNatives {
         int windowSize = (int) size;
         int stepSize = (int) step;
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+        MezzeList cur = list;
         for (int i = 0; i + windowSize <= list.size(); i += stepSize) {
-            result.add(list.slice(i, i + windowSize));
+            result.add(cur.take(windowSize));
+            cur = cur.drop(stepSize);
         }
         return MezzeList.of(result.toArray());
     }
@@ -1255,8 +1261,10 @@ public final class ListNatives {
         int chunkSize = (int) size;
         int numChunks = list.size() / chunkSize;
         java.util.ArrayList<Object> chunks = new java.util.ArrayList<>();
+        MezzeList cur = list;
         for (int i = 0; i < numChunks; i++) {
-            chunks.add(list.slice(i * chunkSize, (i + 1) * chunkSize));
+            chunks.add(cur.take(chunkSize));
+            cur = cur.drop(chunkSize);
         }
         return MezzeList.of(chunks.toArray());
     }

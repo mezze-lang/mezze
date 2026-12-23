@@ -1123,8 +1123,8 @@ public final class MapNatives {
         Object[] outK = new Object[list.size()];
         Object[] outV = new Object[list.size()];
         int n = 0;
-        for (int i = 0; i < list.size(); i++) {
-            if (list.get(i) instanceof MezzeRecord rec) {
+        for (Object x : (Iterable<?>) list) {
+            if (x instanceof MezzeRecord rec) {
                 outK[n] = rec.getField(ENTRY_KEY);
                 outV[n] = rec.getField(ENTRY_VALUE);
                 n++;

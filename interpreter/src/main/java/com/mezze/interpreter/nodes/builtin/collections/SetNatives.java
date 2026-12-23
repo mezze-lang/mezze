@@ -102,10 +102,8 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSet fromList(MezzeList list) {
-        Object[] out = new Object[list.size()];
-        for (int i = 0; i < out.length; i++) {
-            out[i] = list.get(i);
-        }
+        // A cons list walked by index is quadratic (`get(i)` walks from the head): one pass instead (2026-12-23).
+        Object[] out = list.toArray();
         return MezzeSet.fromElements(out, out.length);
     }
 

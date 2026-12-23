@@ -2980,23 +2980,21 @@ public final class NativeDispatch extends MezzeNode {
     @TruffleBoundary
     private static String padLeft(String s, long width, String pad) {
         if (s.length() >= width) return s;
-        String padding = pad.isEmpty() ? " " : pad;
-        StringBuilder sb = new StringBuilder();
-        while (sb.length() + s.length() < width) {
-            sb.append(padding);
-        }
-        return sb.substring(0, Math.max(0, (int) width - s.length())) + s;
+        return padding(pad, (int) width - s.length()) + s;
+    }
+
+    /** `need` units of `pad` repeated (a partial last copy kept), as the two pads always built it one append at a
+     *  time; String.repeat fills it in one vectorised copy (2026-12-23). */
+    private static String padding(String pad, int need) {
+        String p = pad.isEmpty() ? " " : pad;
+        if (p.length() == 1) return p.repeat(need);
+        return p.repeat(need / p.length() + 1).substring(0, need);
     }
 
     @TruffleBoundary
     private static String padRight(String s, long width, String pad) {
         if (s.length() >= width) return s;
-        String padding = pad.isEmpty() ? " " : pad;
-        StringBuilder sb = new StringBuilder(s);
-        while (sb.length() < width) {
-            sb.append(padding);
-        }
-        return sb.substring(0, (int) width);
+        return s + padding(pad, (int) width - s.length());
     }
 
     @TruffleBoundary

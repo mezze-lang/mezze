@@ -2829,11 +2829,7 @@ public final class ConcurrencyNatives {
         if (value instanceof Object[] arr) return arr;
         if (value instanceof MezzeSeq seq) return seq.toArray();
         if (value instanceof MezzeList list) {
-            Object[] result = new Object[list.size()];
-            for (int i = 0; i < list.size(); i++) {
-                result[i] = list.get(i);
-            }
-            return result;
+            return list.toArray();
         }
         throw new NativeTypeMismatchException("Expected Array for field '" + fieldName + "'");
     }
