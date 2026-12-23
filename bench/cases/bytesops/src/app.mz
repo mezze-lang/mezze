@@ -17,7 +17,12 @@ use std::effects::args::{ SystemArgs, argv }
 use std::int
 use std::str
 use std::float
+use std::frac
 use std::option
+use std::nat
+use std::char
+use std::result
+use std::datetime
 
 let time_it = { f } -> perform SystemTime in do
   let t0 = monotonic {}
@@ -41,6 +46,11 @@ let thrice = { f } -> do
 
 let repeat = { f, k, acc } ->
   if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
 
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
@@ -118,19 +128,19 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "7 fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "7 fold", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 8 then do
-    let strbase = str::repeat { s = "ab", n = n / 2 }
-    let f = {} -> do
-      let r = bytes::from_base64 { s = strbase }
+    let one = { x } -> do
+      let r = bytes::from_base64 { s = int::to_str { n = x } }
       if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
     report { name = "8 from_base64", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "8 from_base64", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "8 from_base64", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 9 then do
-    let strbase = str::repeat { s = "ab", n = n / 2 }
-    let f = {} -> do
-      let r = bytes::from_hex { s = strbase }
+    let one = { x } -> do
+      let r = bytes::from_hex { s = int::to_str { n = x } }
       if option::is_some { opt = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
     report { name = "9 from_hex", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "9 from_hex", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -144,10 +154,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "10 from_seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "10 from_seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 11 then do
-    let strbase = str::repeat { s = "ab", n = n / 2 }
-    let f = {} -> do
-      let r = bytes::from_str { s = strbase }
+    let one = { x } -> do
+      let r = bytes::from_str { s = int::to_str { n = x } }
       bytes::size { b = r }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
     report { name = "11 from_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "11 from_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -269,5 +279,14 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "24 to_seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "24 to_seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "24 to_seq", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 25 then do
+    let bbase = bytes::from_seq { arr = seq::map { xs = base, f = { x } -> x % 256 } }
+    let f = {} -> do
+      let r = bytes::to_str { b = bbase }
+      if result::is_ok { result = r } then 1 else 0
+    thrice { f = f }
+    report { name = "25 to_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 to_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 to_str", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

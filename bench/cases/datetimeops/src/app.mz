@@ -19,6 +19,8 @@ use std::str
 use std::float
 use std::frac
 use std::option
+use std::nat
+use std::char
 use std::result
 use std::datetime
 
@@ -44,6 +46,11 @@ let thrice = { f } -> do
 
 let repeat = { f, k, acc } ->
   if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
 
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
@@ -150,441 +157,504 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "10 before", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 11 then do
     let one = { x } -> do
+      let r = datetime::compose { dt = datetime::decompose { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }, z = datetime::utc {} }
+      if result::is_ok { result = r } then 1 else 0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "11 compose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 compose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "11 compose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 12 then do
+    let one = { x } -> do
       let r = datetime::day { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "11 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "11 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "11 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 12 then do
+    report { name = "12 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "12 day", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 13 then do
     let one = { x } -> do
       let r = datetime::days_in_month { year = x, month = 3 }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "12 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "12 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "12 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 13 then do
+    report { name = "13 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "13 days_in_month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 14 then do
+    let one = { x } -> do
+      let r = datetime::decompose { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
+      r.year
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "14 decompose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 decompose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "14 decompose", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 15 then do
     let one = { x } -> do
       let r = datetime::diff { s = datetime::instant_from_millis { n = x }, e = datetime::instant_from_millis { n = 7 } }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "13 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "13 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "13 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 14 then do
+    report { name = "15 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "15 diff", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 16 then do
     let one = { x } -> do
       let r = datetime::diff_millis { s = datetime::instant_from_millis { n = x }, e = datetime::instant_from_millis { n = 7 } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "14 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "14 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "14 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 15 then do
+    report { name = "16 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "16 diff_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 17 then do
     let one = { x } -> do
       let r = datetime::diff_nanos { s = datetime::instant_from_millis { n = x }, e = datetime::instant_from_millis { n = 7 } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "15 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "15 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "15 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 16 then do
+    report { name = "17 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "17 diff_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 18 then do
     let one = { x } -> do
       let r = datetime::diff_seconds { s = datetime::instant_from_millis { n = x }, e = datetime::instant_from_millis { n = 7 } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "16 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "16 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "16 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 17 then do
+    report { name = "18 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "18 diff_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 19 then do
     let one = { x } -> do
       let r = datetime::duration_days { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "17 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "17 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "17 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 18 then do
+    report { name = "19 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "19 duration_days", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 20 then do
     let one = { x } -> do
       let r = datetime::duration_decode { s = int::to_str { n = x } }
       if result::is_ok { result = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "18 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "18 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "18 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 19 then do
+    report { name = "20 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "20 duration_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 21 then do
     let one = { x } -> do
       let r = datetime::duration_encode { d = datetime::duration_millis { n = x } }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "19 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "19 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "19 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 20 then do
+    report { name = "21 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "21 duration_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 22 then do
     let one = { x } -> do
       let r = datetime::duration_hours { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "20 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "20 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "20 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 21 then do
+    report { name = "22 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "22 duration_hours", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 23 then do
     let one = { x } -> do
       let r = datetime::duration_millis { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "21 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "21 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "21 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 22 then do
+    report { name = "23 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "23 duration_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 24 then do
     let one = { x } -> do
       let r = datetime::duration_minutes { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "22 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "22 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "22 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 23 then do
+    report { name = "24 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "24 duration_minutes", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 25 then do
     let one = { x } -> do
       let r = datetime::duration_nanos { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "23 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "23 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "23 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 24 then do
+    report { name = "25 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "25 duration_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 26 then do
     let one = { x } -> do
       let r = datetime::duration_seconds { n = x }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "24 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "24 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "24 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 25 then do
+    report { name = "26 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "26 duration_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 27 then do
     let one = { x } -> do
       let r = datetime::duration_to_millis { d = datetime::duration_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "25 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "25 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "25 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 26 then do
+    report { name = "27 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "27 duration_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 28 then do
     let one = { x } -> do
       let r = datetime::duration_to_nanos { d = datetime::duration_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "26 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "26 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "26 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 27 then do
+    report { name = "28 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "28 duration_to_nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 29 then do
     let one = { x } -> do
       let r = datetime::duration_to_seconds { d = datetime::duration_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "27 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "27 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "27 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 28 then do
+    report { name = "29 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "29 duration_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 30 then do
     let f = {} -> do
       let r = datetime::duration_zero {}
       datetime::duration_to_nanos { d = r }
     thrice { f = f }
-    report { name = "28 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "28 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "28 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 29 then do
+    report { name = "30 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "30 duration_zero", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 31 then do
     let f = {} -> do
       let r = datetime::epoch {}
       datetime::instant_to_millis { i = r }
     thrice { f = f }
-    report { name = "29 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "29 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "29 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 30 then do
+    report { name = "31 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "31 epoch", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 32 then do
     let one = { x } -> do
       let r = datetime::format { i = datetime::instant_from_millis { n = x }, p = int::to_str { n = x }, z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "30 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "30 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "30 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 31 then do
+    report { name = "32 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "32 format", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 33 then do
     let one = { x } -> do
       let r = datetime::format_date { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "31 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "31 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "31 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 32 then do
+    report { name = "33 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "33 format_date", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 34 then do
     let one = { x } -> do
       let r = datetime::format_datetime { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "32 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "32 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "32 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 33 then do
+    report { name = "34 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "34 format_datetime", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 35 then do
     let one = { x } -> do
       let r = datetime::format_iso8601 { i = datetime::instant_from_millis { n = x } }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "33 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "33 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "33 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 34 then do
+    report { name = "35 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "35 format_iso8601", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 36 then do
     let one = { x } -> do
       let r = datetime::format_time { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "34 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "34 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "34 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 35 then do
+    report { name = "36 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "36 format_time", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 37 then do
     let one = { x } -> do
       let r = datetime::hour { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "35 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "35 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "35 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 36 then do
+    report { name = "37 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "37 hour", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 38 then do
     let one = { x } -> do
       let r = datetime::instant_decode { s = int::to_str { n = x } }
       if result::is_ok { result = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "36 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "36 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "36 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 37 then do
+    report { name = "38 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "38 instant_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 39 then do
     let one = { x } -> do
       let r = datetime::instant_encode { i = datetime::instant_from_millis { n = x } }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "37 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "37 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "37 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 38 then do
+    report { name = "39 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "39 instant_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 40 then do
     let one = { x } -> do
       let r = datetime::instant_from_millis { n = x }
       datetime::instant_to_millis { i = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "38 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "38 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "38 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 39 then do
+    report { name = "40 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "40 instant_from_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 41 then do
     let one = { x } -> do
       let r = datetime::instant_from_seconds { s = x, n = 3 }
       datetime::instant_to_millis { i = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "39 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "39 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "39 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 40 then do
+    report { name = "41 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "41 instant_from_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 42 then do
     let one = { x } -> do
       let r = datetime::instant_nano_of_second { i = datetime::instant_from_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "40 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "40 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "40 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 41 then do
+    report { name = "42 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "42 instant_nano_of_second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 43 then do
     let one = { x } -> do
       let r = datetime::instant_to_millis { i = datetime::instant_from_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "41 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "41 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "41 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 42 then do
+    report { name = "43 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "43 instant_to_millis", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 44 then do
     let one = { x } -> do
       let r = datetime::instant_to_seconds { i = datetime::instant_from_millis { n = x } }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "42 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "42 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "42 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 43 then do
+    report { name = "44 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "44 instant_to_seconds", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 45 then do
     let one = { x } -> do
       let r = datetime::is_leap_year { year = x }
       if r then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "43 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "43 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "43 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 44 then do
+    report { name = "45 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "45 is_leap_year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 46 then do
     let one = { x } -> do
       let r = datetime::is_negative_duration { d = datetime::duration_millis { n = x } }
       if r then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "44 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "44 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "44 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 45 then do
+    report { name = "46 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "46 is_negative_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 47 then do
     let one = { x } -> do
       let r = datetime::minute { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "45 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "45 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "45 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 46 then do
+    report { name = "47 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "47 minute", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 48 then do
     let one = { x } -> do
       let r = datetime::month { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "46 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "46 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "46 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 47 then do
+    report { name = "48 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "48 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "48 month", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 49 then do
     let one = { x } -> do
       let r = datetime::nanos { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "47 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "47 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "47 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 48 then do
+    report { name = "49 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "49 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "49 nanos", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 50 then do
     let one = { x } -> do
       let r = datetime::negate_duration { d = datetime::duration_millis { n = x } }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "48 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "48 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "48 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 49 then do
+    report { name = "50 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "50 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "50 negate_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 51 then do
     let one = { x } -> do
       let r = datetime::parse { s = int::to_str { n = x }, p = "e", z = datetime::utc {} }
       if result::is_ok { result = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "49 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "49 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "49 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 50 then do
+    report { name = "51 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "51 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "51 parse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 52 then do
     let one = { x } -> do
       let r = datetime::second { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "50 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "50 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "50 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 51 then do
+    report { name = "52 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "52 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "52 second", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 53 then do
     let one = { x } -> do
       let r = datetime::sub_duration { a = datetime::duration_millis { n = x }, b = datetime::duration_millis { n = 7 } }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "51 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "51 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "51 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 52 then do
+    report { name = "53 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "53 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "53 sub_duration", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 54 then do
     let one = { x } -> do
       let r = datetime::sub_duration_from_instant { i = datetime::instant_from_millis { n = x }, d = datetime::duration_millis { n = x } }
       datetime::instant_to_millis { i = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "52 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "52 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "52 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 53 then do
+    report { name = "54 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "54 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "54 sub_duration_from_instant", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 55 then do
+    let one = { x } -> do
+      datetime::test_clock_advance { c = datetime::test_clock_at { i = datetime::instant_from_millis { n = x } }, d = datetime::duration_millis { n = x } }
+      0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "55 test_clock_advance", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "55 test_clock_advance", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "55 test_clock_advance", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 56 then do
+    let one = { x } -> do
+      let r = datetime::test_clock_at { i = datetime::instant_from_millis { n = x } }
+      1
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "56 test_clock_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "56 test_clock_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "56 test_clock_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 57 then do
+    let one = { x } -> do
+      let r = datetime::test_clock_monotonic { c = datetime::test_clock_at { i = datetime::instant_from_millis { n = x } } }
+      datetime::duration_to_nanos { d = r }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "57 test_clock_monotonic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "57 test_clock_monotonic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "57 test_clock_monotonic", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 58 then do
+    let one = { x } -> do
+      let r = datetime::test_clock_now { c = datetime::test_clock_at { i = datetime::instant_from_millis { n = x } } }
+      datetime::instant_to_millis { i = r }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "58 test_clock_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "58 test_clock_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "58 test_clock_now", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 59 then do
+    let one = { x } -> do
+      datetime::test_clock_set { c = datetime::test_clock_at { i = datetime::instant_from_millis { n = x } }, i = datetime::instant_from_millis { n = x } }
+      0
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
+    thrice { f = f }
+    report { name = "59 test_clock_set", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "59 test_clock_set", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "59 test_clock_set", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 60 then do
     let f = {} -> do
       datetime::utc {}
       0
     thrice { f = f }
-    report { name = "53 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "53 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "53 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 54 then do
+    report { name = "60 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "60 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "60 utc", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 61 then do
     let one = { x } -> do
       let r = datetime::year { i = datetime::instant_from_millis { n = x }, z = datetime::utc {} }
       r
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "54 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "54 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "54 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 55 then do
+    report { name = "61 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "61 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "61 year", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 62 then do
     let one = { x } -> do
       let r = datetime::zone_decode { s = int::to_str { n = x } }
       if result::is_ok { result = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "55 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "55 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "55 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 56 then do
+    report { name = "62 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "62 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "62 zone_decode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 63 then do
     let one = { x } -> do
       let r = datetime::zone_encode { z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "56 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "56 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "56 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 57 then do
+    report { name = "63 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "63 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "63 zone_encode", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 64 then do
     let one = { x } -> do
       let r = datetime::zone_id { z = datetime::utc {} }
       str::size { s = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "57 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "57 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "57 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 58 then do
+    report { name = "64 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "64 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "64 zone_id", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 65 then do
     let one = { x } -> do
       let r = datetime::zone_of { id = int::to_str { n = x } }
       if result::is_ok { result = r } then 1 else 0
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "58 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "58 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "58 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-  else if k == 59 then do
+    report { name = "65 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "65 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "65 zone_of", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+  else if k == 66 then do
     let one = { x } -> do
       let r = datetime::zone_offset_at { z = datetime::utc {}, at = datetime::instant_from_millis { n = x } }
       datetime::duration_to_nanos { d = r }
     let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
-    report { name = "59 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "59 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
-    report { name = "59 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "66 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "66 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+    report { name = "66 zone_offset_at", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else
     println { msg = "no such kernel" }

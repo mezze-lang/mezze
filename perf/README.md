@@ -16,42 +16,42 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [seq](datastructures/collections-seq.md) | 124 | 123 | 122 | 99% |
-| [list](datastructures/collections-list.md) | 104 | 102 | 94 | 98% |
-| [deque](datastructures/collections-deque.md) | 73 | 72 | 59 | 99% |
-| [map](datastructures/collections-map.md) | 53 | 51 | 46 | 96% |
-| [set](datastructures/collections-set.md) | 52 | 51 | 44 | 98% |
-| [sorted_set](datastructures/collections-sorted_set.md) | 46 | 46 | 35 | 100% |
-| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 38 | 28 | 100% |
-| [str](datastructures/str.md) | 32 | 31 | 20 | 97% |
-| [iter](datastructures/collections-iter.md) | 31 | 29 | 22 | 94% |
-| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 28 | 22 | 97% |
-| [bytes](datastructures/collections-bytes.md) | 26 | 25 | 19 | 96% |
+| [seq](datastructures/collections-seq.md) | 124 | 124 | 123 | 100% |
+| [list](datastructures/collections-list.md) | 104 | 103 | 104 | 99% |
+| [deque](datastructures/collections-deque.md) | 73 | 72 | 72 | 99% |
+| [map](datastructures/collections-map.md) | 53 | 51 | 51 | 96% |
+| [set](datastructures/collections-set.md) | 52 | 51 | 51 | 98% |
+| [sorted_set](datastructures/collections-sorted_set.md) | 46 | 46 | 46 | 100% |
+| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 38 | 38 | 100% |
+| [str](datastructures/str.md) | 32 | 31 | 31 | 97% |
+| [iter](datastructures/collections-iter.md) | 31 | 29 | 28 | 94% |
+| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 28 | 28 | 97% |
+| [bytes](datastructures/collections-bytes.md) | 26 | 25 | 25 | 96% |
 | [char](datastructures/char.md) | 14 | 14 | 14 | 100% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **618** | **532** | **98%** |
+| **subtotal** | **631** | **620** | **618** | **98%** |
 
 ## Core types
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [datetime](core/datetime.md) | 66 | 66 | 59 | 100% |
+| [datetime](core/datetime.md) | 66 | 66 | 66 | 100% |
 | [option](core/option.md) | 16 | 16 | 16 | 100% |
 | [result](core/result.md) | 16 | 15 | 15 | 94% |
-| **subtotal** | **98** | **97** | **90** | **99%** |
+| **subtotal** | **98** | **97** | **97** | **99%** |
 
 ## Numbers and math
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [int](numbers/int.md) | 19 | 18 | 17 | 95% |
-| [core](numbers/math-core.md) | 19 | 17 | 15 | 89% |
+| [int](numbers/int.md) | 19 | 19 | 19 | 100% |
+| [core](numbers/math-core.md) | 19 | 17 | 17 | 89% |
 | [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
 | [trig](numbers/math-trig.md) | 14 | 12 | 12 | 86% |
 | [float](numbers/float.md) | 13 | 12 | 12 | 92% |
 | [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
 | [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
-| **subtotal** | **102** | **95** | **92** | **93%** |
+| **subtotal** | **102** | **96** | **96** | **94%** |
 
 ## Effects
 
@@ -147,13 +147,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 618 | 532 | 98% |
+| Data structures | 631 | 620 | 618 | 98% |
 | Effects | 573 | 344 | 297 | 60% |
-| Numbers and math | 102 | 95 | 92 | 93% |
-| Core types | 98 | 97 | 90 | 99% |
+| Numbers and math | 102 | 96 | 96 | 94% |
+| Core types | 98 | 97 | 97 | 99% |
 | Abilities, meta and tooling | 50 | 7 | 7 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1169** | **1026** | **79%** |
+| **TOTAL** | **1481** | **1172** | **1123** | **79%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

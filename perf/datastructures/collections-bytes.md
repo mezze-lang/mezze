@@ -4,22 +4,22 @@
 
 # bytes
 
-`std::collections::bytes` · 26 operations · 25 with a bench row · 19 with a number · point floor `bytes::size` = 416 ps
+`std::collections::bytes` · 26 operations · 25 with a bench row · 25 with a number · point floor `bytes::size` = 416 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `concat` | 102 | 20000 | 0 | — | bytesops:1 |
 | `concat_all` | **UNMEASURED** | | | | |
 | `contains` | 207 | 20000 | 0 | — | bytesops:2 |
-| `drop` | — | | | | called in bytesops, fuseall, no number |
-| `empty` | — | | | | called in bytesops, no number |
+| `drop` | 72 | 20000 | 0 | — | bytesops:3 (not converged) |
+| `empty` | 1 | 20000 | 0 | — | bytesops:4 (not converged) |
 | `ends_with` | 467 | 20000 | 0 | — | bytesops:5 |
-| `equals` | — | | | | called in bytesops, no number |
+| `equals` | 9 | 20000 | 0 | — | bytesops:6 (not converged) |
 | `fold` | 9 572 | 20000 | 0 | — | bytesops:7 |
-| `from_base64` | — | | | | called in bytesops, no number |
+| `from_base64` | 1 293 068 | 20000 | 64 | — | bytesops:8 |
 | `from_hex` | 812 | 20000 | 0 | — | bytesops:9 |
 | `from_seq` | 3 111 | 20000 | 0 | — | bytesops:10 |
-| `from_str` | — | | | | called in bytesops, filesystemops, filesystemopsio, http-work-route, jsonops, netio, no number |
+| `from_str` | 17 536 | 20000 | 0 | — | bytesops:11 |
 | `get` | 9 638 |  |  | 23.2x | bytesurface:3 |
 | `index_of` | 210 | 20000 | 0 | — | bytesops:13 |
 | `is_empty` | 311 |  |  | 0.7x | bytesurface:2 |
@@ -29,7 +29,7 @@
 | `size` | 416 |  |  | 1.0x | bytesurface:1 |
 | `slice` | 28 877 | 512 | 56 | — | bytesurface:6 |
 | `starts_with` | 211 | 20000 | 0 | — | bytesops:20 |
-| `take` | — | | | | called in bytesops, no number |
+| `take` | 41 | 20000 | 0 | — | bytesops:21 (not converged) |
 | `to_base64` | 139 | 20000 | 0 | — | bytesops:22 |
 | `to_hex` | 1 081 | 20000 | 0 | — | bytesops:23 |
 | `to_seq` | 459 | 20000 | 0 | — | bytesops:24 |

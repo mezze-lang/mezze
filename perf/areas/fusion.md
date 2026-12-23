@@ -495,3 +495,21 @@ A MEASUREMENT NOTE: at iterops' default `reps=50` the first A/B showed k5 drop 7
 reps=500, three runs each, every one of them is flat. Those kernels build the iter OUTSIDE the timed function, so
 this change cannot reach them. Do not read iterops at reps=50.
 
+
+## Short-circuit predicate sinks off seq/list: 20-75x slower (measured 2026-12-23)
+
+The generated op benches had never walked these: their predicate stopped `any`/`find` at element 0. With a
+predicate that walks everything (n = 20 000, ps/elem, converged):
+
+| sink | seq | list | nonemptylist | deque | sorted_set | set | iter | map |
+|---|---|---|---|---|---|---|---|---|
+| all | 182 | 1 414 | 3 959 | 9 233 | 8 441 | 7 672 | 7 336 | 12 569 |
+| any | 183 | 1 398 | 3 972 | 4 416 | 4 197 | 7 543 | 7 119 | 13 791 |
+| find | 180 | 1 207 | — | 8 944 | 8 317 | 8 273 | 7 193 | 12 505 |
+
+seq and list are fused (RawSeq / RawList walk the storage in place). The others run the native, which calls the
+predicate through an indirect call per element with the element boxed. They are deliberately NOT promoted
+(`promoteOpaqueSource`): promotion is a `to_seq` copy, which would make a short-circuit exit O(n). `span` is the
+same shape everywhere, fused nowhere: 15 081 seq, 18 089 deque, 19 152 list. OPEN: a fused source that walks
+each collection's own storage (a BDSL loop per storage, as RawList is for list) — the follow-up the
+`promoteOpaqueSource` note already names.

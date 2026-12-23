@@ -103,12 +103,32 @@ public final class BytesNatives {
 
     @TruffleBoundary
     public static MezzeVariant fromBase64(String base64) {
+        // An invalid input was answered by catching the decoder's IllegalArgumentException: ~1.3 us a call, the
+        // cost of building the exception (bench/cases/bytesops k8, 2026-12-23). The two shapes the decoder
+        // ALWAYS rejects are checked first and answer None without the throw; anything else still goes to the
+        // decoder, so no answer changes (BytesBase64PrecheckTest compares against the bare decoder).
+        if (certainlyInvalidBase64(base64)) return MezzeVariant.none();
         try {
             byte[] bytes = Base64.getDecoder().decode(base64);
             return MezzeVariant.some(new MezzeBytes(bytes));
         } catch (IllegalArgumentException e) {
             return MezzeVariant.none();
         }
+    }
+
+    /** A character outside the basic alphabet (`=` aside), or a data length of 1 mod 4: the basic decoder
+     *  rejects both. */
+    static boolean certainlyInvalidBase64(String s) {
+        int end = s.length();
+        while (end > 0 && s.charAt(end - 1) == '=') end--;
+        if (end % 4 == 1) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || c == '+' || c == '/' || c == '=';
+            if (!ok) return true;
+        }
+        return false;
     }
 
     // ==================== Basic Operations ====================

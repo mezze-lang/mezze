@@ -14,7 +14,7 @@
 
 `lift`
 
-## Rows that bind to no declared op (17)
+## Rows that bind to no declared op (19)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -34,6 +34,8 @@ real; the name needs a home.
 | `core::max` | 762 | coreops:9 |
 | `core::min` | 723 | coreops:10 |
 | `core::pow` | 9 280 | coreops:11 |
+| `core::pow_int` | 2 723 | coreops:12 |
+| `core::pow_nat` | 8 329 | coreops:13 |
 | `core::round` | 1 766 | coreops:14 |
 | `core::sign` | 1 093 | coreops:15 |
 | `core::sign_int` | 885 | coreops:16 |

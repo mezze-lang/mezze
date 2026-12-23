@@ -4,23 +4,23 @@
 
 # set
 
-`std::collections::set` · 52 operations · 51 with a bench row · 44 with a number
+`std::collections::set` · 52 operations · 51 with a bench row · 51 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 31 476 |  |  | — | setprobe:3 |
-| `any` | 1 650 879 726 | 200000 | 8 254 | — | setprobe:7 |
+| `all` | 7 672 | 20000 | 0 | — | setops:1 |
+| `any` | 7 543 | 20000 | 0 | — | setops:2 |
 | `collect_list` | 17 606 | 20000 | 0 | — | setops2:1 |
 | `collect_seq` | 13 948 | 20000 | 0 | — | setops2:2 |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
 | `contains_with_evidence` | 60 202 | 20000 | 3 | — | setops:4 |
 | `count` | 3 027 | 20000 | 0 | — | setops:5 |
 | `difference` | 7 071 | 20000 | 0 | — | setops:6 |
-| `empty` | — | | | | called in mapsurface, setops, no number |
-| `equals` | — | | | | called in setops, no number |
+| `empty` | 2 | 20000 | 0 | — | setops:9 (not converged) |
+| `equals` | 2 | 20000 | 0 | — | setops:10 (not converged) |
 | `filter` | 2 678 | 20000 | 0 | — | setops:9 |
 | `filter_map` | 25 746 | 20000 | 1 | — | setops2:3 |
-| `find` | 37 053 |  |  | — | setprobe:4 |
+| `find` | 8 273 | 20000 | 0 | — | setops:13 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
@@ -35,7 +35,7 @@
 | `insert_with_evidence` | 66 677 | 20000 | 3 | — | setops:19 |
 | `intersection` | 9 835 | 20000 | 0 | — | setops:20 |
 | `is_disjoint` | 4 023 | 20000 | 0 | — | setops:21 |
-| `is_empty` | — | | | | called in setops, no number |
+| `is_empty` | 0 | 20000 | 0 | — | setops:27 (not converged) (<1 ps/elem: folded) |
 | `is_subset` | 10 023 | 20000 | 0 | — | setops:23 |
 | `is_superset` | 10 278 | 20000 | 0 | — | setops:24 |
 | `map` | 38 314 | 20000 | 1 | — | setops:25 |
@@ -43,16 +43,16 @@
 | `max_by` | 18 649 | 20000 | 0 | — | setops:27 |
 | `min` | 14 204 | 20000 | 0 | — | setops:28 |
 | `min_by` | 19 257 | 20000 | 0 | — | setops:29 |
-| `none` | — | | | | called in setops, no number |
+| `none` | 7 610 | 20000 | 0 | — | setops:35 |
 | `partition` | 35 031 | 20000 | 1 | — | setops2:6 |
 | `product` | 914 | 20000 | 0 | — | setops:31 |
 | `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
 | `reduce` | 16 303 | 20000 | 0 | — | setops:33 |
-| `remove` | — | | | | called in setops, no number |
+| `remove` | 11 | 20000 | 0 | — | setops:40 (not converged) |
 | `remove_all` | 36 966 | 20000 | 1 | — | setops:35 |
 | `remove_with_evidence` | 58 690 | 20000 | 2 | — | setops:36 |
-| `singleton` | — | | | | called in setops, no number |
-| `size` | — | | | | called in dequeops, listops, mapsurface, mutationops, seq_reconstruct, seqops, setops, setops2, sorted_setops, no number |
+| `singleton` | 11 100 | 20000 | 0 | — | setops:43 |
+| `size` | 0 | 20000 | 0 | — | setops:44 (not converged) (<1 ps/elem: folded) |
 | `sum` | 729 | 20000 | 0 | — | setops:39 |
 | `sum_float` | 1 721 | 20000 | 0 | — | setops:40 |
 | `symmetric_difference` | 10 712 623 | 1000 | 10 712 | — | mapsurface:31 |

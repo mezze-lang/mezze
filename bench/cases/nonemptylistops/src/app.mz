@@ -17,7 +17,12 @@ use std::effects::args::{ SystemArgs, argv }
 use std::int
 use std::str
 use std::float
+use std::frac
 use std::option
+use std::nat
+use std::char
+use std::result
+use std::datetime
 
 let time_it = { f } -> perform SystemTime in do
   let t0 = monotonic {}
@@ -42,6 +47,11 @@ let thrice = { f } -> do
 let repeat = { f, k, acc } ->
   if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
 
+# There is no Char literal: a Char from a code point (the None arm is never taken).
+let mkchar = { code } -> match char::from_int { code = code } is
+  Some { val } -> val
+  None -> mkchar { code = 97 }
+
 pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -58,7 +68,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
   else if k == 1 then do
     let nbase = option::get_or { opt = nonemptylist::from_seq { xs = base }, def = nonemptylist::singleton { x = 0 } }
     let f = {} -> do
-      let r = nonemptylist::all { xs = nbase, p = { x } -> x % 3 == 0 }
+      let r = nonemptylist::all { xs = nbase, p = { x } -> x >= 0 }
       if r then 1 else 0
     thrice { f = f }
     report { name = "1 all", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -67,7 +77,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
   else if k == 2 then do
     let nbase = option::get_or { opt = nonemptylist::from_seq { xs = base }, def = nonemptylist::singleton { x = 0 } }
     let f = {} -> do
-      let r = nonemptylist::any { xs = nbase, p = { x } -> x % 3 == 0 }
+      let r = nonemptylist::any { xs = nbase, p = { x } -> x < 0 }
       if r then 1 else 0
     thrice { f = f }
     report { name = "2 any", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -227,9 +237,10 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "19 reverse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "19 reverse", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 20 then do
-    let f = {} -> do
-      let r = nonemptylist::singleton { x = n / 2 }
+    let one = { x } -> do
+      let r = nonemptylist::singleton { x = x }
       nonemptylist::size { xs = r }
+    let f = {} -> seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
     report { name = "20 singleton", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
     report { name = "20 singleton", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }

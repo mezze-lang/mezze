@@ -4,13 +4,13 @@
 
 # seq
 
-`std::collections::seq` · 124 operations · 123 with a bench row · 122 with a number
+`std::collections::seq` · 124 operations · 124 with a bench row · 123 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 529 | 20000 | 0 | — | seqops:1 |
-| `all` | 48 | 20000 | 0 | — | seqops:2 |
-| `any` | 30 | 20000 | 0 | — | seqops:3 |
+| `all` | 182 | 20000 | 0 | — | seqops:2 |
+| `any` | 183 | 20000 | 0 | — | seqops:3 |
 | `average` | 2 182 | 20000 | 0 | — | seqops:4 |
 | `binary_search` | 22 | 20000 | 0 | — | seqops:5 |
 | `binary_search_by` | 23 | 20000 | 0 | — | seqops:6 |
@@ -28,17 +28,17 @@
 | `dedup_by` | 32 887 | 20000 | 1 | — | seqops:18 |
 | `distinct` | 10 043 | 20000 | 0 | — | seqops:19 |
 | `drop` | 679 | 20000 | 0 | — | seqops:20 |
-| `drop_while` | 833 | 20000 | 0 | — | seqops:21 |
+| `drop_while` | 646 | 20000 | 0 | — | seqops:21 |
 | `empty` | 34 | 20000 | 0 | — | seqops:22 |
 | `ends_with` | 17 727 | 20000 | 0 | — | seqops:23 |
 | `enumerate` | 530 | 20000 | 0 | — | seqops:24 |
-| `equal_range` | **UNMEASURED** | | | | |
+| `equal_range` | 62 | 20000 | 0 | — | seqops:25 (not converged) |
 | `equals` | 1 134 | 20000 | 0 | — | seqops:25 |
 | `fill` | 796 | 20000 | 0 | — | seqops:26 |
 | `fill_with` | 14 610 | 20000 | 0 | — | seqops:27 |
 | `filter` | 687 | 20000 | 0 | — | seqops:28 |
-| `find` | 0 | 20000 | 0 | — | seqops:29 |
-| `find_index` | 44 | 20000 | 0 | — | seqops:30 |
+| `find` | 180 | 20000 | 0 | — | seqops:30 |
+| `find_index` | 666 | 20000 | 0 | — | seqops:31 |
 | `first` | 4 | 20000 | 0 | — | seqops:31 |
 | `flat_map` | 35 401 | 20000 | 1 | — | seqops:32 |
 | `flatten` | 4 588 | 20000 | 0 | — | seqops:33 |
@@ -75,7 +75,7 @@
 | `min` | 5 994 | 20000 | 0 | — | seqops:63 |
 | `min_by` | 732 | 20000 | 0 | — | seqops:64 |
 | `min_float` | 1 748 | 20000 | 0 | — | seqops:65 |
-| `none` | 0 | 20000 | 0 | — | seqops:66 |
+| `none` | 185 | 20000 | 0 | — | seqops:68 |
 | `nth` | 9 | 20000 | 0 | — | seqops:67 |
 | `of` | 401 | 20000 | 0 | — | seqops:68 |
 | `partition` | 7 316 | 20000 | 0 | — | seqops:69 |
@@ -103,7 +103,7 @@
 | `sort` | 805 | 20000 | 0 | — | seqops:91 |
 | `sort_by` | 13 809 | 20000 | 0 | — | seqops:92 |
 | `sort_by_key` | 26 919 | 20000 | 1 | — | seqops:93 |
-| `span` | 13 | 20000 | 0 | — | seqops:94 |
+| `span` | 15 081 | 20000 | 0 | — | seqops:96 |
 | `split` | 14 318 | 20000 | 0 | — | seqops:95 |
 | `split_at` | 50 | 20000 | 0 | — | seqops:96 |
 | `starts_with` | 1 147 | 20000 | 0 | — | seqops:97 |
@@ -114,7 +114,7 @@
 | `swap` | 3 755 | 20000 | 0 | — | seqops:102 |
 | `tail` | 2 | 20000 | 0 | — | seqops:103 |
 | `take` | 1 | 20000 | 0 | — | seqops:104 |
-| `take_while` | 23 | 20000 | 0 | — | seqops:105 |
+| `take_while` | 668 | 20000 | 0 | — | seqops:107 |
 | `to_deque` | 9 790 | 20000 | 0 | — | seqops:106 |
 | `to_list` | 9 057 | 20000 | 0 | — | seqops:107 |
 | `to_map` | 105 832 | 20000 | 5 | — | seqops:108 |
@@ -133,9 +133,9 @@
 | `zip_with` | 23 397 | 20000 | 1 | — | seqops:121 |
 | `zip_with_index` | 9 446 | 20000 | 0 | — | seqops:122 |
 
-## Unmeasured (1 of 124)
+## Unmeasured (0 of 124)
 
-`equal_range`
+none
 
 ## Rows that bind to no declared op (44)
 

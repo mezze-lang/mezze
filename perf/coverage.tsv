@@ -3948,3 +3948,126 @@ nonemptylist	append_list	18091	20000	1	nonemptylistops (reps 20; single pass; wa
 nonemptylist	from_head_tail	11683	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
 nonemptylist	from_list	12448	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
 nonemptylist	prepend_list	12639	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+list	all	1414	7200	20000	listops:1	2026-12-23
+list	any	1398	7200	20000	listops:2	2026-12-23
+list	drop_while	1269	7200	20000	listops:19	2026-12-23
+list	empty	1	43200	20000	listops:20 (not converged)	2026-12-23
+list	find	1207	7200	20000	listops:27	2026-12-23
+list	find_index	1240	7200	20000	listops:28	2026-12-23
+list	is_sorted_descending	8	43200	20000	listops:50 (not converged)	2026-12-23
+list	none	1390	7200	20000	listops:61	2026-12-23
+list	size	0	43200	20000	listops:76 (not converged) (<1 ps/elem: folded)	2026-12-23
+list	span	19152	200	20000	listops:82	2026-12-23
+list	tail	4	43200	20000	listops:87 (not converged)	2026-12-23
+list	take_while	1228	7200	20000	listops:89	2026-12-23
+list	uncons	8	43200	20000	listops:96 (not converged)	2026-12-23
+deque	all	9233	1200	20000	dequeops:1	2026-12-23
+deque	any	4416	1200	20000	dequeops:2	2026-12-23
+deque	dequeue	8	43200	20000	dequeops:8 (not converged)	2026-12-23
+deque	drop_while	2446	1200	20000	dequeops:10	2026-12-23
+deque	empty	3	43200	20000	dequeops:11 (not converged)	2026-12-23
+deque	find	8944	1200	20000	dequeops:15	2026-12-23
+deque	find_index	8869	1200	20000	dequeops:16	2026-12-23
+deque	last	2	43200	20000	dequeops:31 (not converged)	2026-12-23
+deque	none	4439	1200	20000	dequeops:37	2026-12-23
+deque	peek_back	2	43200	20000	dequeops:39 (not converged)	2026-12-23
+deque	pop	10	43200	20000	dequeops:41 (not converged)	2026-12-23
+deque	pop_back	4	43200	20000	dequeops:42 (not converged)	2026-12-23
+deque	pop_front	3	43200	20000	dequeops:43 (not converged)	2026-12-23
+deque	singleton	14363	200	20000	dequeops:54	2026-12-23
+deque	span	18089	200	20000	dequeops:58	2026-12-23
+deque	take_while	2541	1200	20000	dequeops:63	2026-12-23
+set	all	7672	1200	20000	setops:1	2026-12-23
+set	any	7543	1200	20000	setops:2	2026-12-23
+set	empty	2	43200	20000	setops:9 (not converged)	2026-12-23
+set	equals	2	43200	20000	setops:10 (not converged)	2026-12-23
+set	find	8273	1200	20000	setops:13	2026-12-23
+set	is_empty	0	43200	20000	setops:27 (not converged) (<1 ps/elem: folded)	2026-12-23
+set	none	7610	1200	20000	setops:35	2026-12-23
+set	remove	11	43200	20000	setops:40 (not converged)	2026-12-23
+set	singleton	11100	1200	20000	setops:43	2026-12-23
+set	size	0	43200	20000	setops:44 (not converged) (<1 ps/elem: folded)	2026-12-23
+sorted_set	all	8441	1200	20000	sorted_setops:2	2026-12-23
+sorted_set	any	4197	1200	20000	sorted_setops:3	2026-12-23
+sorted_set	empty	1	43200	20000	sorted_setops:10 (not converged)	2026-12-23
+sorted_set	find	8317	1200	20000	sorted_setops:14	2026-12-23
+sorted_set	head_set	122	43200	20000	sorted_setops:21 (not converged)	2026-12-23
+sorted_set	is_empty	0	43200	20000	sorted_setops:23 (not converged) (<1 ps/elem: folded)	2026-12-23
+sorted_set	max	2	43200	20000	sorted_setops:25 (not converged)	2026-12-23
+sorted_set	min	2	43200	20000	sorted_setops:27 (not converged)	2026-12-23
+sorted_set	none	4088	1200	20000	sorted_setops:29	2026-12-23
+sorted_set	range	12	43200	20000	sorted_setops:33 (not converged)	2026-12-23
+sorted_set	remove	225	43200	20000	sorted_setops:35	2026-12-23
+sorted_set	size	0	43200	20000	sorted_setops:37 (not converged) (<1 ps/elem: folded)	2026-12-23
+sorted_set	tail_set	129	43200	20000	sorted_setops:41 (not converged)	2026-12-23
+sorted_map	ceiling_key	3	43200	20000	sorted_mapops:1 (not converged)	2026-12-23
+sorted_map	floor_key	1	43200	20000	sorted_mapops:10 (not converged)	2026-12-23
+sorted_map	is_empty	3	43200	20000	sorted_mapops:19 (not converged)	2026-12-23
+sorted_map	max_entry	2	43200	20000	sorted_mapops:23 (not converged)	2026-12-23
+sorted_map	max_key	5	43200	20000	sorted_mapops:24 (not converged)	2026-12-23
+sorted_map	min_entry	4	43200	20000	sorted_mapops:25 (not converged)	2026-12-23
+sorted_map	min_key	27	43200	20000	sorted_mapops:26 (not converged)	2026-12-23
+sorted_map	range	22	43200	20000	sorted_mapops:28 (not converged)	2026-12-23
+sorted_map	singleton	37193	200	20000	sorted_mapops:30	2026-12-23
+sorted_map	sub_map	4	43200	20000	sorted_mapops:32 (not converged)	2026-12-23
+map	all	12569	200	20000	mapops:1	2026-12-23
+map	any	13791	200	20000	mapops:2	2026-12-23
+map	empty	0	43200	20000	mapops:7 (not converged) (<1 ps/elem: folded)	2026-12-23
+map	find	12505	200	20000	mapops:12	2026-12-23
+map	none	13213	200	20000	mapops:34	2026-12-23
+map	remove_all	31091	200	20000	mapops:39	2026-12-23
+map	singleton	17129	200	20000	mapops:41	2026-12-23
+map	to_sorted_map	134815	200	20000	mapops:47	2026-12-23
+nonemptylist	all	3959	1200	20000	nonemptylistops:1	2026-12-23
+nonemptylist	any	3972	1200	20000	nonemptylistops:2	2026-12-23
+nonemptylist	cons	216	43200	20000	nonemptylistops:5	2026-12-23
+nonemptylist	get	2	43200	20000	nonemptylistops:12 (not converged)	2026-12-23
+nonemptylist	head	1	43200	20000	nonemptylistops:13 (not converged)	2026-12-23
+nonemptylist	last	1	43200	20000	nonemptylistops:15 (not converged)	2026-12-23
+seq	all	182	43200	20000	seqops:2	2026-12-23
+seq	any	183	43200	20000	seqops:3	2026-12-23
+seq	drop_while	646	7200	20000	seqops:21	2026-12-23
+seq	equal_range	62	43200	20000	seqops:25 (not converged)	2026-12-23
+seq	find	180	43200	20000	seqops:30	2026-12-23
+seq	find_index	666	7200	20000	seqops:31	2026-12-23
+seq	none	185	43200	20000	seqops:68	2026-12-23
+seq	span	15081	200	20000	seqops:96	2026-12-23
+seq	take_while	668	7200	20000	seqops:107	2026-12-23
+iter	all	7336	1200	20000	iterops:1	2026-12-23
+iter	any	7119	1200	20000	iterops:2	2026-12-23
+iter	drop_while	9629	1200	20000	iterops:6	2026-12-23
+iter	empty	4	43200	20000	iterops:7 (not converged)	2026-12-23
+iter	find	7193	1200	20000	iterops:10	2026-12-23
+iter	first	4	43200	20000	iterops:11 (not converged)	2026-12-23
+iter	from_seq	17	43200	20000	iterops:15 (not converged)	2026-12-23
+iter	once	26768	200	20000	iterops:18	2026-12-23
+iter	range_step	30386	200	20000	iterops:20	2026-12-23
+iter	take_while	9928	1200	20000	iterops:24	2026-12-23
+bytes	drop	72	43200	20000	bytesops:3 (not converged)	2026-12-23
+bytes	empty	1	43200	20000	bytesops:4 (not converged)	2026-12-23
+bytes	equals	9	43200	20000	bytesops:6 (not converged)	2026-12-23
+bytes	from_base64	1293068	200	20000	bytesops:8	2026-12-23
+bytes	from_str	17536	1200	20000	bytesops:11	2026-12-23
+bytes	take	41	43200	20000	bytesops:21 (not converged)	2026-12-23
+str	ends_with	9415	1200	20000	strops:5	2026-12-23
+str	glob_match	95025	200	20000	strops:6	2026-12-23
+str	index_of	14498	200	20000	strops:7	2026-12-23
+str	is_empty	8073	1200	20000	strops:8	2026-12-23
+str	last_index_of	12744	200	20000	strops:10	2026-12-23
+str	lines	20139	1200	20000	strops:11	2026-12-23
+str	starts_with	11642	200	20000	strops:20	2026-12-23
+str	substring	9791	1200	20000	strops:21	2026-12-23
+str	trim	9415	1200	20000	strops:28	2026-12-23
+str	trim_end	9091	1200	20000	strops:29	2026-12-23
+str	trim_start	8881	1200	20000	strops:30	2026-12-23
+datetime	duration_days	18765	200	20000	datetimeops:19	2026-12-23
+datetime	duration_hours	19250	200	20000	datetimeops:22	2026-12-23
+datetime	duration_minutes	10073	1200	20000	datetimeops:24	2026-12-23
+datetime	duration_seconds	5661	1200	20000	datetimeops:26	2026-12-23
+datetime	duration_zero	1	43200	20000	datetimeops:30 (not converged)	2026-12-23
+datetime	epoch	3	43200	20000	datetimeops:31 (not converged)	2026-12-23
+datetime	utc	0	43200	20000	datetimeops:60 (not converged) (<1 ps/elem: folded)	2026-12-23
+int	from_nat	7619	1200	20000	intops:5	2026-12-23
+int	pow	2695	1200	20000	intops:15	2026-12-23
+core	pow_int	2723	1200	20000	coreops:12	2026-12-23
+core	pow_nat	8329	1200	20000	coreops:13	2026-12-23

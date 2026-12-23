@@ -4,51 +4,51 @@
 
 # sorted_set
 
-`std::collections::sorted_set` · 46 operations · 46 with a bench row · 35 with a number
+`std::collections::sorted_set` · 46 operations · 46 with a bench row · 46 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 13 552 |  |  | — | dsmore:6 |
-| `all` | — | | | | called in sorted_setops, no number |
-| `any` | 771 655 254 | 200000 | 3 858 | — | setprobe:9 |
+| `all` | 8 441 | 20000 | 0 | — | sorted_setops:2 |
+| `any` | 4 197 | 20000 | 0 | — | sorted_setops:3 |
 | `collect_list` | 10 074 | 20000 | 0 | — | sorted_setops2:1 |
 | `collect_seq` | 8 303 | 20000 | 0 | — | sorted_setops2:2 |
 | `contains` | 12 334 |  |  | — | dsmore:5 |
 | `count` | 4 775 | 20000 | 0 | — | sorted_setops:5 |
 | `difference` | 891 | 20000 | 0 | — | sorted_setops:6 |
 | `drop` | 108 | 20000 | 0 | — | sorted_setops:7 |
-| `empty` | — | | | | called in dsmore, sorted_setops, no number |
+| `empty` | 1 | 20000 | 0 | — | sorted_setops:10 (not converged) |
 | `equals` | 8 538 | 20000 | 0 | — | sorted_setops:9 |
 | `filter` | 4 453 | 20000 | 0 | — | sorted_setops:10 |
 | `filter_map` | 26 336 | 20000 | 1 | — | sorted_setops2:3 |
-| `find` | 24 389 |  |  | — | setprobe:6 |
+| `find` | 8 317 | 20000 | 0 | — | sorted_setops:14 |
 | `fold` | 3 722 | 20000 | 0 | — | sorted_setops:12 |
 | `for_each` | 4 432 | 20000 | 0 | — | sorted_setops:13 |
 | `from_iter` | 11 039 | 20000 | 0 | — | sorted_setops2:4 |
 | `from_list` | 5 734 | 20000 | 0 | — | sorted_setops:14 |
 | `from_seq` | 5 378 | 20000 | 0 | — | sorted_setops:15 |
 | `from_set` | 90 443 | 20000 | 4 | — | sorted_setops:16 |
-| `head_set` | — | | | | called in sorted_setops, no number |
+| `head_set` | 122 | 20000 | 0 | — | sorted_setops:21 (not converged) |
 | `intersect` | 1 318 | 20000 | 0 | — | sorted_setops:18 |
-| `is_empty` | — | | | | called in sorted_setops, no number |
+| `is_empty` | 0 | 20000 | 0 | — | sorted_setops:23 (not converged) (<1 ps/elem: folded) |
 | `map` | 42 173 | 20000 | 2 | — | sorted_setops:20 |
-| `max` | — | | | | called in sorted_setops, no number |
+| `max` | 2 | 20000 | 0 | — | sorted_setops:25 (not converged) |
 | `max_by` | 12 741 | 20000 | 0 | — | sorted_setops:22 |
-| `min` | — | | | | called in sorted_setops, no number |
+| `min` | 2 | 20000 | 0 | — | sorted_setops:27 (not converged) |
 | `min_by` | 11 837 | 20000 | 0 | — | sorted_setops:24 |
-| `none` | — | | | | called in sorted_setops, no number |
+| `none` | 4 088 | 20000 | 0 | — | sorted_setops:29 |
 | `partition` | 25 223 | 20000 | 1 | — | sorted_setops2:5 |
 | `product` | 637 | 20000 | 0 | — | sorted_setops:26 |
 | `product_float` | 653 | 20000 | 0 | — | sorted_setops:27 |
-| `range` | — | | | | called in sorted_setops, no number |
+| `range` | 12 | 20000 | 0 | — | sorted_setops:33 (not converged) |
 | `reduce` | 7 746 | 20000 | 0 | — | sorted_setops:29 |
-| `remove` | — | | | | called in dsmore, sorted_setops, no number |
+| `remove` | 225 | 20000 | 0 | — | sorted_setops:35 |
 | `singleton` | 33 | 20000 | 0 | — | sorted_setops:31 |
-| `size` | — | | | | called in dequeops, dsmore, listops, seq_reconstruct, seqops, setops, sorted_setops, sorted_setops2, no number |
+| `size` | 0 | 20000 | 0 | — | sorted_setops:37 (not converged) (<1 ps/elem: folded) |
 | `sum` | 477 | 20000 | 0 | — | sorted_setops:33 |
 | `sum_float` | 657 | 20000 | 0 | — | sorted_setops:34 |
 | `symmetric_difference` | 1 035 | 20000 | 0 | — | sorted_setops:35 |
-| `tail_set` | — | | | | called in sorted_setops, no number |
+| `tail_set` | 129 | 20000 | 0 | — | sorted_setops:41 (not converged) |
 | `take` | 101 | 20000 | 0 | — | sorted_setops:37 |
 | `to_list` | 7 518 | 20000 | 0 | — | sorted_setops:38 |
 | `to_seq` | 3 815 | 20000 | 0 | — | sorted_setops:39 |

@@ -22,101 +22,103 @@
 22	empty	{} -> ['a]
 23	ends_with	{ xs: ['a], suffix: ['a] } with Eq 'a -> Bool
 24	enumerate	{ xs: ['a] } -> [{ value: 'a, index: Int }]
-25	equals	{ l: ['a], r: ['a] } with Eq 'a -> Bool
-26	fill	{ n: Int, x: 'a } -> ['a]
-27	fill_with	{ n: Int, f: { i: Int } -> 'a <...> } -> ['a] <...>
-28	filter	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> ['a] <...>
-29	find	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Option 'a <...>
-30	find_index	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Option Int <...>
-31	first	{ xs: ['a] } -> Option 'a
-32	flat_map	{ xs: ['a], f: { x: 'a } -> ['b] <...> } -> ['b] <...>
-33	flatten	{ xss: [['a]] } -> ['a]
-34	fold	{ xs: ['a], init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> 'b <...>
-35	for_each	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> {} <...>
-36	from_deque	{ d: Deque 'a } -> ['a]
-37	from_list	{ xs: List 'a } -> ['a]
-38	from_map	{ m: Map 'k 'v } -> [{ k: 'k, v: 'v }]
-39	from_set	{ s: Set 'a } -> ['a]
-40	from_sorted_map	{ m: SortedMap 'k 'v } -> [{ k: 'k, v: 'v }]
-41	from_sorted_set	{ s: SortedSet 'a } -> ['a]
-42	get	{ xs: ['a], i: Int } -> Option 'a
-43	group_by	{ xs: ['a], f: { x: 'a } -> 'k <...> } with Eq 'k, Hash 'k -> [{ key: 'k, values: ['a] }] <...>
-44	group_consecutive	{ xs: ['a] } with Eq 'a -> [['a]]
-45	group_consecutive_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Eq 'b -> [['a]] <...>
-46	head	{ xs: ['a] } -> Option 'a
-47	index_of	{ xs: ['a], x: 'a } with Eq 'a -> Option Int
-48	init	{ xs: ['a] } -> ['a]
-49	insert_at	{ xs: ['a], i: Int, x: 'a } -> ['a]
-50	intersperse	{ xs: ['a], sep: 'a } -> ['a]
-51	is_empty	{ xs: ['a] } -> Bool
-52	is_sorted	{ xs: ['a] } with Ord 'a -> Bool
-53	is_sorted_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Bool <...>
-54	is_sorted_descending	{ xs: ['a] } with Ord 'a -> Bool
-55	last	{ xs: ['a] } -> Option 'a
-56	last_index_of	{ xs: ['a], x: 'a } with Eq 'a -> Option Int
-57	lower_bound	{ xs: ['a], x: 'a } with Ord 'a -> Int
-58	map	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> ['b] <...>
-59	max	{ xs: ['a] } with Ord 'a -> Option 'a
-60	max_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
-61	max_float	{ xs: [Float] } -> Option Float
-62	median	{ xs: [Float] } -> Option Float
-63	min	{ xs: ['a] } with Ord 'a -> Option 'a
-64	min_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
-65	min_float	{ xs: [Float] } -> Option Float
-66	none	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Bool <...>
-67	nth	{ xs: ['a], i: Int } -> Option 'a
-68	of	{ x: 'a, xs: ['a] } -> ['a]
-69	partition	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> { pass: ['a], fail: ['a] } <...>
-70	permutations	{ xs: ['a] } -> [['a]]
-71	product	{ xs: [Int] } -> Int
-72	product_float	{ xs: [Float] } -> Float
-73	push	{ xs: ['a], x: 'a } -> ['a]
-74	push_front	{ xs: ['a], x: 'a } -> ['a]
-75	range	{ start: Int, end: Int } -> [Int]
-76	range_step	{ start: Int, end: Int, step: Int } -> [Int]
-77	reduce	{ xs: ['a], f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
-78	remove	{ xs: ['a], i: Int } -> Option ['a]
-79	remove_at	{ xs: ['a], i: Int } -> Option ['a]
-80	replace	{ xs: ['a], old: 'a, new_val: 'a } with Eq 'a -> ['a]
-81	replace_all	{ xs: ['a], old: 'a, new_val: 'a } with Eq 'a -> ['a]
-82	reverse	{ xs: ['a] } -> ['a]
-83	rotate_left	{ xs: ['a], n: Int } -> ['a]
-84	rotate_right	{ xs: ['a], n: Int } -> ['a]
-85	scan	{ xs: ['a], init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> ['b] <...>
-86	set	{ xs: ['a], i: Int, x: 'a } -> Option ['a]
-87	singleton	{ x: 'a } -> ['a]
-88	size	{ xs: ['a] } -> Int
-89	slice	{ xs: ['a], start: Int, end: Int } -> ['a]
-90	sliding	{ xs: ['a], size: Int } -> [['a]]
-91	sort	{ xs: ['a] } with Ord 'a -> ['a]
-92	sort_by	{ xs: ['a], cmp: { a: 'a, b: 'a } -> Bool <...> } -> ['a] <...>
-93	sort_by_key	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> ['a] <...>
-94	span	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> { l: ['a], r: ['a] } <...>
-95	split	{ xs: ['a], sep: 'a } with Eq 'a -> [['a]]
-96	split_at	{ xs: ['a], i: Int } -> { l: ['a], r: ['a] }
-97	starts_with	{ xs: ['a], prefix: ['a] } with Eq 'a -> Bool
-98	stddev	{ xs: [Float] } -> Option Float
-99	subsequences	{ xs: ['a] } -> [['a]]
-100	sum	{ xs: [Int] } -> Int
-101	sum_float	{ xs: [Float] } -> Float
-102	swap	{ xs: ['a], i: Int, j: Int } -> Option ['a]
-103	tail	{ xs: ['a] } -> ['a]
-104	take	{ xs: ['a], n: Int } -> ['a]
-105	take_while	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> ['a] <...>
-106	to_deque	{ xs: ['a] } -> Deque 'a
-107	to_list	{ xs: ['a] } -> List 'a
-108	to_map	{ xs: [{ k: 'k, v: 'v }] } with Eq 'k, Hash 'k -> Map 'k 'v
-109	to_set	{ xs: ['a] } with Eq 'a, Hash 'a -> Set 'a
-110	to_sorted_map	{ xs: [{ k: 'k, v: 'v }] } with Ord 'k -> SortedMap 'k 'v
-111	to_sorted_set	{ xs: ['a] } with Ord 'a -> SortedSet 'a
-112	unique	{ xs: ['a] } with Eq 'a, Hash 'a -> ['a]
-113	unzip	{ xs: [{ fst: 'a, snd: 'b }] } -> { fsts: ['a], snds: ['b] }
-114	update	{ xs: ['a], i: Int, f: { x: 'a } -> 'a <...> } -> Option ['a] <...>
-115	upper_bound	{ xs: ['a], x: 'a } with Ord 'a -> Int
-116	variance	{ xs: [Float] } -> Option Float
-117	windows	{ xs: ['a], size: Int } -> [['a]]
-118	zip	{ xs: ['a], ys: ['b] } -> [{ fst: 'a, snd: 'b }]
-119	zip3	{ xs: ['a], ys: ['b], zs: ['c] } -> [{ fst: 'a, snd: 'b, thd: 'c }]
-120	zip4	{ xs: ['a], ys: ['b], zs: ['c], ws: ['d] } -> [{ fst: 'a, snd: 'b, thd: 'c, fth: 'd }]
-121	zip_with	{ xs: ['a], ys: ['b], f: { a: 'a, b: 'b } -> 'c <...> } -> ['c] <...>
-122	zip_with_index	{ xs: ['a] } -> [{ value: 'a, index: Int }]
+25	equal_range	{ xs: ['a], x: 'a } with Ord 'a -> { start: Int, end: Int }
+26	equals	{ l: ['a], r: ['a] } with Eq 'a -> Bool
+27	fill	{ n: Int, x: 'a } -> ['a]
+28	fill_with	{ n: Int, f: { i: Int } -> 'a <...> } -> ['a] <...>
+29	filter	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> ['a] <...>
+30	find	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Option 'a <...>
+31	find_index	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Option Int <...>
+32	first	{ xs: ['a] } -> Option 'a
+33	flat_map	{ xs: ['a], f: { x: 'a } -> ['b] <...> } -> ['b] <...>
+34	flatten	{ xss: [['a]] } -> ['a]
+35	fold	{ xs: ['a], init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> 'b <...>
+36	for_each	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> {} <...>
+37	from_deque	{ d: Deque 'a } -> ['a]
+38	from_list	{ xs: List 'a } -> ['a]
+39	from_map	{ m: Map 'k 'v } -> [{ k: 'k, v: 'v }]
+40	from_set	{ s: Set 'a } -> ['a]
+41	from_sorted_map	{ m: SortedMap 'k 'v } -> [{ k: 'k, v: 'v }]
+42	from_sorted_set	{ s: SortedSet 'a } -> ['a]
+43	get	{ xs: ['a], i: Int } -> Option 'a
+44	group_by	{ xs: ['a], f: { x: 'a } -> 'k <...> } with Eq 'k, Hash 'k -> [{ key: 'k, values: ['a] }] <...>
+45	group_consecutive	{ xs: ['a] } with Eq 'a -> [['a]]
+46	group_consecutive_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Eq 'b -> [['a]] <...>
+47	head	{ xs: ['a] } -> Option 'a
+48	index_of	{ xs: ['a], x: 'a } with Eq 'a -> Option Int
+49	init	{ xs: ['a] } -> ['a]
+50	insert_at	{ xs: ['a], i: Int, x: 'a } -> ['a]
+51	intersperse	{ xs: ['a], sep: 'a } -> ['a]
+52	is_empty	{ xs: ['a] } -> Bool
+53	is_sorted	{ xs: ['a] } with Ord 'a -> Bool
+54	is_sorted_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Bool <...>
+55	is_sorted_descending	{ xs: ['a] } with Ord 'a -> Bool
+56	join	{ xs: [Str], sep: Str } -> Str
+57	last	{ xs: ['a] } -> Option 'a
+58	last_index_of	{ xs: ['a], x: 'a } with Eq 'a -> Option Int
+59	lower_bound	{ xs: ['a], x: 'a } with Ord 'a -> Int
+60	map	{ xs: ['a], f: { x: 'a } -> 'b <...> } -> ['b] <...>
+61	max	{ xs: ['a] } with Ord 'a -> Option 'a
+62	max_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+63	max_float	{ xs: [Float] } -> Option Float
+64	median	{ xs: [Float] } -> Option Float
+65	min	{ xs: ['a] } with Ord 'a -> Option 'a
+66	min_by	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+67	min_float	{ xs: [Float] } -> Option Float
+68	none	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> Bool <...>
+69	nth	{ xs: ['a], i: Int } -> Option 'a
+70	of	{ x: 'a, xs: ['a] } -> ['a]
+71	partition	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> { pass: ['a], fail: ['a] } <...>
+72	permutations	{ xs: ['a] } -> [['a]]
+73	product	{ xs: [Int] } -> Int
+74	product_float	{ xs: [Float] } -> Float
+75	push	{ xs: ['a], x: 'a } -> ['a]
+76	push_front	{ xs: ['a], x: 'a } -> ['a]
+77	range	{ start: Int, end: Int } -> [Int]
+78	range_step	{ start: Int, end: Int, step: Int } -> [Int]
+79	reduce	{ xs: ['a], f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+80	remove	{ xs: ['a], i: Int } -> Option ['a]
+81	remove_at	{ xs: ['a], i: Int } -> Option ['a]
+82	replace	{ xs: ['a], old: 'a, new_val: 'a } with Eq 'a -> ['a]
+83	replace_all	{ xs: ['a], old: 'a, new_val: 'a } with Eq 'a -> ['a]
+84	reverse	{ xs: ['a] } -> ['a]
+85	rotate_left	{ xs: ['a], n: Int } -> ['a]
+86	rotate_right	{ xs: ['a], n: Int } -> ['a]
+87	scan	{ xs: ['a], init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> ['b] <...>
+88	set	{ xs: ['a], i: Int, x: 'a } -> Option ['a]
+89	singleton	{ x: 'a } -> ['a]
+90	size	{ xs: ['a] } -> Int
+91	slice	{ xs: ['a], start: Int, end: Int } -> ['a]
+92	sliding	{ xs: ['a], size: Int } -> [['a]]
+93	sort	{ xs: ['a] } with Ord 'a -> ['a]
+94	sort_by	{ xs: ['a], cmp: { a: 'a, b: 'a } -> Bool <...> } -> ['a] <...>
+95	sort_by_key	{ xs: ['a], f: { x: 'a } -> 'b <...> } with Ord 'b -> ['a] <...>
+96	span	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> { l: ['a], r: ['a] } <...>
+97	split	{ xs: ['a], sep: 'a } with Eq 'a -> [['a]]
+98	split_at	{ xs: ['a], i: Int } -> { l: ['a], r: ['a] }
+99	starts_with	{ xs: ['a], prefix: ['a] } with Eq 'a -> Bool
+100	stddev	{ xs: [Float] } -> Option Float
+101	subsequences	{ xs: ['a] } -> [['a]]
+102	sum	{ xs: [Int] } -> Int
+103	sum_float	{ xs: [Float] } -> Float
+104	swap	{ xs: ['a], i: Int, j: Int } -> Option ['a]
+105	tail	{ xs: ['a] } -> ['a]
+106	take	{ xs: ['a], n: Int } -> ['a]
+107	take_while	{ xs: ['a], p: { x: 'a } -> Bool <...> } -> ['a] <...>
+108	to_deque	{ xs: ['a] } -> Deque 'a
+109	to_list	{ xs: ['a] } -> List 'a
+110	to_map	{ xs: [{ k: 'k, v: 'v }] } with Eq 'k, Hash 'k -> Map 'k 'v
+111	to_set	{ xs: ['a] } with Eq 'a, Hash 'a -> Set 'a
+112	to_sorted_map	{ xs: [{ k: 'k, v: 'v }] } with Ord 'k -> SortedMap 'k 'v
+113	to_sorted_set	{ xs: ['a] } with Ord 'a -> SortedSet 'a
+114	unique	{ xs: ['a] } with Eq 'a, Hash 'a -> ['a]
+115	unzip	{ xs: [{ fst: 'a, snd: 'b }] } -> { fsts: ['a], snds: ['b] }
+116	update	{ xs: ['a], i: Int, f: { x: 'a } -> 'a <...> } -> Option ['a] <...>
+117	upper_bound	{ xs: ['a], x: 'a } with Ord 'a -> Int
+118	variance	{ xs: [Float] } -> Option Float
+119	windows	{ xs: ['a], size: Int } -> [['a]]
+120	zip	{ xs: ['a], ys: ['b] } -> [{ fst: 'a, snd: 'b }]
+121	zip3	{ xs: ['a], ys: ['b], zs: ['c] } -> [{ fst: 'a, snd: 'b, thd: 'c }]
+122	zip4	{ xs: ['a], ys: ['b], zs: ['c], ws: ['d] } -> [{ fst: 'a, snd: 'b, thd: 'c, fth: 'd }]
+123	zip_with	{ xs: ['a], ys: ['b], f: { a: 'a, b: 'b } -> 'c <...> } -> ['c] <...>
+124	zip_with_index	{ xs: ['a] } -> [{ value: 'a, index: Int }]

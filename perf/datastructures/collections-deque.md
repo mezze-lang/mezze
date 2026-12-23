@@ -4,26 +4,26 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 72 with a bench row · 59 with a number · point floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 72 with a bench row · 72 with a number · point floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | — | | | | called in dequeops, no number |
-| `any` | — | | | | called in dequeops, no number |
+| `all` | 9 233 | 20000 | 0 | — | dequeops:1 |
+| `any` | 4 416 | 20000 | 0 | — | dequeops:2 |
 | `concat` | 704 | 20000 | 0 | — | dequeops:3 |
 | `contains` | 4 821 | 20000 | 0 | — | dequeops:4 |
 | `count` | 2 411 | 20000 | 0 | — | dequeops:5 |
 | `dedup` | 19 668 | 20000 | 0 | — | dequeops:6 |
 | `dedup_by` | 24 467 | 20000 | 1 | — | dequeops:7 |
-| `dequeue` | — | | | | called in dequeops, no number |
+| `dequeue` | 8 | 20000 | 0 | — | dequeops:8 (not converged) |
 | `drop` | 2 468 | 20000 | 0 | — | dequeops:9 |
-| `drop_while` | 2 588 | 20000 | 0 | — | dequeops:10 |
-| `empty` | — | | | | called in dequeops, dsmore, no number |
+| `drop_while` | 2 446 | 20000 | 0 | — | dequeops:10 |
+| `empty` | 3 | 20000 | 0 | — | dequeops:11 (not converged) |
 | `enqueue` | 318 | 20000 | 0 | — | dequeops:12 |
 | `equals` | 8 980 | 20000 | 0 | — | dequeops:13 |
 | `filter` | 2 601 | 20000 | 0 | — | dequeops:14 |
-| `find` | — | | | | called in dequeops, no number |
-| `find_index` | — | | | | called in dequeops, no number |
+| `find` | 8 944 | 20000 | 0 | — | dequeops:15 |
+| `find_index` | 8 869 | 20000 | 0 | — | dequeops:16 |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 489 | 20000 | 0 | — | dequeops:18 |
@@ -39,19 +39,19 @@
 | `index_of` | 2 575 | 20000 | 0 | — | dequeops:27 |
 | `intersperse` | 13 674 | 20000 | 0 | — | dequeops:28 |
 | `is_empty` | 788 |  |  | 1.8x | dequeabi:2 |
-| `last` | — | | | | called in dequeops, no number |
+| `last` | 2 | 20000 | 0 | — | dequeops:31 (not converged) |
 | `map` | 1 491 | 20000 | 0 | — | dequeops:31 |
 | `max` | 7 819 | 20000 | 0 | — | dequeops:32 |
 | `max_by` | 17 612 | 20000 | 0 | — | dequeops:33 |
 | `min` | 7 026 | 20000 | 0 | — | dequeops:34 |
 | `min_by` | 16 339 | 20000 | 0 | — | dequeops:35 |
-| `none` | — | | | | called in dequeops, no number |
+| `none` | 4 439 | 20000 | 0 | — | dequeops:37 |
 | `partition` | 13 021 | 20000 | 0 | — | dequeops2:2 |
-| `peek_back` | — | | | | called in dequeops, no number |
+| `peek_back` | 2 | 20000 | 0 | — | dequeops:39 (not converged) |
 | `peek_front` | 6 744 |  |  | 15.7x | dequeabi:3 |
-| `pop` | — | | | | called in dequeops, no number |
-| `pop_back` | — | | | | called in dequeops, no number |
-| `pop_front` | — | | | | called in dequeops, no number |
+| `pop` | 10 | 20000 | 0 | — | dequeops:41 (not converged) |
+| `pop_back` | 4 | 20000 | 0 | — | dequeops:42 (not converged) |
+| `pop_front` | 3 | 20000 | 0 | — | dequeops:43 (not converged) |
 | `product` | 922 | 20000 | 0 | — | dequeops:42 |
 | `product_float` | 780 | 20000 | 0 | — | dequeops:43 |
 | `push` | 340 | 20000 | 0 | — | dequeops:44 |
@@ -62,16 +62,16 @@
 | `rotate_left` | 7 565 | 20000 | 0 | — | dequeops:49 |
 | `rotate_right` | 6 997 | 20000 | 0 | — | dequeops:50 |
 | `scan` | 18 277 | 20000 | 0 | — | dequeops:51 |
-| `singleton` | — | | | | called in dequeops, no number |
+| `singleton` | 14 363 | 20000 | 0 | — | dequeops:54 |
 | `size` | 430 |  |  | 1.0x | dsmore:7 |
 | `slice` | 3 782 | 20000 | 0 | — | dequeops:54 |
 | `sort` | 10 474 | 20000 | 0 | — | dequeops:55 |
-| `span` | 9 233 | 20000 | 0 | — | dequeops2:3 |
+| `span` | 18 089 | 20000 | 0 | — | dequeops:58 |
 | `split_at` | 7 573 | 20000 | 0 | — | dequeops2:4 |
 | `sum` | 731 | 20000 | 0 | — | dequeops:56 |
 | `sum_float` | 797 | 20000 | 0 | — | dequeops:57 |
 | `take` | 1 397 | 20000 | 0 | — | dequeops:58 |
-| `take_while` | 1 413 | 20000 | 0 | — | dequeops:59 |
+| `take_while` | 2 541 | 20000 | 0 | — | dequeops:63 |
 | `to_list` | 4 735 | 20000 | 0 | — | dequeops:60 |
 | `to_map` | 54 341 | 20000 | 2 | — | dequeops:61 |
 | `to_seq` | 1 446 | 20000 | 0 | — | dequeops:62 |

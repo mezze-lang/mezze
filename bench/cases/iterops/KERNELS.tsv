@@ -10,17 +10,18 @@
 10	find	{ it: Iter 'a, p: { x: 'a } -> Bool <...> } -> Option 'a <...>
 11	first	{ it: Iter 'a } -> Option 'a
 12	fold	{ it: Iter 'a, init: 'b, f: { acc: 'b, x: 'a } -> 'b <...> } -> 'b <...>
-13	from_list	{ xs: List 'a } -> Iter 'a
-14	from_seq	{ xs: ['a] } -> Iter 'a
-15	last	{ it: Iter 'a } -> Option 'a
-16	map	{ it: Iter 'a, f: { x: 'a } -> 'b } -> Iter 'b
-17	once	{ val: 'a } -> Iter 'a
-18	range	{ start: Int, end: Int } -> Iter Int
-19	range_step	{ start: Int, end: Int, step: Int } -> Iter Int
-20	reduce	{ it: Iter 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
-21	sum	{ it: Iter Int } -> Int
-22	take	{ it: Iter 'a, n: Int } -> Iter 'a
-23	take_while	{ it: Iter 'a, p: { x: 'a } -> Bool } -> Iter 'a
-24	to_list	{ it: Iter 'a } -> List 'a
-25	to_seq	{ it: Iter 'a } -> ['a]
-26	zip	{ a: Iter 'a, b: Iter 'b } -> Iter { fst: 'a, snd: 'b }
+13	for_each	{ it: Iter 'a, f: { x: 'a } -> {} <...> } -> {} <...>
+14	from_list	{ xs: List 'a } -> Iter 'a
+15	from_seq	{ xs: ['a] } -> Iter 'a
+16	last	{ it: Iter 'a } -> Option 'a
+17	map	{ it: Iter 'a, f: { x: 'a } -> 'b } -> Iter 'b
+18	once	{ val: 'a } -> Iter 'a
+19	range	{ start: Int, end: Int } -> Iter Int
+20	range_step	{ start: Int, end: Int, step: Int } -> Iter Int
+21	reduce	{ it: Iter 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+22	sum	{ it: Iter Int } -> Int
+23	take	{ it: Iter 'a, n: Int } -> Iter 'a
+24	take_while	{ it: Iter 'a, p: { x: 'a } -> Bool } -> Iter 'a
+25	to_list	{ it: Iter 'a } -> List 'a
+26	to_seq	{ it: Iter 'a } -> ['a]
+27	zip	{ a: Iter 'a, b: Iter 'b } -> Iter { fst: 'a, snd: 'b }

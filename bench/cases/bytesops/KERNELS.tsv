@@ -22,3 +22,4 @@
 22	to_base64	{ b: Bytes } -> Str
 23	to_hex	{ b: Bytes } -> Str
 24	to_seq	{ b: Bytes } -> [Int]
+25	to_str	{ b: Bytes } -> Result Str Str

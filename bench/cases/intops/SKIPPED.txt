@@ -1,1 +1,0 @@
-from_nat	argument n: Nat

@@ -4,11 +4,11 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 38 with a bench row · 28 with a number · point floor `sorted_map::size` = 419 ps
+`std::collections::sorted_map` · 38 operations · 38 with a bench row · 38 with a number · point floor `sorted_map::size` = 419 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `ceiling_key` | — | | | | called in dsmore, sorted_mapops, no number |
+| `ceiling_key` | 3 | 20000 | 0 | — | sorted_mapops:1 (not converged) |
 | `contains_key` | 12 070 |  |  | 28.8x | dsmore:2 |
 | `drop` | 205 | 20000 | 0 | — | sorted_mapops:3 |
 | `empty` | 5 232 |  |  | 12.5x | surface:41 |
@@ -17,7 +17,7 @@
 | `filter` | 11 886 | 20000 | 0 | — | sorted_mapops:7 |
 | `filter_keys` | 13 254 | 20000 | 0 | — | sorted_mapops:8 |
 | `filter_values` | 17 190 | 20000 | 0 | — | sorted_mapops:9 |
-| `floor_key` | — | | | | called in dsmore, sorted_mapops, no number |
+| `floor_key` | 1 | 20000 | 0 | — | sorted_mapops:10 (not converged) |
 | `fold` | 9 922 | 20000 | 0 | — | sorted_mapops2:1 |
 | `from_iter` | 70 995 | 20000 | 3 | — | sorted_mapops2:2 |
 | `from_list` | 58 710 | 20000 | 2 | — | sorted_mapops:11 |
@@ -26,20 +26,20 @@
 | `head_map` | 216 | 20000 | 0 | — | sorted_mapops:14 |
 | `insert` | 217 | 20000 | 0 | — | sorted_mapops:15 |
 | `invert` | 43 757 | 20000 | 2 | — | sorted_mapops:16 |
-| `is_empty` | — | | | | called in sorted_mapops, no number |
+| `is_empty` | 3 | 20000 | 0 | — | sorted_mapops:19 (not converged) |
 | `keys` | 5 179 | 20000 | 0 | — | sorted_mapops:18 |
 | `map_keys` | 57 666 | 20000 | 2 | — | sorted_mapops:19 |
 | `map_values` | 17 669 | 20000 | 0 | — | sorted_mapops:20 |
-| `max_entry` | — | | | | called in sorted_mapops, no number |
-| `max_key` | — | | | | called in sorted_mapops, no number |
-| `min_entry` | — | | | | called in sorted_mapops, no number |
-| `min_key` | — | | | | called in sorted_mapops, no number |
+| `max_entry` | 2 | 20000 | 0 | — | sorted_mapops:23 (not converged) |
+| `max_key` | 5 | 20000 | 0 | — | sorted_mapops:24 (not converged) |
+| `min_entry` | 4 | 20000 | 0 | — | sorted_mapops:25 (not converged) |
+| `min_key` | 27 | 20000 | 0 | — | sorted_mapops:26 (not converged) |
 | `partition` | 240 489 | 20000 | 12 | — | sorted_mapops2:3 |
-| `range` | — | | | | called in sorted_mapops, no number |
+| `range` | 22 | 20000 | 0 | — | sorted_mapops:28 (not converged) |
 | `remove` | 425 | 20000 | 0 | — | sorted_mapops:26 |
-| `singleton` | — | | | | called in sorted_mapops, no number |
+| `singleton` | 37 193 | 20000 | 1 | — | sorted_mapops:30 |
 | `size` | 419 |  |  | 1.0x | dsmore:4 |
-| `sub_map` | — | | | | called in sorted_mapops, no number |
+| `sub_map` | 4 | 20000 | 0 | — | sorted_mapops:32 (not converged) |
 | `sum_values` | 695 | 20000 | 0 | — | sorted_mapops:30 |
 | `tail_map` | 217 | 20000 | 0 | — | sorted_mapops:31 |
 | `take` | 212 | 20000 | 0 | — | sorted_mapops:32 |

@@ -4,7 +4,7 @@
 
 # int
 
-`std::int` · 19 operations · 18 with a bench row · 17 with a number
+`std::int` · 19 operations · 19 with a bench row · 19 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -12,7 +12,7 @@
 | `add` | 743 | 20000 | 0 | — | intops:2 |
 | `clamp` | 639 | 20000 | 0 | — | intops:3 |
 | `divide` | 846 | 20000 | 0 | — | intops:4 |
-| `from_nat` | **UNMEASURED** | | | | |
+| `from_nat` | 7 619 | 20000 | 0 | — | intops:5 |
 | `from_str` | 24 338 | 20000 | 1 | — | intops:5 |
 | `gcd` | 10 549 | 20000 | 0 | — | intops:6 |
 | `is_even` | 752 | 20000 | 0 | — | intops:7 |
@@ -22,15 +22,15 @@
 | `min` | 726 | 20000 | 0 | — | intops:11 |
 | `modulo` | 1 064 | 20000 | 0 | — | intops:12 |
 | `multiply` | 732 | 20000 | 0 | — | intops:13 |
-| `pow` | — | | | | called in intops, no number |
+| `pow` | 2 695 | 20000 | 0 | — | intops:15 |
 | `sign` | 760 | 20000 | 0 | — | intops:15 |
 | `subtract` | 762 | 20000 | 0 | — | intops:16 |
 | `to_nat` | 7 081 | 20000 | 0 | — | intops:17 |
 | `to_str` | 7 671 | 20000 | 0 | — | intops:18 |
 
-## Unmeasured (1 of 19)
+## Unmeasured (0 of 19)
 
-`from_nat`
+none
 
 ## Rows that bind to no declared op (23)
 

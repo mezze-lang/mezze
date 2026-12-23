@@ -4,37 +4,37 @@
 
 # iter
 
-`std::collections::iter` · 31 operations · 29 with a bench row · 22 with a number
+`std::collections::iter` · 31 operations · 29 with a bench row · 28 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 94 |  |  | — | scsink |
-| `any` | 74 |  |  | — | scsink |
+| `all` | 7 336 | 20000 | 0 | — | iterops:1 |
+| `any` | 7 119 | 20000 | 0 | — | iterops:2 |
 | `chain` | 883 | 20000 | 0 | — | iterops:3 |
 | `count` | 120 |  |  | — | iter_perf_compare:4 |
 | `cursor` | **UNMEASURED** | | | | |
 | `cursor_next` | **UNMEASURED** | | | | |
 | `drop` | 657 | 20000 | 0 | — | iterops:5 |
-| `drop_while` | 4 656 | 20000 | 0 | — | iterops:6 |
-| `empty` | — | | | | called in iterops, no number |
+| `drop_while` | 9 629 | 20000 | 0 | — | iterops:6 |
+| `empty` | 4 | 20000 | 0 | — | iterops:7 (not converged) |
 | `enumerate` | 11 767 | 20000 | 0 | — | iterops:8 |
 | `filter` | 8 499 | 20000 | 0 | — | iterops:9 |
-| `find` | 75 |  |  | — | scsink |
-| `first` | — | | | | called in iterops, no number |
+| `find` | 7 193 | 20000 | 0 | — | iterops:10 |
+| `first` | 4 | 20000 | 0 | — | iterops:11 (not converged) |
 | `flat_map` | 494 |  |  | — | iter_perf_compare:10 |
 | `fold` | 2 898 | 20000 | 0 | — | iterops:12 |
 | `for_each` | 2 535 | 20000 | 0 | — | iterops2:1 |
 | `from_list` | 3 170 | 20000 | 0 | — | iterops:13 |
-| `from_seq` | — | | | | called in asyncops, collfold, contloop, contsurface, dequeops, dequeops2, fiberloop, filtercap, intloop, iterops, iterops2, iterremit, listops, mapops, mapops2, mutationops, parloop, seqops, setops2, sorted_mapops, sorted_mapops2, sorted_setops2, no number |
+| `from_seq` | 17 | 20000 | 0 | — | iterops:15 (not converged) |
 | `last` | 1 792 | 20000 | 0 | — | iterops:15 |
 | `map` | 8 080 | 20000 | 0 | — | iterops:16 |
-| `once` | — | | | | called in iterops, no number |
+| `once` | 26 768 | 20000 | 1 | — | iterops:18 |
 | `range` | 212 | 20000 | 0 | — | iterops:18 |
-| `range_step` | — | | | | called in iterops, no number |
+| `range_step` | 30 386 | 20000 | 1 | — | iterops:20 |
 | `reduce` | 11 367 | 20000 | 0 | — | iterops:20 |
 | `sum` | 2 558 | 20000 | 0 | — | iterops:21 |
 | `take` | 264 | 20000 | 0 | — | iterops:22 |
-| `take_while` | — | | | | called in iterops, no number |
+| `take_while` | 9 928 | 20000 | 0 | — | iterops:24 |
 | `to_list` | 9 760 | 20000 | 0 | — | iterops:24 |
 | `to_seq` | 6 285 | 20000 | 0 | — | iterops:25 |
 | `unfold` | — | | | | called in iterremit, recfields, no number |

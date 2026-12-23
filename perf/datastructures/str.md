@@ -4,7 +4,7 @@
 
 # str
 
-`std::str` · 32 operations · 31 with a bench row · 20 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 31 with a bench row · 31 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -12,13 +12,13 @@
 | `chars` | 4 998 | 20000 | 0 | — | strops:2 |
 | `concat` | 22 747 |  |  | 44.7x | surface:2 SVM |
 | `contains` | 5 388 |  |  | 10.6x | surface:3 |
-| `ends_with` | — | | | | called in strops, no number |
-| `glob_match` | — | | | | called in strops, no number |
-| `index_of` | — | | | | called in polyglot_interop, polyglot_jvm, strops, no number |
-| `is_empty` | — | | | | called in strops, no number |
+| `ends_with` | 9 415 | 20000 | 0 | — | strops:5 |
+| `glob_match` | 95 025 | 20000 | 4 | — | strops:6 |
+| `index_of` | 14 498 | 20000 | 0 | — | strops:7 |
+| `is_empty` | 8 073 | 20000 | 0 | — | strops:8 |
 | `join` | 10 949 | 20000 | 0 | — | strops:9 |
-| `last_index_of` | — | | | | called in strops, no number |
-| `lines` | — | | | | called in strops, no number |
+| `last_index_of` | 12 744 | 20000 | 0 | — | strops:10 |
+| `lines` | 20 139 | 20000 | 1 | — | strops:11 |
 | `pad_left` | 2 022 484 |  |  | 3973.4x | strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `pad_right` | 2 127 409 |  |  | 4179.6x | strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `repeat` | 741 155 | 20000 | 37 | — | strops:12 |
@@ -27,8 +27,8 @@
 | `reverse` | 320 | 20000 | 0 | — | strops:15 |
 | `size` | 509 |  |  | 1.0x | surface:1 SVM |
 | `split` | 4 344 | 20000 | 0 | — | strops:17 |
-| `starts_with` | — | | | | called in strops, no number |
-| `substring` | — | | | | called in allocsurface, strops, no number |
+| `starts_with` | 11 642 | 20000 | 0 | — | strops:20 |
+| `substring` | 9 791 | 20000 | 0 | — | strops:21 |
 | `to_camel_case` | 2 150 | 20000 | 0 | — | strops:20 |
 | `to_kebab_case` | 3 617 | 20000 | 0 | — | strops:21 |
 | `to_lower` | 208 | 20000 | 0 | — | strops:22 |
@@ -36,9 +36,9 @@
 | `to_snake_case` | 3 585 | 20000 | 0 | — | strops:24 |
 | `to_str` | **UNMEASURED** | | | | |
 | `to_upper` | 1 001 | 20000 | 0 | — | strops:25 |
-| `trim` | — | | | | called in strops, no number |
-| `trim_end` | — | | | | called in strops, no number |
-| `trim_start` | — | | | | called in strops, no number |
+| `trim` | 9 415 | 20000 | 0 | — | strops:28 |
+| `trim_end` | 9 091 | 20000 | 0 | — | strops:29 |
+| `trim_start` | 8 881 | 20000 | 0 | — | strops:30 |
 | `words` | 1 124 | 20000 | 0 | — | strops:29 |
 
 ## Unmeasured (1 of 32)

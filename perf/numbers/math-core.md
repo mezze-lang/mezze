@@ -4,7 +4,7 @@
 
 # core
 
-`std::math::core` · 19 operations · 17 with a bench row · 15 with a number
+`std::math::core` · 19 operations · 17 with a bench row · 17 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,8 +21,8 @@
 | `min` | 723 | 20000 | 0 | — | coreops:10 |
 | `pi` | **UNMEASURED** | | | | |
 | `pow` | 9 280 | 20000 | 0 | — | coreops:11 |
-| `pow_int` | — | | | | called in coreops, no number |
-| `pow_nat` | — | | | | called in coreops, no number |
+| `pow_int` | 2 723 | 20000 | 0 | — | coreops:12 |
+| `pow_nat` | 8 329 | 20000 | 0 | — | coreops:13 |
 | `round` | 1 766 | 20000 | 0 | — | coreops:14 |
 | `sign` | 1 093 | 20000 | 0 | — | coreops:15 |
 | `sign_int` | 885 | 20000 | 0 | — | coreops:16 |

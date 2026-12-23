@@ -4,7 +4,7 @@
 
 # datetime
 
-`std::datetime` · 66 operations · 66 with a bench row · 59 with a number
+`std::datetime` · 66 operations · 66 with a bench row · 66 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -26,19 +26,19 @@
 | `diff_millis` | 15 250 | 20000 | 0 | — | datetimeops:14 |
 | `diff_nanos` | 14 384 | 20000 | 0 | — | datetimeops:15 |
 | `diff_seconds` | 15 828 | 20000 | 0 | — | datetimeops:16 |
-| `duration_days` | — | | | | called in datetimeops, no number |
+| `duration_days` | 18 765 | 20000 | 0 | — | datetimeops:19 |
 | `duration_decode` | 2 822 418 | 20000 | 141 | — | datetimeops:18 |
 | `duration_encode` | 35 371 | 20000 | 1 | — | datetimeops:19 |
-| `duration_hours` | — | | | | called in datetimeops, no number |
+| `duration_hours` | 19 250 | 20000 | 0 | — | datetimeops:22 |
 | `duration_millis` | 6 100 | 20000 | 0 | — | datetimeops:21 |
-| `duration_minutes` | — | | | | called in datetimeops, no number |
+| `duration_minutes` | 10 073 | 20000 | 0 | — | datetimeops:24 |
 | `duration_nanos` | 6 120 | 20000 | 0 | — | datetimeops:23 |
-| `duration_seconds` | — | | | | called in datetimeops, datetimesurface, no number |
+| `duration_seconds` | 5 661 | 20000 | 0 | — | datetimeops:26 |
 | `duration_to_millis` | 6 309 | 20000 | 0 | — | datetimeops:25 |
 | `duration_to_nanos` | 6 036 | 20000 | 0 | — | datetimeops:26 |
 | `duration_to_seconds` | 5 793 | 20000 | 0 | — | datetimeops:27 |
-| `duration_zero` | — | | | | called in datetimeops, no number |
-| `epoch` | — | | | | called in datetimeops, no number |
+| `duration_zero` | 1 | 20000 | 0 | — | datetimeops:30 (not converged) |
+| `epoch` | 3 | 20000 | 0 | — | datetimeops:31 (not converged) |
 | `format` | 138 621 | 20000 | 6 | — | datetimeops:30 |
 | `format_date` | 93 518 | 20000 | 4 | — | datetimeops:31 |
 | `format_datetime` | 134 714 | 20000 | 6 | — | datetimeops:32 |
@@ -67,7 +67,7 @@
 | `test_clock_monotonic` | 26 787 | 20000 | 1 | — | datetimeops2:5 |
 | `test_clock_now` | 30 696 | 20000 | 1 | — | datetimeops2:6 |
 | `test_clock_set` | 30 021 | 20000 | 1 | — | datetimeops2:7 |
-| `utc` | — | | | | called in datetimeops, datetimeops2, datetimesurface, timeops, no number |
+| `utc` | 0 | 20000 | 0 | — | datetimeops:60 (not converged) (<1 ps/elem: folded) |
 | `year` | 24 097 | 20000 | 1 | — | datetimeops:54 |
 | `zone_decode` | 2 952 615 | 20000 | 147 | — | datetimeops:55 |
 | `zone_encode` | 10 263 | 20000 | 0 | — | datetimeops:56 |

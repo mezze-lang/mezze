@@ -4,22 +4,22 @@
 
 # map
 
-`std::collections::map` · 53 operations · 51 with a bench row · 46 with a number · point floor `map::size` = 415 ps
+`std::collections::map` · 53 operations · 51 with a bench row · 51 with a number · point floor `map::size` = 415 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | — | | | | called in mapops, no number |
-| `any` | 15 252 | 20000 | 0 | — | mapops:2 |
+| `all` | 12 569 | 20000 | 0 | — | mapops:1 |
+| `any` | 13 791 | 20000 | 0 | — | mapops:2 |
 | `contains_key` | 10 130 |  |  | 24.4x | mapsurface:12 |
 | `contains_value` | 7 132 | 20000 | 0 | — | mapops:4 |
 | `count` | 5 139 | 20000 | 0 | — | mapops:5 |
 | `diff_maps` | 16 026 | 20000 | 0 | — | mapops:6 |
-| `empty` | — | | | | called in allocsurface, http-work-route, mapops, mapsurface, mutvsimmut, no number |
+| `empty` | 0 | 20000 | 0 | — | mapops:7 (not converged) (<1 ps/elem: folded) |
 | `equals` | 19 269 | 20000 | 0 | — | mapops:8 |
 | `filter` | 19 292 | 20000 | 0 | — | mapops:9 |
 | `filter_keys` | 23 020 | 20000 | 1 | — | mapops:10 |
 | `filter_values` | 22 716 | 20000 | 1 | — | mapops:11 |
-| `find` | 13 677 | 20000 | 0 | — | mapops:12 |
+| `find` | 12 505 | 20000 | 0 | — | mapops:12 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 4 835 | 20000 | 0 | — | mapops2:1 |
 | `from_iter` | 63 622 | 20000 | 3 | — | mapops2:2 |
@@ -42,21 +42,21 @@
 | `merge_with` | 83 056 | 20000 | 4 | — | mapops:29 |
 | `min_key` | 12 074 | 20000 | 0 | — | mapops:30 |
 | `min_value` | 12 525 | 20000 | 0 | — | mapops:31 |
-| `none` | 12 554 | 20000 | 0 | — | mapops:32 |
+| `none` | 13 213 | 20000 | 0 | — | mapops:34 |
 | `of` | 55 922 | 20000 | 2 | — | mapops:33 |
 | `partition` | 44 870 | 20000 | 2 | — | mapops2:3 |
 | `reduce` | **UNMEASURED** | | | | |
 | `reject_keys` | 28 409 | 20000 | 1 | — | mapops:34 |
 | `remove` | 63 996 |  |  | 154.2x | mapsurface:15 |
-| `remove_all` | — | | | | called in mapops, no number |
+| `remove_all` | 31 091 | 20000 | 1 | — | mapops:39 |
 | `select_keys` | 74 071 | 20000 | 3 | — | mapops:37 |
-| `singleton` | — | | | | called in mapops, no number |
+| `singleton` | 17 129 | 20000 | 0 | — | mapops:41 |
 | `size` | 415 |  |  | 1.0x | mapsurface:5 |
 | `sum_values` | 936 | 20000 | 0 | — | mapops:40 |
 | `symmetric_diff_maps` | 33 909 | 20000 | 1 | — | mapops:41 |
 | `to_list` | 15 024 | 20000 | 0 | — | mapops:42 |
 | `to_seq` | 10 456 | 20000 | 0 | — | mapops:43 |
-| `to_sorted_map` | — | | | | called in mapops, no number |
+| `to_sorted_map` | 134 815 | 20000 | 6 | — | mapops:47 |
 | `update` | 59 481 |  |  | 143.3x | mapsurface:17 |
 | `values` | 5 085 | 20000 | 0 | — | mapops:45 |
 | `values_seq` | 2 258 | 20000 | 0 | — | mapops:46 |

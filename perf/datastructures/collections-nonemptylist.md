@@ -4,15 +4,15 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 22 with a number · point floor `nonemptylist::size` = 669 ps
+`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 28 with a number · point floor `nonemptylist::size` = 669 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | — | | | | called in nonemptylistops, no number |
-| `any` | — | | | | called in nonemptylistops, no number |
+| `all` | 3 959 | 20000 | 0 | — | nonemptylistops:1 |
+| `any` | 3 972 | 20000 | 0 | — | nonemptylistops:2 |
 | `append` | 397 | 20000 | 0 | — | nonemptylistops:3 |
 | `append_list` | 18 091 |  |  | 27.0x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
-| `cons` | — | | | | called in nonemptylistops, no number |
+| `cons` | 216 | 20000 | 0 | — | nonemptylistops:5 |
 | `contains` | 3 422 | 20000 | 0 | — | nonemptylistops:6 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold_left` | 8 578 | 20000 | 0 | — | nonemptylistops:7 |
@@ -20,10 +20,10 @@
 | `from_head_tail` | 11 683 |  |  | 17.5x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `from_list` | 12 448 |  |  | 18.6x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `from_seq` | 2 852 | 20000 | 0 | — | nonemptylistops:11 |
-| `get` | — | | | | called in nonemptylistops, no number |
-| `head` | — | | | | called in nonemptylistops, no number |
+| `get` | 2 | 20000 | 0 | — | nonemptylistops:12 (not converged) |
+| `head` | 1 | 20000 | 0 | — | nonemptylistops:13 (not converged) |
 | `intersperse` | 1 317 | 20000 | 0 | — | nonemptylistops:14 |
-| `last` | — | | | | called in nonemptylistops, no number |
+| `last` | 1 | 20000 | 0 | — | nonemptylistops:15 (not converged) |
 | `map` | 5 202 | 20000 | 0 | — | nonemptylistops:16 |
 | `prepend_list` | 12 639 |  |  | 18.9x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `reduce` | 7 537 | 20000 | 0 | — | nonemptylistops:18 |
