@@ -20,19 +20,31 @@ public final class TaskNatives {
     }
 
     @TruffleBoundary
-    public static Object spawn(MezzeRecord args) {
-        Object f = args.getField("f");
+    public static Object spawn(MezzeRecord args) { return spawnT(args.getField("f")); }
+
+    // Typed shapes (ConcurrencyOps): the scheduler's per-operation natives — a spawn, the id an await
+    // parks on, and a userland scheduler's step / take — were record-ABI only, a MezzeRecord built per
+    // call for one field read (getField/findFieldIndex ~10% of a CoopAsync spawn+await on SVM).
+    @TruffleBoundary
+    public static Object spawnT(Object f) {
         if (!(f instanceof MezzeFunction fn)) throw new MezzeGuestException("__native_task_spawn: `f` must be a function");
         return machine().spawn(fn);
     }
-
-    @TruffleBoundary
-    /** `PromiseId` IS the promise: an opaque reference, no registration, no map, nothing to forget. */
-    public static Object promiseId(MezzeRecord args) {
-        Object p = args.getField("p");
+    @TruffleBoundary public static Object promiseIdT(Object p) {
         if (!(p instanceof com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.MezzePromise)) throw new MezzeGuestException("promise_id: expected a Promise, got " + p);
         return p;
     }
+    @TruffleBoundary public static Object fiberStepT(Object fiber) {
+        if (!(fiber instanceof TaskMachine.Task t)) throw new MezzeGuestException("step: expected a Fiber, got " + fiber);
+        return machine().step(t);
+    }
+    @TruffleBoundary public static Object takeReadyT() { return machine().takeReady(); }
+    @TruffleBoundary public static Object takeOneT() { return machine().takeOne(); }
+    @TruffleBoundary public static Object waitForReadyT() { return machine().waitForReady(); }
+
+    @TruffleBoundary
+    /** `PromiseId` IS the promise: an opaque reference, no registration, no map, nothing to forget. */
+    public static Object promiseId(MezzeRecord args) { return promiseIdT(args.getField("p")); }
 
     // ---- userland schedulers: std::effects::async::fiber
 
@@ -44,10 +56,7 @@ public final class TaskNatives {
     }
 
     @TruffleBoundary
-    public static Object fiberStep(MezzeRecord args) {
-        if (!(args.getField("fiber") instanceof TaskMachine.Task t)) throw new MezzeGuestException("step: expected a Fiber, got " + args.getField("fiber"));
-        return machine().step(t);
-    }
+    public static Object fiberStep(MezzeRecord args) { return fiberStepT(args.getField("fiber")); }
 
     @TruffleBoundary public static Object takeReady(MezzeRecord args) { return machine().takeReady(); }
     @TruffleBoundary public static Object takeOne(MezzeRecord args) { return machine().takeOne(); }

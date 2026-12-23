@@ -1,5 +1,7 @@
 package com.mezze.interpreter.nodes.builtin.dsl
 
+import com.mezze.interpreter.nodes.builtin.effects.TaskNatives
+
 import com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives
 import com.mezze.language.truffleir.SlotKind
 
@@ -208,8 +210,32 @@ object ConcurrencyOps {
         listOf(Param("agent", SlotKind.OBJECT), Param("val", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { a -> ConcurrencyNatives.agentRestartT(a.obj(0), a.obj(1)) }
 
+    // The scheduler's per-operation natives (TaskNatives): spawn, the promise id an await parks on,
+    // and a userland scheduler's step / take / wait. Record-ABI only until 2026-12-23.
+    private val TASK_SPAWN = NativeOp("__native_task_spawn",
+        listOf(Param("f", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> TaskNatives.spawnT(a.obj(0)) }
+    private val PROMISE_ID = NativeOp("__native_promise_id",
+        listOf(Param("p", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> TaskNatives.promiseIdT(a.obj(0)) }
+    private val FIBER_STEP = NativeOp("__native_fiber_step",
+        listOf(Param("fiber", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> TaskNatives.fiberStepT(a.obj(0)) }
+    private val FIBER_TAKE_READY = NativeOp("__native_fiber_take_ready", listOf(), SlotKind.OBJECT,
+    ) { _ -> TaskNatives.takeReadyT() }
+    private val FIBER_TAKE_ONE = NativeOp("__native_fiber_take_one", listOf(), SlotKind.OBJECT,
+    ) { _ -> TaskNatives.takeOneT() }
+    private val FIBER_WAIT_FOR_READY = NativeOp("__native_fiber_wait_for_ready", listOf(), SlotKind.OBJECT,
+    ) { _ -> TaskNatives.waitForReadyT() }
+
     init {
       if (System.getenv("MEZZE_NO_TYPED_CONC") == null) {
+        TypedNativeHandlers.registerOO("__native_task_spawn", TaskNatives::spawnT)
+        TypedNativeHandlers.registerOO("__native_promise_id", TaskNatives::promiseIdT)
+        TypedNativeHandlers.registerOO("__native_fiber_step", TaskNatives::fiberStepT)
+        TypedNativeHandlers.registerZ("__native_fiber_take_ready", TaskNatives::takeReadyT)
+        TypedNativeHandlers.registerZ("__native_fiber_take_one", TaskNatives::takeOneT)
+        TypedNativeHandlers.registerZ("__native_fiber_wait_for_ready", TaskNatives::waitForReadyT)
         TypedNativeHandlers.registerOO("__native_agent_new", ConcurrencyNatives::agentNewT)
         TypedNativeHandlers.registerOO("__native_agent_deref", ConcurrencyNatives::agentDerefT)
         TypedNativeHandlers.registerOO("__native_agent_error", ConcurrencyNatives::agentErrorT)
