@@ -1747,7 +1747,7 @@ public final class TaskMachine {
     /**
      * The inline child for a userland boundary, ONLY under the native FIFO loop (a scheduler written in
      * Mezze picks its own order; the machine never runs a fiber behind its back): a fiber stepped in
-     * place awaits exactly one promise, of a fiber that has not started and is the ONLY ready one, with
+     * place awaits exactly one promise, of a fiber that has not started and is the FIRST ready one, with
      * nothing left in this loop thread's own queue. FIFO would pick that fiber next on this thread, so
      * running it here, nested in the awaiter's step, changes nothing observable — and saves the
      * awaiter's park, its re-queue and its resume. Marked in-step so another loop thread's `step` of
@@ -1769,7 +1769,13 @@ public final class TaskMachine {
         lock(b);
         try {
             if (mine != null && !mine.isEmpty()) return null;
-            if (b.ready.size() != 1 || b.ready.peekFirst() != c || !b.inbox.isEmpty()) return null;
+            // FRONT of the ready queue, not its only entry (2026-12-23): `join` spawns two tasks and awaits the first,
+            // so two were ready and the await parked — the work-stealing loop then woke a second worker for a task
+            // that costs less than the wake (asyncsurface row 3: join of two tasks 1.85 us against spawn+await
+            // 0.19). FIFO runs the front task next either way; what moves is only whether the awaiter resumes
+            // before or after the tasks queued behind it, which another loop thread may take at any moment anyway
+            // (the native loop is multi-worker and steals). The Java CoopAsync machine keeps the sole-ready rule.
+            if (b.ready.peekFirst() != c || !b.inbox.isEmpty()) return null;
             if (c.state != RUNNABLE || c.carrier != null || c.thunk == null || c.leaf != null || c.inStep || c.held) return null;
             b.ready.pollFirst();
             c.inStep = true;

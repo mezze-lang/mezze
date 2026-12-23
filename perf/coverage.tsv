@@ -3906,3 +3906,4 @@ async	scoped_one_task_fibers_merged	3987868	2e5	1	asyncsurface:5	2026-12-23
 async	map_ok_direct_fibers_merged	1842051	200	2000	asyncops:9	2026-12-23
 async	try_join_direct_fibers_merged	5019997	200	2000	asyncops:19	2026-12-23
 async	go_direct_fibers_merged	616545	200	2000	asyncops:3	2026-12-23
+async	join_two_tasks_inline_front	984397	2e5	1	asyncsurface:3	2026-12-23
