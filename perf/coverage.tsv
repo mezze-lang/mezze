@@ -3930,3 +3930,5 @@ fs	has_extension	41085	1e6	1	fspaths:5	2026-12-23
 fs	is_absolute	3528	1e6	1	fspaths:6	2026-12-23
 fs	components	121293	1e6	1	fspaths:7	2026-12-23
 fs	path_join	125958	1e6	1	fspaths:8	2026-12-23
+mutation	for_range_compiled_warm	450	2e6	1	mutloops:2 (after the root compiles)	2026-12-23
+mutation	for_range_no_compiled_for_range	14517	2e6	1	mutloops:2 (MEZZE_NO_COMPILED_FOR_RANGE probe, not kept)	2026-12-23

@@ -357,3 +357,14 @@ against 30-50 ns gained). What remains: handler push/pop + assumption checks, `s
 call node), `D8ScopeHooks.invokeFinalizeScope`. The scoped-handler row after it took the by-name costs (JFR 2026-12-23:
 `HandlerChainRegistry.state()` in pushScoped 107, `invalidateAssumptions` 107, `TVar.readVersioned` 85, the
 uncached IndirectCallNode calling each hook ~110 are what is left).
+
+## Mutation: `for_range` is bimodal — the counted loop cannot OSR (2026-12-23)
+
+bench/cases/mutloops k2, five processes, three timed passes each (ps/iter): `7835 5860 5678`, `5996 450 456`,
+`7108 454 455`, `8337 7372 7731`, `8239 6058 7774`. The same binary runs `for_range` at 0.45 ns once its root is
+compiled and at 6-8 ns before. `CompiledForRange` (MezzeBytecodeRootNode) is a plain Java `for` inside a node
+operation, so a loop that STARTS before the root compiles runs to the end in the slow tier — no on-stack
+replacement. One long `for_range` called once never gets fast. Not the loop condition: splitting it per step sign
+measured flat (4 873 -> 5 539, not kept). Not the special case itself: switching it off (probe, not kept) gives
+14.5 ns, 3x worse than its slow mode. FIX (open): drive the loop through a Truffle `LoopNode` / `RepeatingNode` so
+it can OSR. `while` (10.4 ns, Mut.loop with two closure calls a step) likely has the same shape.
