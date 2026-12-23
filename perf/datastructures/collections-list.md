@@ -4,7 +4,7 @@
 
 # list
 
-`std::collections::list` · 104 operations · 102 with a bench row · 89 with a number
+`std::collections::list` · 104 operations · 102 with a bench row · 94 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,8 +15,8 @@
 | `binary_search` | 3 831 | 20000 | 0 | — | listops:5 |
 | `binary_search_by` | 3 758 | 20000 | 0 | — | listops:6 |
 | `binary_search_insert_point` | 3 224 | 20000 | 0 | — | listops:7 |
-| `chunk` | — | | | | called in listops, no number |
-| `chunks_exact` | — | | | | called in listops, no number |
+| `chunk` | 15 431 |  |  | — | listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
+| `chunks_exact` | 17 879 |  |  | — | listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `compare` | 14 935 | 20000 | 0 | — | listops:10 |
 | `concat` | 10 096 | 20000 | 0 | — | listops:11 |
 | `cons` | 1 145 | 20000 | 0 | — | listops:12 |
@@ -86,7 +86,7 @@
 | `singleton` | 12 166 |  |  | — | listsurface |
 | `size` | — | | | | called in dequeops, ds_matrix, iterops, list_fusion, list_ops_compare, list_perf, listops, listops2, mapops, mapsurface, nonemptylistops, seq_reconstruct, seqops, setops, setops2, sorted_mapops, sorted_setops, sorted_setops2, no number |
 | `slice` | 4 108 | 20000 | 0 | — | listops:75 |
-| `sliding` | — | | | | called in listops, no number |
+| `sliding` | 30 019 |  |  | — | listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `sort` | 9 573 | 20000 | 0 | — | listops:77 |
 | `sort_by` | 17 664 | 20000 | 0 | — | listops:78 |
 | `sort_by_key` | 46 094 | 20000 | 2 | — | listops:79 |
@@ -101,7 +101,7 @@
 | `to_deque` | 8 933 | 20000 | 0 | — | listops:86 |
 | `to_map` | 56 493 | 20000 | 2 | — | listops:87 |
 | `to_seq` | 7 112 | 20000 | 0 | — | listops:88 |
-| `to_set` | — | | | | called in listops, no number |
+| `to_set` | 37 990 |  |  | — | listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `to_sorted_map` | 53 987 | 20000 | 2 | — | listops:90 |
 | `to_sorted_set` | 42 211 | 20000 | 2 | — | listops:91 |
 | `uncons` | — | | | | called in list_fold_compare, listops, no number |
@@ -109,7 +109,7 @@
 | `unzip` | 14 994 | 400 | 37 | — | listsurface |
 | `upper_bound` | 3 465 | 20000 | 0 | — | listops:94 |
 | `variance` | 4 358 | 20000 | 0 | — | listops:95 |
-| `windows` | — | | | | called in listops, no number |
+| `windows` | 37 510 |  |  | — | listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `zip` | 17 972 | 20000 | 0 | — | listops:97 |
 | `zip_with_index` | 1 199 | 20000 | 0 | — | listops:98 |
 

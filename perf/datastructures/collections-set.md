@@ -4,7 +4,7 @@
 
 # set
 
-`std::collections::set` · 52 operations · 51 with a bench row · 43 with a number
+`std::collections::set` · 52 operations · 51 with a bench row · 44 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -25,7 +25,7 @@
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
 | `from_iter` | 38 804 | 20000 | 1 | — | setops2:5 |
-| `from_list` | — | | | | called in setops, no number |
+| `from_list` | 35 747 |  |  | — | setops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `from_seq` | 27 554 | 20000 | 1 | — | setops:13 |
 | `from_seq_with_evidence` | 39 954 | 20000 | 1 | — | setops:14 |
 | `from_sorted_set` | 29 005 | 20000 | 1 | — | setops:15 |

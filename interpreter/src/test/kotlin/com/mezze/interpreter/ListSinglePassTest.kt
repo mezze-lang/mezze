@@ -2,8 +2,6 @@ package com.mezze.interpreter
 
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
-import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 
 /**
@@ -104,14 +102,35 @@ class ListSinglePassTest {
     @Test fun `map from_list of records`() =
         assertEquals(7L, flat("map::size { m = map::from_list { xs = list::map { xs = xs, f = { x } -> { k = x, v = x * 2 } } } }"))
 
-    // 200 000 elements: the quadratic walks are ~2e10 node steps for to_set alone; one pass is milliseconds.
+    // 200 000 elements, calling the natives themselves: a Mezze program reaches `to_set` through the
+    // `_with_evidence` native when it carries the Eq/Hash dictionary, which was always linear, so a program-level
+    // size test passed on the quadratic code too (checked). Each quadratic walk here is ~2e10 node steps; one pass
+    // is milliseconds.
     @Test
-    @Timeout(value = 15, unit = TimeUnit.SECONDS)
-    fun `a 200 000 element list converts in one pass`() = assertEquals(200_000L + 50_000L + 199_999L, run("""
-        use std::collections::list
-        use std::collections::seq
-        use std::collections::set
-        let xs = list::from_seq { xs = seq::range { start = 0, end = 200000 } }
-        set::size { s = list::to_set { xs = xs } } + list::size { xs = list::chunk { xs = xs, size = 4 } } + list::size { xs = list::windows { xs = xs, size = 2 } }
-    """.trimIndent() + "\n"))
+    fun `200 000 elements convert in one pass`() {
+        val n = 200_000
+        val xs = com.mezze.datastructures.list.MezzeList.ofLongs(*LongArray(n) { it.toLong() })
+        fun timed(what: String, expect: Int, f: () -> Int) {
+            val t0 = System.nanoTime()
+            val got = f()
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            System.err.println("ListSinglePassTest 200k $what: $ms ms")
+            assertEquals(expect, got, what)
+            // One pass is single-digit milliseconds; each quadratic walk took seconds (to_set ~10 s).
+            kotlin.test.assertTrue(ms < 2_000, "$what took $ms ms on 200 000 elements: a walk by index is back")
+        }
+        timed("set::from_list", n) { com.mezze.interpreter.nodes.builtin.collections.SetNatives.fromList(xs).size() }
+        timed("chunk", n / 4) { com.mezze.interpreter.nodes.builtin.collections.ListNatives.chunk(xs, 4).size() }
+        timed("chunks_exact", n / 4) { com.mezze.interpreter.nodes.builtin.collections.ListNatives.chunksExact(xs, 4).size() }
+        timed("windows", n - 1) { com.mezze.interpreter.nodes.builtin.collections.ListNatives.windows(xs, 2).size() }
+        timed("sliding", n / 2) { com.mezze.interpreter.nodes.builtin.collections.ListNatives.sliding(xs, 2, 2).size() }
+        timed("nel from_head_tail", n + 1) {
+            com.mezze.interpreter.nodes.builtin.collections.NonEmptyListNatives.fromHeadTail(-1L, xs).size() }
+        timed("nel prepend_list", n + 1) {
+            com.mezze.interpreter.nodes.builtin.collections.NonEmptyListNatives.prependList(xs, -1L).size() }
+        timed("nel append_list", n + 1) {
+            com.mezze.interpreter.nodes.builtin.collections.NonEmptyListNatives.appendList(
+                com.mezze.interpreter.nodes.builtin.collections.NonEmptyListNatives.fromHeadTail(
+                    -1L, com.mezze.datastructures.list.MezzeList.empty<Any>()), xs).size() }
+    }
 }

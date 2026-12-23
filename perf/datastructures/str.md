@@ -4,7 +4,7 @@
 
 # str
 
-`std::str` · 32 operations · 31 with a bench row · 18 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 31 with a bench row · 20 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -19,8 +19,8 @@
 | `join` | 10 949 | 20000 | 0 | — | strops:9 |
 | `last_index_of` | — | | | | called in strops, no number |
 | `lines` | — | | | | called in strops, no number |
-| `pad_left` | — | | | | called in strops2, no number |
-| `pad_right` | — | | | | called in strops2, no number |
+| `pad_left` | 2 022 484 |  |  | 3973.4x | strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
+| `pad_right` | 2 127 409 |  |  | 4179.6x | strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `repeat` | 741 155 | 20000 | 37 | — | strops:12 |
 | `replace` | 103 | 20000 | 0 | — | strops:13 |
 | `replace_all` | 3 461 | 20000 | 0 | — | strops:14 |

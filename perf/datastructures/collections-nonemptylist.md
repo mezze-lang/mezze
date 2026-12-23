@@ -4,28 +4,28 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 18 with a number · point floor `nonemptylist::size` = 669 ps
+`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 22 with a number · point floor `nonemptylist::size` = 669 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | — | | | | called in nonemptylistops, no number |
 | `any` | — | | | | called in nonemptylistops, no number |
 | `append` | 397 | 20000 | 0 | — | nonemptylistops:3 |
-| `append_list` | — | | | | called in nonemptylistops, no number |
+| `append_list` | 18 091 |  |  | 27.0x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `cons` | — | | | | called in nonemptylistops, no number |
 | `contains` | 3 422 | 20000 | 0 | — | nonemptylistops:6 |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold_left` | 8 578 | 20000 | 0 | — | nonemptylistops:7 |
 | `fold_right` | 8 574 | 20000 | 0 | — | nonemptylistops:8 |
-| `from_head_tail` | — | | | | called in nonemptylistops, no number |
-| `from_list` | — | | | | called in nonemptylistops, no number |
+| `from_head_tail` | 11 683 |  |  | 17.5x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
+| `from_list` | 12 448 |  |  | 18.6x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `from_seq` | 2 852 | 20000 | 0 | — | nonemptylistops:11 |
 | `get` | — | | | | called in nonemptylistops, no number |
 | `head` | — | | | | called in nonemptylistops, no number |
 | `intersperse` | 1 317 | 20000 | 0 | — | nonemptylistops:14 |
 | `last` | — | | | | called in nonemptylistops, no number |
 | `map` | 5 202 | 20000 | 0 | — | nonemptylistops:16 |
-| `prepend_list` | — | | | | called in nonemptylistops, no number |
+| `prepend_list` | 12 639 |  |  | 18.9x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `reduce` | 7 537 | 20000 | 0 | — | nonemptylistops:18 |
 | `reverse` | 651 | 20000 | 0 | — | nonemptylistops:19 |
 | `singleton` | 21 | 20000 | 0 | — | nonemptylistops:20 |

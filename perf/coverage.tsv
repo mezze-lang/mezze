@@ -3936,3 +3936,15 @@ mutation	for_range	770	2e6	1	mutloops:2 (LoopNode, min of 5 processes; was 4873 
 mutation	for_range1	776	2e6	1	mutloops:3 (via CompiledWhile; no longer bimodal)	2026-12-23
 mutation	while	1299	2e6	1	mutloops:4 (CompiledWhile; was 10409)	2026-12-23
 mutation	while_tail_recursive_comparand	4270	2e6	1	mutloops:7 (user-level tail-recursive while)	2026-12-23
+list	chunk	15431	20000	1	listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+list	chunks_exact	17879	20000	1	listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+list	sliding	30019	20000	1	listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+list	to_set	37990	20000	1	listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+list	windows	37510	20000	1	listops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+set	from_list	35747	20000	1	setops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+str	pad_left	2022484	20000	1	strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+str	pad_right	2127409	20000	1	strops2 (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+nonemptylist	append_list	18091	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+nonemptylist	from_head_tail	11683	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+nonemptylist	from_list	12448	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
+nonemptylist	prepend_list	12639	20000	1	nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2)	2026-12-23
