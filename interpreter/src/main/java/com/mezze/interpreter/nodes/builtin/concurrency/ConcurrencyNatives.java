@@ -387,10 +387,24 @@ public final class ConcurrencyNatives {
      * 3. Lock-free read path with CAS for commits
      */
     private static class Transaction {
-        // Read/write tracking
-        private final Map<Long, ReadEntry> readSet = new HashMap<>();
-        private final Map<Long, WriteEntry> writeSet = new HashMap<>();
-        private final Set<Long> ensureSet = new HashSet<>();
+        // READ / WRITE SETS AS SMALL PARALLEL ARRAYS (2026-12-22). They were a HashMap<Long, ReadEntry>, a
+        // HashMap<Long, WriteEntry> and a HashSet<Long>, allocated per transaction for sets that hold one to four
+        // entries: boxed Long keys, a table per map, ~19% of a one-read transaction (JFR, stmcore k2). Lookups are
+        // a linear scan by TVar identity up to INDEX_AT entries, then through an id -> slot index built once.
+        // `ensureSet` was written and never read (commit validates the read set, which `ensure` already joins):
+        // `ensure` is now exactly a read.
+        private static final int INDEX_AT = 8;
+
+        private MezzeTVar[] rVar = new MezzeTVar[4];
+        private long[] rVer = new long[4];
+        private Object[] rVal = new Object[4];
+        private int rN;
+        private java.util.HashMap<MezzeTVar, Integer> rIndex;
+
+        private MezzeTVar[] wVar;
+        private Object[] wVal;
+        private int wN;
+        private java.util.HashMap<MezzeTVar, Integer> wIndex;
 
         // Bloom filter for fast conflict detection (64-bit, 4 hash functions)
         // Trades ~1% false positive rate for O(1) "definitely no conflict" check
@@ -400,7 +414,6 @@ public final class ConcurrencyNatives {
         private final long startVersion = globalVersion.get();
 
         record ReadEntry(MezzeTVar tvar, long version, Object value) {}
-        record WriteEntry(MezzeTVar tvar, Object value) {}
 
         // Bloom filter hash functions using FNV-1a inspired mixing
         private static long bloomHash(long id) {
@@ -412,35 +425,106 @@ public final class ConcurrencyNatives {
                  | (1L << ((h >>> 18) & 63));
         }
 
+        private int readSlot(MezzeTVar tvar) {
+            if (rIndex != null) { Integer i = rIndex.get(tvar); return i == null ? -1 : i; }
+            for (int i = 0; i < rN; i++) if (rVar[i] == tvar) return i;
+            return -1;
+        }
+
+        private int writeSlot(MezzeTVar tvar) {
+            if (wIndex != null) { Integer i = wIndex.get(tvar); return i == null ? -1 : i; }
+            for (int i = 0; i < wN; i++) if (wVar[i] == tvar) return i;
+            return -1;
+        }
+
+        private void addRead(MezzeTVar tvar, long version, Object value) {
+            if (rN == rVar.length) {
+                int n = rN * 2;
+                rVar = java.util.Arrays.copyOf(rVar, n);
+                rVer = java.util.Arrays.copyOf(rVer, n);
+                rVal = java.util.Arrays.copyOf(rVal, n);
+            }
+            rVar[rN] = tvar; rVer[rN] = version; rVal[rN] = value;
+            if (rIndex != null) rIndex.put(tvar, rN);
+            else if (rN + 1 > INDEX_AT) {
+                rIndex = new java.util.HashMap<>();
+                for (int i = 0; i <= rN; i++) rIndex.put(rVar[i], i);
+            }
+            rN++;
+        }
+
         Object read(MezzeTVar tvar) {
-            long id = tvar.getId();
             // Fast path: check write set first (most recent value)
-            WriteEntry we = writeSet.get(id);
-            if (we != null) return we.value;
+            int w = wN == 0 ? -1 : writeSlot(tvar);
+            if (w >= 0) return wVal[w];
 
             // Check if already read
-            ReadEntry re = readSet.get(id);
-            if (re != null) return re.value;
+            int r = readSlot(tvar);
+            if (r >= 0) return rVal[r];
 
             // Read from TVar and add to read set
             MezzeTVar.VersionedValue vv = tvar.readVersioned();
-            readSet.put(id, new ReadEntry(tvar, vv.version(), vv.value()));
-            readBloom |= bloomHash(id);
+            addRead(tvar, vv.version(), vv.value());
+            readBloom |= bloomHash(tvar.getId());
             return vv.value();
         }
 
         void write(MezzeTVar tvar, Object value) {
-            long id = tvar.getId();
+            int w = wN == 0 ? -1 : writeSlot(tvar);
+            if (w >= 0) { wVal[w] = value; return; }
             // Ensure we have a read snapshot for validation
-            if (!readSet.containsKey(id) && !writeSet.containsKey(id)) {
-                read(tvar);
+            if (readSlot(tvar) < 0) read(tvar);
+            if (wVar == null) { wVar = new MezzeTVar[2]; wVal = new Object[2]; }
+            else if (wN == wVar.length) {
+                wVar = java.util.Arrays.copyOf(wVar, wN * 2);
+                wVal = java.util.Arrays.copyOf(wVal, wN * 2);
             }
-            writeSet.put(id, new WriteEntry(tvar, value));
+            wVar[wN] = tvar; wVal[wN] = value;
+            if (wIndex != null) wIndex.put(tvar, wN);
+            else if (wN + 1 > INDEX_AT) {
+                wIndex = new java.util.HashMap<>();
+                for (int i = 0; i <= wN; i++) wIndex.put(wVar[i], i);
+            }
+            wN++;
         }
 
         Object ensure(MezzeTVar tvar) {
-            ensureSet.add(tvar.getId());
             return read(tvar);
+        }
+
+        boolean readSetIsEmpty() { return rN == 0; }
+
+        /** The read set as entries, in read order: the retry path only (parks on these TVars). */
+        List<ReadEntry> readEntries() {
+            List<ReadEntry> out = new java.util.ArrayList<>(rN);
+            for (int i = 0; i < rN; i++) out.add(new ReadEntry(rVar[i], rVer[i], rVal[i]));
+            return out;
+        }
+
+        /** `or_else`: what the primary branch may change, to roll back if it retries. */
+        record Snapshot(int rN, MezzeTVar[] wVar, Object[] wVal, int wN, long bloom) {}
+
+        Snapshot snapshot() {
+            return new Snapshot(rN,
+                wVar == null ? null : java.util.Arrays.copyOf(wVar, wN),
+                wVal == null ? null : java.util.Arrays.copyOf(wVal, wN),
+                wN, readBloom);
+        }
+
+        void restore(Snapshot s) {
+            // Reads are append-only: dropping the primary's reads is truncating to the saved count.
+            for (int i = s.rN(); i < rN; i++) { if (rIndex != null) rIndex.remove(rVar[i]); rVar[i] = null; rVal[i] = null; }
+            rN = s.rN();
+            // Writes can be overwritten in place, so they are restored from the copy.
+            wN = s.wN();
+            if (wN == 0) { if (wVar != null) java.util.Arrays.fill(wVar, null); wIndex = null; }
+            else {
+                java.util.Arrays.fill(wVar, null);
+                System.arraycopy(s.wVar(), 0, wVar, 0, wN);
+                System.arraycopy(s.wVal(), 0, wVal, 0, wN);
+                if (wIndex != null) { wIndex.clear(); for (int i = 0; i < wN; i++) wIndex.put(wVar[i], i); }
+            }
+            readBloom = s.bloom();
         }
 
         /**
@@ -453,16 +537,15 @@ public final class ConcurrencyNatives {
         }
 
         boolean validate() {
-            for (ReadEntry entry : readSet.values()) {
-                MezzeTVar.VersionedValue current = entry.tvar.readVersioned();
-                if (current.version() != entry.version) return false;
+            for (int i = 0; i < rN; i++) {
+                if (rVar[i].readVersioned().version() != rVer[i]) return false;
             }
             return true;
         }
 
         boolean commit() {
             // Read-only transactions just need validation
-            if (writeSet.isEmpty()) return validate();
+            if (wN == 0) return validate();
 
             // Use commit lock for writes
             commitLock.lock();
@@ -472,8 +555,8 @@ public final class ConcurrencyNatives {
 
                 // Atomically write all changes with new version
                 long newVersion = globalVersion.incrementAndGet();
-                for (WriteEntry entry : writeSet.values()) {
-                    entry.tvar.forceWrite(newVersion, entry.value);
+                for (int i = 0; i < wN; i++) {
+                    wVar[i].forceWrite(newVersion, wVal[i]);
                 }
                 return true;
             } finally {
@@ -1929,20 +2012,21 @@ public final class ConcurrencyNatives {
      * the user's read and our park, we don't park at all.
      */
     private static void blockUntilReadSetChanged(Transaction txn) {
-        if (txn.readSet.isEmpty()) {
+        if (txn.readSetIsEmpty()) {
             throw new MezzeGuestException("STM.retry: called with an empty read set — retry would deadlock (read at least one TVar before retrying)");
         }
 
         Thread self = Thread.currentThread();
+        List<Transaction.ReadEntry> reads = txn.readEntries();
         // Register as waiter on every read TVar.
-        for (Transaction.ReadEntry entry : txn.readSet.values()) {
+        for (Transaction.ReadEntry entry : reads) {
             entry.tvar().addWaiter(self);
         }
 
         try {
             while (true) {
                 // Check if any tvar version has advanced past its read entry.
-                for (Transaction.ReadEntry entry : txn.readSet.values()) {
+                for (Transaction.ReadEntry entry : reads) {
                     if (entry.tvar().readVersioned().version() != entry.version()) {
                         return;
                     }
@@ -1954,7 +2038,7 @@ public final class ConcurrencyNatives {
                 }
             }
         } finally {
-            for (Transaction.ReadEntry entry : txn.readSet.values()) {
+            for (Transaction.ReadEntry entry : reads) {
                 entry.tvar().removeWaiter(self);
             }
         }
@@ -2381,7 +2465,7 @@ public final class ConcurrencyNatives {
             stm().retryReadSet = java.util.Collections.emptyList();
             return;
         }
-        stm().retryReadSet = new java.util.ArrayList<>(txn.readSet.values());
+        stm().retryReadSet = txn.readEntries();
     }
 
     /** Read & clear the retry flag — called by stdlib atomically. */
@@ -2482,22 +2566,13 @@ public final class ConcurrencyNatives {
         Transaction txn = getOrCreateTransaction();
 
         // Snapshot txn state so we can roll back primary's effects on retry.
-        var savedReadSet = new HashMap<>(txn.readSet);
-        var savedWriteSet = new HashMap<>(txn.writeSet);
-        var savedEnsureSet = new HashSet<>(txn.ensureSet);
-        long savedBloom = txn.readBloom;
+        Transaction.Snapshot saved = txn.snapshot();
 
         try {
             return callNode.call(primary.getCallTarget(), primary.getClosureValues());
         } catch (StmRetryException ignored) {
             // Roll back primary's mutations, then try fallback.
-            txn.readSet.clear();
-            txn.readSet.putAll(savedReadSet);
-            txn.writeSet.clear();
-            txn.writeSet.putAll(savedWriteSet);
-            txn.ensureSet.clear();
-            txn.ensureSet.addAll(savedEnsureSet);
-            txn.readBloom = savedBloom;
+            txn.restore(saved);
             return callNode.call(fallback.getCallTarget(), fallback.getClosureValues());
         }
     }
