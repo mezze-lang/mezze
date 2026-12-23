@@ -9,6 +9,7 @@
 ##   4 while        counter from 0 to n, body adds it              sum = n(n-1)/2
 ##   5 toggle_bool  n toggles of one MutBool in a tail loop        sum = n(n-1)/2 (+0: n even ends False)
 ##   6 to_mut/to_immut  a 1000-element seq round trip, n/1000 times  sum = (n/1000) * 1000
+##   7 while_tail   k4 through a tail-recursive `while` (cond/body callbacks) instead of Mut.loop
 use std::effects::mutation::{ LocalMut, int_to_mut, read_int, incr, for_range, for_range1, while, bool_to_mut, read_bool, toggle_bool, to_mut, to_immut }
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
@@ -54,6 +55,23 @@ let k_while: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
   }
   read_int { n = acc }
 
+let tail_while: { cond: {} -> Bool <Mut>, body: {} -> {} <Mut> } -> {} <Mut> = { cond, body } ->
+  if cond {} then do
+    body {}
+    tail_while { cond = cond, body = body }
+  else {}
+
+let k_while_tail: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let acc = int_to_mut { n = 0 }
+  let i = int_to_mut { n = 0 }
+  tail_while {
+    cond = {} -> read_int { n = i } < n,
+    body = {} -> do
+      incr { n = acc, delta = read_int { n = i } }
+      incr { n = i, delta = 1 },
+  }
+  read_int { n = acc }
+
 let k_toggle: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
   let b = bool_to_mut { b = False }
   let go = { i, acc } -> if i >= n then acc else do
@@ -89,4 +107,5 @@ pub let main = {} -> perform Console in perform SystemArgs in do
   else if k == 3 then run { name = "3 for_range1   ", n = n, f = {} -> k_for_range1 { n = n } }
   else if k == 4 then run { name = "4 while        ", n = n, f = {} -> k_while { n = n } }
   else if k == 5 then run { name = "5 toggle_bool  ", n = n, f = {} -> k_toggle { n = n } }
+  else if k == 7 then run { name = "7 while_tail   ", n = n, f = {} -> k_while_tail { n = n } }
   else run { name = "6 to_mut/immut ", n = n, f = {} -> k_convert { n = n } }

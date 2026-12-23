@@ -55,8 +55,8 @@
 | `fill_range` | — | | | | called in mutationops, no number |
 | `float_to_immut` | 8 411 | 20000 | 0 | — | mutationops:46 |
 | `float_to_mut` | 8 867 | 20000 | 0 | — | mutationops:47 |
-| `for_range` | 4 873 |  |  | — | mutloops:2 |
-| `for_range1` | 658 |  |  | — | mutloops:3 |
+| `for_range` | 770 |  |  | — | mutloops:2 (LoopNode, min of 5 processes; was 4873 bimodal) |
+| `for_range1` | 776 |  |  | — | mutloops:3 (via CompiledWhile; no longer bimodal) |
 | `get` | 8 898 | 20000 | 0 | — | mutationops:48 |
 | `incr` | 542 | 20000 | 0 | — | mutationops:49 |
 | `incr1` | 551 | 20000 | 0 | — | mutationops:50 |
@@ -125,7 +125,7 @@
 | `to_mut` | 2 419 000 | 1000 | 2 419 | — | mutloops:6 (to_mut+to_immut round trip) |
 | `toggle` | 1 574 | 20000 | 0 | — | mutationops:112 |
 | `toggle_bool` | 1 581 |  |  | — | mutloops:5 |
-| `while` | 10 409 |  |  | — | mutloops:4 |
+| `while` | 1 299 |  |  | — | mutloops:4 (CompiledWhile; was 10409) |
 | `write_bool` | 659 | 20000 | 0 | — | mutationops:113 |
 | `write_char` | 9 575 | 20000 | 0 | — | mutationops:114 |
 | `write_float` | 646 | 20000 | 0 | — | mutationops:115 |
@@ -136,7 +136,7 @@
 
 `for_range`, `for_range1`, `to_immut`, `to_mut`, `toggle_bool`, `while`
 
-## Rows that bind to no declared op (28)
+## Rows that bind to no declared op (31)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -153,6 +153,8 @@ real; the name needs a home.
 | `mutation::deque_push_back_typed` | 8 820 | mutationops:34 |
 | `mutation::float_to_immut_typed` | 552 | mutationops:46 |
 | `mutation::float_to_mut_typed` | 532 | mutationops:47 |
+| `mutation::for_range_compiled_warm` | 450 | mutloops:2 (after the root compiles) |
+| `mutation::for_range_no_compiled_for_range` | 14 517 | mutloops:2 (MEZZE_NO_COMPILED_FOR_RANGE probe, not kept) |
 | `mutation::int_to_immut_typed` | 536 | mutationops:52 |
 | `mutation::int_to_mut_typed` | 536 | mutationops:53 |
 | `mutation::map_get_typed` | 41 767 | mutationops:57 |
@@ -172,6 +174,7 @@ real; the name needs a home.
 | `mutation::string_to_immut_typed` | 7 390 | mutationops:107 |
 | `mutation::string_to_mut_typed` | 16 735 | mutationops:108 |
 | `mutation::swap_typed` | 3 681 | mutationops:111 |
+| `mutation::while_tail_recursive_comparand` | 4 270 | mutloops:7 (user-level tail-recursive while) |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `mutation::set`) are NOT counted here — the scan looks for

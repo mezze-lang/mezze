@@ -3295,6 +3295,19 @@ public final class BytecodeCompiler {
                     return;
                 }
             }
+            // `while { cond, body }` → CompiledWhile, in tail position too: the op is a loop, not a call, so
+            // there is no frame for a tail call to save (and the stdlib `for_range` calls `while` in tail
+            // position, which is how `for_range1` and every tail-called `for_range` reach it).
+            if (c.isScalarABI() && c.getArgs().size() == 2) {
+                var mutOp = KnownMutOps.lookupOrResolve(c.getTargetHash(), language);
+                if (mutOp != null && mutOp.kind() == MezzeBytecodeRootNode.MUT_WHILE) {
+                    b.beginCompiledWhile();
+                    for (NodeIR arg : c.getArgs())
+                        emitNode(arg, b, argCount, localMap);
+                    b.endCompiledWhile();
+                    return;
+                }
+            }
             boolean needsScalarMarker = c.isScalarABI()
                     && c.getArgs().size() == 1
                     && !isBdslCallee(target);
@@ -5374,6 +5387,19 @@ public final class BytecodeCompiler {
         private static final String FOR_RANGE_KEY = "for_range@mutation.mz";
         private static final MutOp FOR_RANGE =
             new MutOp(MezzeBytecodeRootNode.MUT_FOR_RANGE, 4);
+        // `while` (2026-12-23): its LocalMut handler ran the loop as plain Java inside a native, calling cond
+        // and body through an IndirectCallNode, so neither was ever inlined: 10.4 ns a step against 0.8 for
+        // `for_range`. CompiledWhile is the same move CompiledForRange makes (and, like it, skips the handler:
+        // Mut is hermetic, DebugLocalMut only logs a marker).
+        private static final String WHILE_KEY = "while@mutation.mz";
+        private static final MutOp WHILE =
+            new MutOp(MezzeBytecodeRootNode.MUT_WHILE, 2);
+
+        private static MutOp byKey(String key) {
+            if (FOR_RANGE_KEY.equals(key)) return FOR_RANGE;
+            if (WHILE_KEY.equals(key)) return WHILE;
+            return null;
+        }
 
         /** Target hashes known to be `for_range`, built once from the
          *  prelowered stdlib. */
@@ -5418,11 +5444,11 @@ public final class BytecodeCompiler {
             var fn = lang.lookupFunctionIR(targetHash);
             if (fn != null) {
                 var name = fn.getName();
-                if (name != null && !name.isEmpty()
-                        && FOR_RANGE_KEY.equals(
-                            name + "@" + KnownArithOps.basename(fn.getSourceFile()))) {
-                    dynamicOps.put(targetHash, FOR_RANGE);
-                    return FOR_RANGE;
+                var known = name == null || name.isEmpty() ? null
+                    : byKey(name + "@" + KnownArithOps.basename(fn.getSourceFile()));
+                if (known != null) {
+                    dynamicOps.put(targetHash, known);
+                    return known;
                 }
             }
             dynamicOps.put(targetHash, NEGATIVE);
@@ -5436,7 +5462,8 @@ public final class BytecodeCompiler {
             for (var e : pre.entrySet()) {
                 var fn = e.getValue();
                 var key = fn.getName() + "@" + KnownArithOps.basename(fn.getSourceFile());
-                if (FOR_RANGE_KEY.equals(key)) m.put(e.getKey(), FOR_RANGE);
+                var known = byKey(key);
+                if (known != null) m.put(e.getKey(), known);
             }
             return m;
         }

@@ -366,5 +366,14 @@ compiled and at 6-8 ns before. `CompiledForRange` (MezzeBytecodeRootNode) is a p
 operation, so a loop that STARTS before the root compiles runs to the end in the slow tier — no on-stack
 replacement. One long `for_range` called once never gets fast. Not the loop condition: splitting it per step sign
 measured flat (4 873 -> 5 539, not kept). Not the special case itself: switching it off (probe, not kept) gives
-14.5 ns, 3x worse than its slow mode. FIX (open): drive the loop through a Truffle `LoopNode` / `RepeatingNode` so
-it can OSR. `while` (10.4 ns, Mut.loop with two closure calls a step) likely has the same shape.
+14.5 ns, 3x worse than its slow mode.
+
+FIXED (same day): `CompiledForRange` now drives a Truffle `LoopNode` (state in a `ForRangeState` passed as the loop
+frame's argument), so it OSRs. k2 five processes: `969 814 795`, `866 792 756`, `1486 787 820`, `1022 846 919`,
+`885 792 770` — 0.76-0.85 ns in EVERY process. `while` was NOT the same shape: its LocalMut handler's native ran the
+loop in Java and called `cond` and `body` through an `IndirectCallNode` (JFR: `profileArguments`/`doInvoke` on top),
+so the callbacks were never inlined in ANY tier (steady 10.4 ns, not bimodal). It is now `CompiledWhile`, resolved at
+the call site like `for_range` (KnownMutOps, `while@mutation.mz`) and a `LoopNode` with two inlined calls:
+10.4 -> 1.3-1.4 ns, three processes. `for_range1` (tail call, reaches `while` inside the stdlib `for_range`) stopped
+flipping to 7 ns: 0.78-0.82. A tail-recursive Mezze `while` (mutloops k7, kept as a comparand) is 4.3-4.6 ns.
+Both ops skip the Mut handler, as `CompiledForRange` always did: Mut is hermetic and DebugLocalMut only logs.

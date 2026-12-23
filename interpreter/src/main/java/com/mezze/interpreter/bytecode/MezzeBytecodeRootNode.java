@@ -7838,6 +7838,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     // of them. The ordinal is baked into BDSL bytecode as a ConstantOperand
     // so Graal constant-folds it during partial evaluation.
     static final int MUT_FOR_RANGE    = 30; // 4-arg: (start: long, end: long, step: long, body: MezzeFunction)
+    static final int MUT_WHILE        = 31; // 2-arg: (cond: MezzeFunction, body: MezzeFunction)
 
 
     @CompilerDirectives.TruffleBoundary
@@ -8389,113 +8390,80 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     // (KnownMutOps, by name). MutForRangeStepTest.
     public static final class CompiledForRange {
 
-        @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
-                                  "closureLen == 0"},
-                        excludeForUncached = true)
-        public static Object doLoop0(Hash effectHash, Hash fnHash,
-                long start, long end, long step, Object bodyFn,
-                @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBodyTarget,
-                @Cached("resolveInner(cachedBodyTarget)") CallTarget resolved,
-                @Cached("closureCount(bodyFn)") int closureLen,
-                @Cached("createForceInlined(resolved)") DirectCallNode callNode,
-                @Bind("$node") Node node) {
-            long count = 0;
-            for (long i = start; step > 0 ? i < end : i > end; i += step) {
-                callNode.call(i);
-                count++;
-            }
-            LoopNode.reportLoopCount(node, count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count);
-            return MezzeRecord.empty();
-        }
-
-        @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
-                                  "closureLen == 1"},
-                        excludeForUncached = true)
-        public static Object doLoop1(Hash effectHash, Hash fnHash,
-                long start, long end, long step, Object bodyFn,
-                @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBodyTarget,
-                @Cached("resolveInner(cachedBodyTarget)") CallTarget resolved,
-                @Cached("closureCount(bodyFn)") int closureLen,
-                @Cached("createForceInlined(resolved)") DirectCallNode callNode,
-                @Bind("$node") Node node) {
-            Object c0 = ((MezzeFunction) bodyFn).getClosureValues()[0];
-            long count = 0;
-            for (long i = start; step > 0 ? i < end : i > end; i += step) {
-                callNode.call(c0, i);
-                count++;
-            }
-            LoopNode.reportLoopCount(node, count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count);
-            return MezzeRecord.empty();
-        }
-
-        @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
-                                  "closureLen == 2"},
-                        excludeForUncached = true)
-        public static Object doLoop2(Hash effectHash, Hash fnHash,
-                long start, long end, long step, Object bodyFn,
-                @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBodyTarget,
-                @Cached("resolveInner(cachedBodyTarget)") CallTarget resolved,
-                @Cached("closureCount(bodyFn)") int closureLen,
-                @Cached("createForceInlined(resolved)") DirectCallNode callNode,
-                @Bind("$node") Node node) {
-            Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
-            Object c0 = cv[0], c1 = cv[1];
-            long count = 0;
-            for (long i = start; step > 0 ? i < end : i > end; i += step) {
-                callNode.call(c0, c1, i);
-                count++;
-            }
-            LoopNode.reportLoopCount(node, count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count);
-            return MezzeRecord.empty();
-        }
-
-        @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
-                                  "closureLen == 3"},
-                        excludeForUncached = true)
-        public static Object doLoop3(Hash effectHash, Hash fnHash,
-                long start, long end, long step, Object bodyFn,
-                @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBodyTarget,
-                @Cached("resolveInner(cachedBodyTarget)") CallTarget resolved,
-                @Cached("closureCount(bodyFn)") int closureLen,
-                @Cached("createForceInlined(resolved)") DirectCallNode callNode,
-                @Bind("$node") Node node) {
-            Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
-            Object c0 = cv[0], c1 = cv[1], c2 = cv[2];
-            long count = 0;
-            for (long i = start; step > 0 ? i < end : i > end; i += step) {
-                callNode.call(c0, c1, c2, i);
-                count++;
-            }
-            LoopNode.reportLoopCount(node, count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count);
-            return MezzeRecord.empty();
-        }
-
+        // THE LOOP IS A TRUFFLE LoopNode (2026-12-23), so it can OSR. It was a plain Java `for` inside the
+        // operation, and a Java loop inside a node op cannot be compiled on its own: a long `for_range` called
+        // ONCE ran interpreted for its whole length, 6-8 ns a step, against 0.45 ns once the enclosing root got
+        // compiled by some later call. Measured bimodal across five processes (perf/areas/effects.md). The loop
+        // state lives in a ForRangeState passed as the loop frame's only argument: EA removes it when the root
+        // is compiled, and an OSR compilation reads it from the heap.
         @Specialization(guards = "bodyTargetMatches(bodyFn, cachedBodyTarget)",
                         excludeForUncached = true)
-        public static Object doLoopN(Hash effectHash, Hash fnHash,
+        public static Object doLoop(Hash effectHash, Hash fnHash,
                 long start, long end, long step, Object bodyFn,
                 @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBodyTarget,
                 @Cached("resolveInner(cachedBodyTarget)") CallTarget resolved,
                 @Cached("closureCount(bodyFn)") int closureLen,
-                @Cached("createForceInlined(resolved)") DirectCallNode callNode,
-                @Bind("$node") Node node) {
-            Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
-            Object[] args = new Object[closureLen + 1];
-            System.arraycopy(cv, 0, args, 0, closureLen);
-            long count = 0;
-            for (long i = start; step > 0 ? i < end : i > end; i += step) {
-                args[closureLen] = i;
-                callNode.call(args);
-                count++;
-            }
-            LoopNode.reportLoopCount(node, count > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) count);
+                @Cached("createLoop(resolved, closureLen)") LoopNode loop) {
+            ForRangeState st = new ForRangeState(start, end, step, ((MezzeFunction) bodyFn).getClosureValues());
+            loop.execute(com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
+                    new Object[]{st}, FOR_RANGE_FRAME));
             return MezzeRecord.empty();
+        }
+
+        static final FrameDescriptor FOR_RANGE_FRAME = FrameDescriptor.newBuilder().build();
+
+        static LoopNode createLoop(CallTarget target, int closureLen) {
+            return com.oracle.truffle.api.Truffle.getRuntime().createLoopNode(
+                    new ForRangeBody(createForceInlined(target), closureLen));
+        }
+
+        static final class ForRangeState {
+            long i;
+            final long end;
+            final long step;
+            final Object[] cv;
+            ForRangeState(long i, long end, long step, Object[] cv) {
+                this.i = i; this.end = end; this.step = step; this.cv = cv;
+            }
+        }
+
+        static final class ForRangeBody extends Node implements com.oracle.truffle.api.nodes.RepeatingNode {
+            @Child DirectCallNode call;
+            final int closureLen;
+
+            ForRangeBody(DirectCallNode call, int closureLen) {
+                this.call = call;
+                this.closureLen = closureLen;
+            }
+
+            @Override
+            public boolean executeRepeating(VirtualFrame frame) {
+                ForRangeState st = (ForRangeState) frame.getArguments()[0];
+                long i = st.i;
+                long step = st.step;
+                if (!(step > 0 ? i < st.end : i > st.end)) return false;
+                Object[] cv = st.cv;
+                switch (closureLen) {
+                    case 0 -> call.call(i);
+                    case 1 -> call.call(cv[0], i);
+                    case 2 -> call.call(cv[0], cv[1], i);
+                    case 3 -> call.call(cv[0], cv[1], cv[2], i);
+                    default -> {
+                        Object[] args = new Object[closureLen + 1];
+                        System.arraycopy(cv, 0, args, 0, closureLen);
+                        args[closureLen] = i;
+                        call.call(args);
+                    }
+                }
+                st.i = i + step;
+                return true;
+            }
         }
 
         // Uncached fallback — required by BDSL for uncached root node.
         // Never reached on the hot path (all call sites specialise on
         // the body target at first execution).
-        @Specialization(replaces = {"doLoop0", "doLoop1", "doLoop2", "doLoop3", "doLoopN"})
+        @Specialization(replaces = "doLoop")
         @TruffleBoundary
         public static Object doUncached(Hash effectHash, Hash fnHash,
                 long start, long end, long step, Object bodyFn) {
@@ -8542,6 +8510,98 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             DirectCallNode node = DirectCallNode.create(target);
             node.forceInlining();
             return node;
+        }
+    }
+
+    /**
+     * Compiled loop for the stdlib `while { cond, body }` (KnownMutOps). The LocalMut handler's native ran
+     * this loop in Java and called both callbacks through an IndirectCallNode; here each is a DirectCallNode
+     * on its own cached target, inside a LoopNode so a long loop can OSR. Both are called exactly as the
+     * native called them: closure values, then the unit record.
+     */
+    @Operation
+    public static final class CompiledWhile {
+
+        @Specialization(guards = {"bodyTargetMatches(condFn, cachedCond)", "bodyTargetMatches(bodyFn, cachedBody)"},
+                        excludeForUncached = true)
+        public static Object doLoop(Object condFn, Object bodyFn,
+                @Cached("extractBodyTarget(condFn)") CallTarget cachedCond,
+                @Cached("extractBodyTarget(bodyFn)") CallTarget cachedBody,
+                @Cached("closureCount(condFn)") int condLen,
+                @Cached("closureCount(bodyFn)") int bodyLen,
+                @Cached("createLoop(cachedCond, condLen, cachedBody, bodyLen)") LoopNode loop) {
+            loop.execute(com.oracle.truffle.api.Truffle.getRuntime().createVirtualFrame(
+                    new Object[]{((MezzeFunction) condFn).getClosureValues(),
+                                 ((MezzeFunction) bodyFn).getClosureValues()},
+                    CompiledForRange.FOR_RANGE_FRAME));
+            return MezzeRecord.empty();
+        }
+
+        @Specialization(replaces = "doLoop")
+        @TruffleBoundary
+        public static Object doUncached(Object condFn, Object bodyFn) {
+            MezzeFunction cond = (MezzeFunction) condFn, body = (MezzeFunction) bodyFn;
+            IndirectCallNode call = IndirectCallNode.getUncached();
+            Object[] ca = withUnit(cond.getClosureValues()), ba = withUnit(body.getClosureValues());
+            while (call.call(cond.getCallTarget(), ca) instanceof Boolean b && b) {
+                call.call(body.getCallTarget(), ba);
+            }
+            return MezzeRecord.empty();
+        }
+
+        static Object[] withUnit(Object[] cv) {
+            Object[] a = new Object[cv.length + 1];
+            System.arraycopy(cv, 0, a, 0, cv.length);
+            a[cv.length] = MezzeRecord.empty();
+            return a;
+        }
+
+        static CallTarget extractBodyTarget(Object fn) {
+            return CompiledForRange.extractBodyTarget(fn);
+        }
+
+        static boolean bodyTargetMatches(Object fn, CallTarget cached) {
+            return CompiledForRange.bodyTargetMatches(fn, cached);
+        }
+
+        static int closureCount(Object fn) {
+            return CompiledForRange.closureCount(fn);
+        }
+
+        static LoopNode createLoop(CallTarget cond, int condLen, CallTarget body, int bodyLen) {
+            return com.oracle.truffle.api.Truffle.getRuntime().createLoopNode(new WhileBody(
+                    CompiledForRange.createForceInlined(cond), condLen,
+                    CompiledForRange.createForceInlined(body), bodyLen));
+        }
+
+        static final class WhileBody extends Node implements com.oracle.truffle.api.nodes.RepeatingNode {
+            @Child DirectCallNode cond;
+            @Child DirectCallNode body;
+            final int condLen;
+            final int bodyLen;
+
+            WhileBody(DirectCallNode cond, int condLen, DirectCallNode body, int bodyLen) {
+                this.cond = cond; this.condLen = condLen; this.body = body; this.bodyLen = bodyLen;
+            }
+
+            @Override
+            public boolean executeRepeating(VirtualFrame frame) {
+                Object[] fa = frame.getArguments();
+                if (!(call(cond, condLen, (Object[]) fa[0]) instanceof Boolean b) || !b) return false;
+                call(body, bodyLen, (Object[]) fa[1]);
+                return true;
+            }
+
+            private static Object call(DirectCallNode node, int len, Object[] cv) {
+                Object unit = MezzeRecord.empty();
+                return switch (len) {
+                    case 0 -> node.call(unit);
+                    case 1 -> node.call(cv[0], unit);
+                    case 2 -> node.call(cv[0], cv[1], unit);
+                    case 3 -> node.call(cv[0], cv[1], cv[2], unit);
+                    default -> node.call(withUnit(cv));
+                };
+            }
         }
     }
 
