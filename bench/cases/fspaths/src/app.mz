@@ -1,0 +1,67 @@
+## std::fs PATH FUNCTIONS (2026-12-23): components, extension, file_name, has_extension, is_absolute, parent,
+## path_join had no number (perf/meta/fs.md). Pure Str work, no disk. Each kernel calls one function on a
+## realistic path once per iteration and folds a size or flag of the answer into the sum, so the call cannot be
+## dropped and a wrong answer moves the checksum (expected per-iteration term in brackets).
+## Args: <k> <n>; ps per call.
+##   1 control        the loop, summing i                      sum = n(n-1)/2
+##   2 file_name      "/usr/local/lib/libfoo.so.1"   [size 11]
+##   3 parent         same path                      [size 14]
+##   4 extension      same path                      [Some "1" -> size 1]
+##   5 has_extension  "/tmp/report.final.pdf", "pdf" [True -> 1]
+##   6 is_absolute    same path                      [True -> 1]
+##   7 components     same path as 2                 [4 components]
+##   8 path_join      ["usr", "local", "lib", "libfoo.so"]  [size 23]
+use std::fs
+use std::str
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::collections::seq
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let loop = { n, f } -> do
+  let go = { i, acc } -> if i >= n then acc else go { i = i + 1, acc = acc + i + f { i = i } }
+  go { i = 0, acc = 0 }
+
+let p = "/usr/local/lib/libfoo.so.1"
+let q = "/tmp/report.final.pdf"
+let b = { x } -> if x then 1 else 0
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/call  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000000 }
+  if k == 1 then run { name = "1 control       ", n = n, f = {} -> loop { n = n, f = { i } -> 0 } }
+  else if k == 2 then run { name = "2 file_name     ", n = n, f = {} -> loop { n = n, f = { i } -> str::size { s = fs::file_name { path = p } } } }
+  else if k == 3 then run { name = "3 parent        ", n = n, f = {} -> loop { n = n, f = { i } -> str::size { s = fs::parent { path = p } } } }
+  else if k == 4 then run { name = "4 extension     ", n = n, f = {} -> loop { n = n, f = { i } -> match fs::extension { path = p } is
+      Some { val } -> str::size { s = val }
+      None -> 100 } }
+  else if k == 5 then run { name = "5 has_extension ", n = n, f = {} -> loop { n = n, f = { i } -> b { x = fs::has_extension { path = q, ext = "pdf" } } } }
+  else if k == 6 then run { name = "6 is_absolute   ", n = n, f = {} -> loop { n = n, f = { i } -> b { x = fs::is_absolute { path = q } } } }
+  else if k == 7 then run { name = "7 components    ", n = n, f = {} -> loop { n = n, f = { i } -> seq::size { xs = fs::components { path = p } } } }
+  else run { name = "8 path_join     ", n = n, f = {} -> loop { n = n, f = { i } -> str::size { s = fs::path_join { parts = ["usr", "local", "lib", "libfoo.so"] } } } }

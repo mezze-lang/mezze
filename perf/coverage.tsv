@@ -3907,3 +3907,26 @@ async	map_ok_direct_fibers_merged	1842051	200	2000	asyncops:9	2026-12-23
 async	try_join_direct_fibers_merged	5019997	200	2000	asyncops:19	2026-12-23
 async	go_direct_fibers_merged	616545	200	2000	asyncops:3	2026-12-23
 async	join_two_tasks_inline_front	984397	2e5	1	asyncsurface:3	2026-12-23
+mutation	for_range	4873	2e6	1	mutloops:2	2026-12-23
+mutation	for_range1	658	2e6	1	mutloops:3	2026-12-23
+mutation	while	10409	2e6	1	mutloops:4	2026-12-23
+mutation	toggle_bool	1581	2e6	1	mutloops:5	2026-12-23
+mutation	to_mut	2419000	2e3	1000	mutloops:6 (to_mut+to_immut round trip)	2026-12-23
+mutation	to_immut	2419000	2e3	1000	mutloops:6 (to_mut+to_immut round trip)	2026-12-23
+stm	take_tmvar	165988	1e6	1	stmqueues:2 (take+put)	2026-12-23
+stm	put_tmvar	165988	1e6	1	stmqueues:2 (take+put)	2026-12-23
+stm	read_tmvar	111885	1e6	1	stmqueues:3	2026-12-23
+stm	read_tqueue	232778	1e6	1	stmqueues:4 (write+read)	2026-12-23
+stm	peek_tqueue	149420	1e6	1	stmqueues:5	2026-12-23
+stm	read_tbqueue	231944	1e6	1	stmqueues:6 (write+read)	2026-12-23
+stm	peek_tbqueue	162032	1e6	1	stmqueues:7	2026-12-23
+stm	atomically	82910	2e6	1	stmcore:2 (one read)	2026-12-23
+stm	read_all	144636	2e6	1	stmcore:4 (4 TVars)	2026-12-23
+stm	write_all	154273	2e6	1	stmcore:5 (2 TVars)	2026-12-23
+fs	file_name	24349	1e6	1	fspaths:2	2026-12-23
+fs	parent	24297	1e6	1	fspaths:3	2026-12-23
+fs	extension	39096	1e6	1	fspaths:4	2026-12-23
+fs	has_extension	41085	1e6	1	fspaths:5	2026-12-23
+fs	is_absolute	3528	1e6	1	fspaths:6	2026-12-23
+fs	components	121293	1e6	1	fspaths:7	2026-12-23
+fs	path_join	125958	1e6	1	fspaths:8	2026-12-23

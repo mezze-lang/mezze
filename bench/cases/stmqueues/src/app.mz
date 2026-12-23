@@ -1,0 +1,109 @@
+## STM TMVar / TQueue / TBQueue (2026-12-23): take/put/read_tmvar, read/peek_tqueue, read/peek_tbqueue had no
+## number (perf/effects/effects-stm.md). One `atomically` per iteration under LoomAsync; each transaction puts
+## back what it takes, so the structure is the same every iteration and the value read is CHECKED: the kernel
+## adds (value - 7) * 1 000 000 to the sum, so a wrong value moves the checksum. sum = n(n+1)/2 throughout.
+## Args: <k> <n>; ps per iteration; kernel minus kernel 1 is the transaction.
+##   1 control                 the loop under LoomAsync
+##   2 take_tmvar + put_tmvar  take the value and put it back
+##   3 read_tmvar              read without taking
+##   4 tqueue write + read     push 7, pop it
+##   5 peek_tqueue             peek a queue holding 7
+##   6 tbqueue write + read    push 7, pop it (capacity 4)
+##   7 peek_tbqueue            peek a bounded queue holding 7
+use std::effects::async::{ LoomAsync }
+use std::effects::stm::{ atomically, tmvar, take_tmvar, put_tmvar, read_tmvar, tqueue, write_tqueue, read_tqueue, peek_tqueue, tbqueue, write_tbqueue, read_tbqueue, peek_tbqueue }
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::collections::seq
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let check = { v } -> (v - 7) * 1000000
+
+let k_control: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let go = { i, acc } -> if i <= 0 then acc else go { i = i - 1, acc = acc + i }
+  go { i = n, acc = 0 }
+
+let k_take_put: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let m = tmvar { init = 7 }
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let v = atomically { f = {} -> do
+      let x = take_tmvar { var = m }
+      put_tmvar { var = m, val = x }
+      x }
+    go { i = i - 1, acc = acc + i + check { v = v } }
+  go { i = n, acc = 0 }
+
+let k_read_tmvar: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let m = tmvar { init = 7 }
+  let go = { i, acc } -> if i <= 0 then acc else
+    go { i = i - 1, acc = acc + i + check { v = atomically { f = {} -> read_tmvar { var = m } } } }
+  go { i = n, acc = 0 }
+
+let k_tqueue: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let q = tqueue {}
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let v = atomically { f = {} -> do
+      write_tqueue { q = q, val = 7 }
+      read_tqueue { q = q } }
+    go { i = i - 1, acc = acc + i + check { v = v } }
+  go { i = n, acc = 0 }
+
+let k_peek_tqueue: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let q = tqueue {}
+  atomically { f = {} -> write_tqueue { q = q, val = 7 } }
+  let go = { i, acc } -> if i <= 0 then acc else
+    go { i = i - 1, acc = acc + i + check { v = atomically { f = {} -> peek_tqueue { q = q } } } }
+  go { i = n, acc = 0 }
+
+let k_tbqueue: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let q = tbqueue { capacity = 4 }
+  let go = { i, acc } -> if i <= 0 then acc else do
+    let v = atomically { f = {} -> do
+      write_tbqueue { q = q, val = 7 }
+      read_tbqueue { q = q } }
+    go { i = i - 1, acc = acc + i + check { v = v } }
+  go { i = n, acc = 0 }
+
+let k_peek_tbqueue: { n: Int } -> Int <*> = { n } -> perform LoomAsync in do
+  let q = tbqueue { capacity = 4 }
+  atomically { f = {} -> write_tbqueue { q = q, val = 7 } }
+  let go = { i, acc } -> if i <= 0 then acc else
+    go { i = i - 1, acc = acc + i + check { v = atomically { f = {} -> peek_tbqueue { q = q } } } }
+  go { i = n, acc = 0 }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000000 }
+  if k == 1 then run { name = "1 control         ", n = n, f = {} -> k_control { n = n } }
+  else if k == 2 then run { name = "2 take+put tmvar  ", n = n, f = {} -> k_take_put { n = n } }
+  else if k == 3 then run { name = "3 read_tmvar      ", n = n, f = {} -> k_read_tmvar { n = n } }
+  else if k == 4 then run { name = "4 tqueue w+r      ", n = n, f = {} -> k_tqueue { n = n } }
+  else if k == 5 then run { name = "5 peek_tqueue     ", n = n, f = {} -> k_peek_tqueue { n = n } }
+  else if k == 6 then run { name = "6 tbqueue w+r     ", n = n, f = {} -> k_tbqueue { n = n } }
+  else run { name = "7 peek_tbqueue    ", n = n, f = {} -> k_peek_tbqueue { n = n } }

@@ -4,18 +4,18 @@
 
 # fs
 
-`std::fs` · 7 operations · 0 with a bench row · 0 with a number
+`std::fs` · 7 operations · 7 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `components` | **UNMEASURED** | | | | |
-| `extension` | **UNMEASURED** | | | | |
-| `file_name` | **UNMEASURED** | | | | |
-| `has_extension` | **UNMEASURED** | | | | |
-| `is_absolute` | **UNMEASURED** | | | | |
-| `parent` | **UNMEASURED** | | | | |
-| `path_join` | **UNMEASURED** | | | | |
+| `components` | 121 293 |  |  | — | fspaths:7 |
+| `extension` | 39 096 |  |  | — | fspaths:4 |
+| `file_name` | 24 349 |  |  | — | fspaths:2 |
+| `has_extension` | 41 085 |  |  | — | fspaths:5 |
+| `is_absolute` | 3 528 |  |  | — | fspaths:6 |
+| `parent` | 24 297 |  |  | — | fspaths:3 |
+| `path_join` | 125 958 |  |  | — | fspaths:8 |
 
-## Unmeasured (7 of 7)
+## Unmeasured (0 of 7)
 
-`components`, `extension`, `file_name`, `has_extension`, `is_absolute`, `parent`, `path_join`
+none

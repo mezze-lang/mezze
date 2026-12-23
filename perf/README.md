@@ -57,10 +57,10 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [mutation](effects/effects-mutation.md) | 123 | 117 | 93 | 95% |
+| [mutation](effects/effects-mutation.md) | 123 | 117 | 99 | 95% |
 | [http](effects/effects-http.md) | 115 | 47 | 46 | 41% |
-| [async](effects/effects-async.md) | 78 | 32 | 12 | 41% |
-| [stm](effects/effects-stm.md) | 34 | 24 | 23 | 71% |
+| [async](effects/effects-async.md) | 75 | 32 | 12 | 43% |
+| [stm](effects/effects-stm.md) | 34 | 24 | 33 | 71% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 14 | 14 | 74% |
 | [parallel](effects/effects-parallel.md) | 19 | 9 | 0 | 47% |
 | [atom](effects/effects-async-atom.md) | 18 | 15 | 15 | 83% |
@@ -70,6 +70,7 @@ was reverted.
 | [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 6 | 82% |
 | [agent](effects/effects-async-agent.md) | 10 | 8 | 7 | 80% |
 | [channel](effects/effects-async-channel.md) | 10 | 6 | 6 | 60% |
+| [fiber](effects/effects-async-fiber.md) | 10 | 0 | 0 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 0 | 0% |
 | [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
 | [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
@@ -89,7 +90,8 @@ was reverted.
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
 | [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
-| **subtotal** | **566** | **344** | **281** | **61%** |
+| [threads](effects/effects-threads.md) | 0 | 0 | 0 | — |
+| **subtotal** | **573** | **344** | **297** | **60%** |
 
 ## Codecs
 
@@ -106,7 +108,7 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [jvm](meta/polyglot-jvm.md) | 18 | 0 | 0 | 0% |
-| [fs](meta/fs.md) | 7 | 0 | 0 | 0% |
+| [fs](meta/fs.md) | 7 | 7 | 7 | 100% |
 | [arbitrary](meta/abilities-arbitrary.md) | 6 | 0 | 0 | 0% |
 | [macro](meta/macro.md) | 6 | 0 | 0 | 0% |
 | [property](meta/property.md) | 4 | 0 | 0 | 0% |
@@ -124,7 +126,7 @@ was reverted.
 | [numeric](meta/abilities-numeric.md) | 0 | 0 | 0 | — |
 | [sized](meta/abilities-sized.md) | 0 | 0 | 0 | — |
 | [tryable](meta/abilities-tryable.md) | 0 | 0 | 0 | — |
-| **subtotal** | **50** | **0** | **0** | **0%** |
+| **subtotal** | **50** | **7** | **7** | **14%** |
 
 ## The two ledgers
 
@@ -146,12 +148,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 618 | 520 | 98% |
-| Effects | 566 | 344 | 281 | 61% |
+| Effects | 573 | 344 | 297 | 60% |
 | Numbers and math | 102 | 95 | 92 | 93% |
 | Core types | 98 | 97 | 90 | 99% |
-| Abilities, meta and tooling | 50 | 0 | 0 | 0% |
+| Abilities, meta and tooling | 50 | 7 | 7 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1474** | **1162** | **991** | **79%** |
+| **TOTAL** | **1481** | **1169** | **1014** | **79%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

@@ -4,28 +4,28 @@
 
 # stm
 
-`std::effects::stm` · 34 operations · 24 with a bench row · 23 with a number
+`std::effects::stm` · 34 operations · 24 with a bench row · 33 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `atomically` | **UNMEASURED** | | | | |
+| `atomically` | 82 910 |  |  | — | stmcore:2 (one read) |
 | `capacity_tbqueue` | 25 381 | 20000 | 1 | — | stmops:1 |
 | `deref` | 10 215 | 20000 | 0 | — | stmops:2 |
 | `is_empty_tbqueue` | 23 253 | 20000 | 1 | — | stmops:3 |
 | `is_empty_tmvar` | 22 512 | 20000 | 1 | — | stmops:4 |
 | `is_empty_tqueue` | 28 399 | 20000 | 1 | — | stmops:5 |
 | `is_full_tbqueue` | 24 738 | 20000 | 1 | — | stmops:6 |
-| `peek_tbqueue` | **UNMEASURED** | | | | |
-| `peek_tqueue` | **UNMEASURED** | | | | |
-| `put_tmvar` | **UNMEASURED** | | | | |
-| `read_all` | **UNMEASURED** | | | | |
-| `read_tbqueue` | **UNMEASURED** | | | | |
-| `read_tmvar` | **UNMEASURED** | | | | |
-| `read_tqueue` | **UNMEASURED** | | | | |
+| `peek_tbqueue` | 162 032 |  |  | — | stmqueues:7 |
+| `peek_tqueue` | 149 420 |  |  | — | stmqueues:5 |
+| `put_tmvar` | 165 988 |  |  | — | stmqueues:2 (take+put) |
+| `read_all` | 144 636 |  |  | — | stmcore:4 (4 TVars) |
+| `read_tbqueue` | 231 944 |  |  | — | stmqueues:6 (write+read) |
+| `read_tmvar` | 111 885 |  |  | — | stmqueues:3 |
+| `read_tqueue` | 232 778 |  |  | — | stmqueues:4 (write+read) |
 | `size_tbqueue` | 23 286 | 20000 | 1 | — | stmops:7 |
 | `size_tqueue` | 30 770 | 20000 | 1 | — | stmops:8 |
 | `swap_tmvar` | 124 372 | 20000 | 6 | — | stmops:9 |
-| `take_tmvar` | **UNMEASURED** | | | | |
+| `take_tmvar` | 165 988 |  |  | — | stmqueues:2 (take+put) |
 | `tbqueue` | 26 591 | 20000 | 1 | — | stmops:10 |
 | `tmvar` | 19 457 | 20000 | 0 | — | stmops:11 |
 | `tmvar_empty` | 15 237 | 20000 | 0 | — | stmops:12 |
@@ -39,7 +39,7 @@
 | `try_take_tmvar` | 24 400 | 20000 | 1 | — | stmops:20 |
 | `try_write_tbqueue` | 70 690 | 20000 | 3 | — | stmops:21 |
 | `tvar` | 17 494 | 20000 | 0 | — | stmops:22 |
-| `write_all` | **UNMEASURED** | | | | |
+| `write_all` | 154 273 |  |  | — | stmcore:5 (2 TVars) |
 | `write_tbqueue` | 71 346 | 20000 | 3 | — | stmops:23 |
 | `write_tqueue` | 66 575 | 20000 | 3 | — | stmops:24 |
 
@@ -47,7 +47,7 @@
 
 `atomically`, `peek_tbqueue`, `peek_tqueue`, `put_tmvar`, `read_all`, `read_tbqueue`, `read_tmvar`, `read_tqueue`, `take_tmvar`, `write_all`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (24)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -55,6 +55,25 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `stm::atomically_incr` | 207 983 | stmcore:3 |
+| `stm::atomically_incr_array_sets` | 135 124 | stmcore:3 |
+| `stm::atomically_incr_hook_index` | 95 258 | stmcore:3 |
+| `stm::atomically_incr_lazy_txn` | 178 034 | stmcore:3 |
+| `stm::atomically_incr_typed_bracket` | 157 211 | stmcore:3 |
+| `stm::atomically_one_read` | 169 527 | stmcore:2 |
+| `stm::atomically_one_read_array_sets` | 110 358 | stmcore:2 |
+| `stm::atomically_one_read_hook_index` | 82 910 | stmcore:2 |
+| `stm::atomically_one_read_scoped_nochurn` | 155 643 | stmcore:2 |
+| `stm::atomically_one_read_typed_bracket` | 125 919 | stmcore:2 |
+| `stm::atomically_read_all_4` | 240 645 | stmcore:4 |
+| `stm::atomically_read_all_array_sets` | 179 589 | stmcore:4 |
+| `stm::atomically_read_all_hook_index` | 144 636 | stmcore:4 |
+| `stm::atomically_read_all_typed_bracket` | 213 493 | stmcore:4 |
+| `stm::atomically_write_all_2` | 277 068 | stmcore:5 |
+| `stm::atomically_write_all_array_sets` | 203 761 | stmcore:5 |
+| `stm::atomically_write_all_hook_index` | 154 273 | stmcore:5 |
+| `stm::atomically_write_all_lazy_txn` | 242 835 | stmcore:5 |
+| `stm::atomically_write_all_typed_bracket` | 250 178 | stmcore:5 |
 | `stm::deref_typed` | 3 301 | stmops:2 |
 | `stm::is_empty_tmvar_typed` | 13 490 | stmops:4 |
 | `stm::try_read_tqueue_typed` | 55 986 | stmops:19 |

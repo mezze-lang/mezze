@@ -4,18 +4,20 @@
 
 # async
 
-`std::effects::async` · 78 operations · 32 with a bench row · 12 with a number
+`std::effects::async` · 75 operations · 32 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | **UNMEASURED** | | | | |
 | `and_then` | **UNMEASURED** | | | | |
 | `await` | 26 101 | 2000 | 13 | — | asyncops:1 |
+| `blocking` | **UNMEASURED** | | | | |
 | `cancel` | **UNMEASURED** | | | | |
 | `cancel_default` | **UNMEASURED** | | | | |
 | `cancel_token` | **UNMEASURED** | | | | |
 | `check_cancelled` | — | | | | called in asynccancel, no number |
 | `create_child` | **UNMEASURED** | | | | |
+| `deadline_after` | **UNMEASURED** | | | | |
 | `fold_concurrent_ordered` | **UNMEASURED** | | | | |
 | `for_each_concurrent` | — | | | | called in asyncops, no number |
 | `get_reason` | — | | | | called in asynccancel, no number |
@@ -53,10 +55,6 @@
 | `recover` | **UNMEASURED** | | | | |
 | `remove_callback` | **UNMEASURED** | | | | |
 | `run` | — | | | | called in asyncops, no number |
-| `runq_at` | **UNMEASURED** | | | | |
-| `runq_first` | **UNMEASURED** | | | | |
-| `runq_last` | **UNMEASURED** | | | | |
-| `runq_len` | **UNMEASURED** | | | | |
 | `scope_cancel_all` | **UNMEASURED** | | | | |
 | `scope_eq` | **UNMEASURED** | | | | |
 | `scope_get_token` | — | | | | called in asynccancel, no number |
@@ -71,7 +69,6 @@
 | `settled_result` | 13 775 | 2000 | 6 | — | asyncops:17 |
 | `sleep` | **UNMEASURED** | | | | |
 | `spawn_task` | **UNMEASURED** | | | | |
-| `task_id` | **UNMEASURED** | | | | |
 | `throw_if_cancelled` | **UNMEASURED** | | | | |
 | `token` | — | | | | called in asynccancel, no number |
 | `try_all` | **UNMEASURED** | | | | |
@@ -87,11 +84,11 @@
 | `with_timeout` | 76 257 | 2000 | 38 | — | asyncops:24 |
 | `yield_now` | 556 974 | 2000 | 278 | — | asyncops:25 |
 
-## Unmeasured (46 of 78)
+## Unmeasured (43 of 75)
 
-`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `runq_at`, `runq_first`, `runq_last`, `runq_len`, `scope_cancel_all`, `scope_eq`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `task_id`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
+`all`, `and_then`, `blocking`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `deadline_after`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `scope_cancel_all`, `scope_eq`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
 
-## Rows that bind to no declared op (40)
+## Rows that bind to no declared op (49)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -105,6 +102,7 @@ real; the name needs a home.
 | `async::get_reason_in_loop` | 7 736 | asynccancel:4 |
 | `async::get_reason_typed` | 2 323 | asynccancel:4 |
 | `async::go_direct` | 8 165 470 | asyncops:3 |
+| `async::go_direct_fibers_merged` | 616 545 | asyncops:3 |
 | `async::is_cancelled_typed` | 7 940 | asyncops:2 |
 | `async::is_done_typed` | 8 371 | asyncops:3 |
 | `async::is_failed_typed` | 7 942 | asyncops:4 |
@@ -113,8 +111,11 @@ real; the name needs a home.
 | `async::is_token_cancelled_typed` | 1 895 | asynccancel:3 |
 | `async::java_vthread_spawn_join` | 5 426 459 | bench/java k13 |
 | `async::join_two_tasks` | 8 172 822 | asyncsurface:3 |
+| `async::join_two_tasks_fibers_merged` | 1 847 843 | asyncsurface:3 |
+| `async::join_two_tasks_inline_front` | 984 397 | asyncsurface:3 |
 | `async::map_concurrent_direct` | 8 605 425 | asyncops:8 |
 | `async::map_ok_direct` | 15 935 509 | asyncops:9 |
+| `async::map_ok_direct_fibers_merged` | 1 842 051 | asyncops:9 |
 | `async::par_filter_direct` | 10 518 098 | asyncops:10 |
 | `async::par_for_each_direct` | 8 161 211 | asyncops:11 |
 | `async::par_map_direct` | 9 003 137 | asyncops:12 |
@@ -122,18 +123,23 @@ real; the name needs a home.
 | `async::promise_neq_typed` | 587 | asyncops:7 |
 | `async::promise_of_typed` | 10 401 | asyncops:8 |
 | `async::run_direct` | 7 436 504 | asyncops:16 |
+| `async::scope_get_token_read_lockfree` | 2 981 | asynccancel:7 |
 | `async::scope_get_token_read_typed` | 5 258 | asynccancel:7 |
 | `async::scope_is_cancelled_in_loop` | 6 356 | asynccancel:6 |
 | `async::scope_is_cancelled_typed` | 1 724 | asynccancel:6 |
 | `async::scoped_empty` | 456 990 | asyncsurface:4 |
+| `async::scoped_empty_fibers_merged` | 63 047 | asyncsurface:4 |
 | `async::scoped_one_task` | 5 994 338 | asyncsurface:5 |
+| `async::scoped_one_task_fibers_merged` | 3 987 868 | asyncsurface:5 |
 | `async::settled_result_typed` | 12 420 | asyncops:9 |
 | `async::spawn_await` | 5 816 620 | asyncsurface:1 |
+| `async::spawn_await_fibers_merged` | 191 802 | asyncsurface:1 |
 | `async::token_new_in_loop` | 13 277 | asynccancel:5 |
 | `async::token_new_typed` | 6 617 | asynccancel:5 |
 | `async::try_await_typed` | 9 267 | asyncops:10 |
 | `async::try_join3_direct` | 11 903 863 | asyncops:20 |
 | `async::try_join_direct` | 10 856 843 | asyncops:19 |
+| `async::try_join_direct_fibers_merged` | 5 019 997 | asyncops:19 |
 | `async::try_par_filter_direct` | 8 776 519 | asyncops:21 |
 | `async::try_par_for_each_direct` | 8 775 705 | asyncops:22 |
 | `async::try_par_map_direct` | 8 202 346 | asyncops:23 |

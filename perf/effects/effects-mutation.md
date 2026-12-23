@@ -4,7 +4,7 @@
 
 # mutation
 
-`std::effects::mutation` · 123 operations · 117 with a bench row · 93 with a number
+`std::effects::mutation` · 123 operations · 117 with a bench row · 99 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -55,8 +55,8 @@
 | `fill_range` | — | | | | called in mutationops, no number |
 | `float_to_immut` | 8 411 | 20000 | 0 | — | mutationops:46 |
 | `float_to_mut` | 8 867 | 20000 | 0 | — | mutationops:47 |
-| `for_range` | **UNMEASURED** | | | | |
-| `for_range1` | **UNMEASURED** | | | | |
+| `for_range` | 4 873 |  |  | — | mutloops:2 |
+| `for_range1` | 658 |  |  | — | mutloops:3 |
 | `get` | 8 898 | 20000 | 0 | — | mutationops:48 |
 | `incr` | 542 | 20000 | 0 | — | mutationops:49 |
 | `incr1` | 551 | 20000 | 0 | — | mutationops:50 |
@@ -121,11 +121,11 @@
 | `string_with_capacity` | 390 435 | 20000 | 19 | — | mutationops:109 |
 | `sub_float` | 2 680 | 20000 | 0 | — | mutationops:110 |
 | `swap` | 7 395 | 20000 | 0 | — | mutationops:111 |
-| `to_immut` | **UNMEASURED** | | | | |
-| `to_mut` | **UNMEASURED** | | | | |
+| `to_immut` | 2 419 000 | 1000 | 2 419 | — | mutloops:6 (to_mut+to_immut round trip) |
+| `to_mut` | 2 419 000 | 1000 | 2 419 | — | mutloops:6 (to_mut+to_immut round trip) |
 | `toggle` | 1 574 | 20000 | 0 | — | mutationops:112 |
-| `toggle_bool` | **UNMEASURED** | | | | |
-| `while` | **UNMEASURED** | | | | |
+| `toggle_bool` | 1 581 |  |  | — | mutloops:5 |
+| `while` | 10 409 |  |  | — | mutloops:4 |
 | `write_bool` | 659 | 20000 | 0 | — | mutationops:113 |
 | `write_char` | 9 575 | 20000 | 0 | — | mutationops:114 |
 | `write_float` | 646 | 20000 | 0 | — | mutationops:115 |

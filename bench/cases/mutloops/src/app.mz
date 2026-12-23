@@ -1,0 +1,92 @@
+## MUTATION LOOP HELPERS AND CONVERSIONS (2026-12-23). `for_range`, `for_range1`, `while`, `toggle_bool`,
+## `to_mut` and `to_immut` had no number (perf/effects/effects-mutation.md). `for_range` is special-cased by
+## the bytecode compiler (CompiledForRange); the others run as written. Every kernel's checksum is a closed
+## form, so a dropped or doubled iteration shows.
+## Args: <k> <n>; ps per iteration (k6: per ELEMENT converted).
+##   1 control      a positional tail loop summing i               sum = n(n-1)/2
+##   2 for_range    0..n step 1, body adds i to a MutInt           sum = n(n-1)/2
+##   3 for_range1   0..n, same body                                sum = n(n-1)/2
+##   4 while        counter from 0 to n, body adds it              sum = n(n-1)/2
+##   5 toggle_bool  n toggles of one MutBool in a tail loop        sum = n(n-1)/2 (+0: n even ends False)
+##   6 to_mut/to_immut  a 1000-element seq round trip, n/1000 times  sum = (n/1000) * 1000
+use std::effects::mutation::{ LocalMut, int_to_mut, read_int, incr, for_range, for_range1, while, bool_to_mut, read_bool, toggle_bool, to_mut, to_immut }
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::collections::seq
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let k_control: { n: Int } -> Int = { n } -> do
+  let go = { i, acc } -> if i >= n then acc else go { i = i + 1, acc = acc + i }
+  go { i = 0, acc = 0 }
+
+let k_for_range: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let acc = int_to_mut { n = 0 }
+  for_range { start = 0, end = n, step = 1, body = { i } -> incr { n = acc, delta = i } }
+  read_int { n = acc }
+
+let k_for_range1: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let acc = int_to_mut { n = 0 }
+  for_range1 { start = 0, end = n, body = { i } -> incr { n = acc, delta = i } }
+  read_int { n = acc }
+
+let k_while: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let acc = int_to_mut { n = 0 }
+  let i = int_to_mut { n = 0 }
+  while {
+    cond = {} -> read_int { n = i } < n,
+    body = {} -> do
+      incr { n = acc, delta = read_int { n = i } }
+      incr { n = i, delta = 1 },
+  }
+  read_int { n = acc }
+
+let k_toggle: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let b = bool_to_mut { b = False }
+  let go = { i, acc } -> if i >= n then acc else do
+    toggle_bool { b = b }
+    go { i = i + 1, acc = acc + i }
+  let s = go { i = 0, acc = 0 }
+  s + (if read_bool { b = b } then 1 else 0)
+
+let k_convert: { n: Int } -> Int <*> = { n } -> perform LocalMut in do
+  let xs = seq::range { start = 0, end = 1000 }
+  let reps = n / 1000
+  let go = { r, acc } -> if r >= reps then acc else
+    go { r = r + 1, acc = acc + seq::size { xs = to_immut { seq = to_mut { seq = xs } } } }
+  go { r = 0, acc = 0 }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/iter  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 2000000 }
+  if k == 1 then run { name = "1 control      ", n = n, f = {} -> k_control { n = n } }
+  else if k == 2 then run { name = "2 for_range    ", n = n, f = {} -> k_for_range { n = n } }
+  else if k == 3 then run { name = "3 for_range1   ", n = n, f = {} -> k_for_range1 { n = n } }
+  else if k == 4 then run { name = "4 while        ", n = n, f = {} -> k_while { n = n } }
+  else if k == 5 then run { name = "5 toggle_bool  ", n = n, f = {} -> k_toggle { n = n } }
+  else run { name = "6 to_mut/immut ", n = n, f = {} -> k_convert { n = n } }
