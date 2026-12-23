@@ -55,4 +55,21 @@ class FsPathEdgeCaseTest {
         assertEquals("a/b/c", str("fs::path_join { parts = [\"a\", \"b\", \"c\"] }"))
     @Test fun `an empty part leaves a trailing slash`() =
         assertEquals("a/", str("fs::path_join { parts = [\"a\", \"\"] }"))
+
+    // file_name / parent are computed by index since 2026-12-23 (they split the whole path): the answers of the
+    // split version, pinned at the edges a hand-written index walk gets wrong.
+    private fun fname(p: String): Any = str("fs::file_name { path = \"$p\" }")
+    private fun par(p: String): Any = str("fs::parent { path = \"$p\" }")
+    @Test fun `file_name ignores trailing slashes`() = assertEquals("b", fname("/a/b/"))
+    @Test fun `file_name after a doubled slash`() = assertEquals("b", fname("a//b"))
+    @Test fun `file_name of a bare name`() = assertEquals("foo", fname("foo"))
+    @Test fun `file_name of the root is empty`() = assertEquals("", fname("/"))
+    @Test fun `file_name of slashes only is empty`() = assertEquals("", fname("//"))
+    @Test fun `file_name of the empty path is empty`() = assertEquals("", fname(""))
+    @Test fun `parent keeps a doubled slash`() = assertEquals("a/", par("a//b"))
+    @Test fun `parent of a name under two leading slashes`() = assertEquals("/", par("//a"))
+    @Test fun `parent of the root is the root`() = assertEquals("/", par("/"))
+    @Test fun `parent of slashes only is the root`() = assertEquals("/", par("//"))
+    @Test fun `parent of the empty path is empty`() = assertEquals("", par(""))
+    @Test fun `parent of a deep path`() = assertEquals("/usr/local/lib", par("/usr/local/lib/libfoo.so.1"))
 }
