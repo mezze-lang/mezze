@@ -488,9 +488,12 @@ public final class TaskMachine {
         public TaskCancelled(Object reason) { super("cancelled while waiting"); this.reason = reason; }
     }
 
-    /** A task ended by throwing: cancelled (its promise reads cancelled, nothing is lost) or failed. */
+    /** A task ended by throwing: cancelled (its promise reads cancelled, nothing is lost) or failed.
+     *  Any {@link java.util.concurrent.CancellationException} is a cancel, as on the thread-per-task
+     *  runner: `check_cancelled` and the blocking natives end a task that way. */
     private static void settleFailed(Boundary b, MezzePromise p, Throwable failure) {
         if (failure instanceof TaskCancelled tc) { p.cancel(tc.reason); return; }
+        if (failure instanceof java.util.concurrent.CancellationException) { p.cancel(null); return; }
         p.fail(failure);
         b.failedTasks.add(p);
     }
