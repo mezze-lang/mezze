@@ -417,6 +417,10 @@ object MutEraser {
                         val nXs = f(s.xs)
                         if (nXs !== s.xs) SourceIR.RawBytes(nXs) else s
                     }
+                    is SourceIR.RawCursor -> {
+                        val nXs = f(s.xs)
+                        if (nXs !== s.xs) SourceIR.RawCursor(nXs) else s
+                    }
                     is SourceIR.Opaque -> {
                         val nE = f(s.expr)
                         if (nE !== s.expr) SourceIR.Opaque(nE) else s

@@ -324,6 +324,67 @@ public final class TrieSetStorage implements SetStorage {
         return walkUntilAll(root, p);
     }
 
+    /** {@link #collect}'s order (a node's elements, then its children depth-first), one element at a time —
+     *  or a chunk at a time through {@link com.mezze.datastructures.util.ChunkFill}. A frame stack of (node,
+     *  next child) rather than a stack of every pending sibling: pushing each child was most of the walk. */
+    @Override
+    public java.util.Iterator<Object> lazyIterator() {
+        return new TrieIter(root);
+    }
+
+    private static final class TrieIter implements java.util.Iterator<Object>, com.mezze.datastructures.util.ChunkFill {
+        private static final Object[] NONE = new Object[0];
+        private Node[] frames = new Node[8];
+        private int[] child = new int[8];
+        private int depth = -1;
+        private Object[] cur = NONE;
+        private int i;
+
+        TrieIter(Node root) { if (root != null) enter(root); }
+
+        private void enter(Node n) {
+            if (++depth == frames.length) {
+                frames = java.util.Arrays.copyOf(frames, depth * 2);
+                child = java.util.Arrays.copyOf(child, depth * 2);
+            }
+            frames[depth] = n;
+            child[depth] = 0;
+            cur = n instanceof Collision c ? c.elems : ((Bitmap) n).elems;
+            i = 0;
+        }
+
+        /** The current node's elements are used up: move to the next node that has any. */
+        private boolean advance() {
+            while (depth >= 0) {
+                if (frames[depth] instanceof Bitmap b && child[depth] < b.nodes.length) {
+                    enter(b.nodes[child[depth]++]);
+                    if (cur.length > 0) return true;
+                } else {
+                    frames[depth--] = null;
+                }
+            }
+            return false;
+        }
+
+        @Override public boolean hasNext() { return i < cur.length || advance(); }
+
+        @Override public Object next() {
+            if (!hasNext()) throw new java.util.NoSuchElementException();
+            return cur[i++];
+        }
+
+        @Override public int fill(Object[] buf) {
+            int n = 0;
+            while (n < buf.length && (i < cur.length || advance())) {
+                int k = Math.min(cur.length - i, buf.length - n);
+                System.arraycopy(cur, i, buf, n, k);
+                i += k;
+                n += k;
+            }
+            return n;
+        }
+    }
+
     /** As {@link #walkAll}, stopping the moment the predicate says so. */
     private static boolean walkUntilAll(Node n, java.util.function.Predicate<Object> p) {
         if (n instanceof Collision c) {

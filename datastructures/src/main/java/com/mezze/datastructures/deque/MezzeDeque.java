@@ -602,8 +602,25 @@ public final class MezzeDeque<A> implements TruffleObject, Iterable<A> {
 
     @Override
     public Iterator<A> iterator() {
-        return new Iterator<>() {
+        return new DequeIter();
+    }
+
+    /** Index iteration, and a chunk at a time through ChunkFill for the fused loop's cursor. */
+    private final class DequeIter implements Iterator<A>, com.mezze.datastructures.util.ChunkFill {
             private int index = 0;
+
+            @Override
+            public int fill(Object[] buf) {
+                int k = Math.min(buf.length, size - index);
+                if (k <= 0) return 0;
+                revokeOwnership();   // what get() does on every read: the elements are now shared
+                int start = (head + index) & mask;
+                int first = Math.min(k, mask + 1 - start);   // up to the end of the ring, then from 0
+                System.arraycopy(buffer, start, buf, 0, first);
+                System.arraycopy(buffer, 0, buf, first, k - first);
+                index += k;
+                return k;
+            }
 
             @Override
             public boolean hasNext() {
@@ -617,7 +634,6 @@ public final class MezzeDeque<A> implements TruffleObject, Iterable<A> {
                 }
                 return get(index++);
             }
-        };
     }
 
     /**

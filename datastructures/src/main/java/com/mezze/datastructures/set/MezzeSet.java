@@ -656,26 +656,11 @@ public final class MezzeSet<A> implements TruffleObject, Iterable<A> {
     // ===== ITERATION =====
 
     @Override
+    @SuppressWarnings("unchecked")
     public Iterator<A> iterator() {
-        Object[] elements = storage.toArray();
-
-        return new Iterator<>() {
-            private int index = 0;
-
-            @Override
-            public boolean hasNext() {
-                return index < elements.length;
-            }
-
-            @Override
-            @SuppressWarnings("unchecked")
-            public A next() {
-                if (!hasNext()) {
-                    throw new NoSuchElementException();
-                }
-                return (A) elements[index++];
-            }
-        };
+        // Lazy (2026-12-23): it copied the whole storage with toArray() before yielding anything, so an
+        // iteration that stops early still paid O(n). Same order — SetStorage.lazyIterator().
+        return (Iterator<A>) storage.lazyIterator();
     }
 
     /**

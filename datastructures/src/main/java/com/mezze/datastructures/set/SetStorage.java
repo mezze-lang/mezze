@@ -76,6 +76,16 @@ public sealed interface SetStorage permits
     }
 
     /**
+     * The elements one at a time, in {@link #toArray()} order, without building the array first — what a
+     * caller that may stop early (the fused loop's chunked cursor, 2026-12-23) needs. The tries override it
+     * with a depth-first walk; the default copies, which for the storages that take it (at most 32
+     * elements) is the cheap answer, as {@link #forEachUntil} says.
+     */
+    default java.util.Iterator<Object> lazyIterator() {
+        return java.util.Arrays.asList(toArray()).iterator();
+    }
+
+    /**
      * Returns the storage strategy tag.
      */
     byte getStrategyTag();

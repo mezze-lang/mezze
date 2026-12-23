@@ -1031,6 +1031,7 @@ object StorePopulator {
                     }
                     is com.mezze.language.truffleir.SourceIR.RawSeq -> collectEdgesFromNode(s.xs, report)
                     is com.mezze.language.truffleir.SourceIR.RawBytes -> collectEdgesFromNode(s.xs, report)
+                    is com.mezze.language.truffleir.SourceIR.RawCursor -> collectEdgesFromNode(s.xs, report)
                     is com.mezze.language.truffleir.SourceIR.RawList -> collectEdgesFromNode(s.xs, report)
                     is com.mezze.language.truffleir.SourceIR.Opaque -> collectEdgesFromNode(s.expr, report)
                 }

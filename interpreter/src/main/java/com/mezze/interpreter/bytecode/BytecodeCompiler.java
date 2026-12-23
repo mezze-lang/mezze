@@ -819,6 +819,7 @@ public final class BytecodeCompiler {
             if (src instanceof SourceIR.RawSeq rs && !supportsNode(rs.getXs(), argCount)) return false;
             if (src instanceof SourceIR.RawList rl && !supportsNode(rl.getXs(), argCount)) return false;
             if (src instanceof SourceIR.RawBytes rb && !supportsNode(rb.getXs(), argCount)) return false;
+            if (src instanceof SourceIR.RawCursor rc && !supportsNode(rc.getXs(), argCount)) return false;
             if (src instanceof SourceIR.Opaque os && !supportsNode(os.getExpr(), argCount)) return false;
             // Walk fallback so its MakeLambdaIR hashes get pre-compiled.
             // Without this, emitNode falling back to chain.getFallback()
@@ -6069,6 +6070,9 @@ public final class BytecodeCompiler {
         // key on rawXsExpr / rawListExpr, so keeping bytes out of those two
         // names is what keeps it out of those paths.
         NodeIR rawBytesExpr = null;
+        // A deque / set / sorted set walked through a chunked cursor (SourceIR.RawCursor): only the generic
+        // loop takes it, so it is kept out of rawXsExpr / rawListExpr like bytes is.
+        NodeIR rawCursorExpr = null;
         boolean isSumSink = sinkMode instanceof FusedSinkMode.Accumulate a
                 && !a.ignoreElement() && a.op() == InlineOp.ADD
                 && a.elemOp() == null  // exclude compound folds (e.g. acc + x*x)
@@ -6086,6 +6090,8 @@ public final class BytecodeCompiler {
             rawListExpr = rawListSrc.getXs();
         } else if (chain.getSource() instanceof SourceIR.RawBytes rawBytesSrc) {
             rawBytesExpr = rawBytesSrc.getXs();
+        } else if (chain.getSource() instanceof SourceIR.RawCursor rawCursorSrc) {
+            rawCursorExpr = rawCursorSrc.getXs();
         } else {
             // Opaque source — the runtime value could be Seq, List, Deque, etc.
             // BuiltinSumLongSeq only handles MezzeSeq; passing other types
@@ -6297,7 +6303,7 @@ public final class BytecodeCompiler {
                   b.endIsLongBacked();
                   emitFLP(flp, checkedSrc, b, argCount, localMap);
                   emitFusedLoop(classifiedStages, rangeStart, rangeEnd, rangeStep, rawXsExpr,
-                          rawListExpr, sinkMode, b, argCount, localMap);
+                          rawListExpr, null, sinkMode, b, argCount, localMap);
                 b.endConditional();
                 recordFusedEmit("IsLongBacked?FusedLongPipeline:FusedLoop");
                 if (dbg) System.err.println("[chain-canon-emit] emitted IsLongBacked ? FusedLongPipeline : fused loop");
@@ -6319,8 +6325,8 @@ public final class BytecodeCompiler {
 
         // ── Phase 4d: emit the generic fused loop (fallback) ──
         emitFusedLoop(classifiedStages, rangeStart, rangeEnd, rangeStep, rawXsExpr,
-                rawListExpr, sinkMode, b, argCount, localMap);
-        recordFusedEmit("FusedLoop");
+                rawListExpr, rawCursorExpr, sinkMode, b, argCount, localMap);
+        recordFusedEmit(rawCursorExpr != null ? "FusedLoop(Cursor)" : "FusedLoop");
         if (dbg) System.err.println("[chain-canon-emit] emitted fused loop ("
                 + sinkMode.getClass().getSimpleName() + ", " + classifiedStages.size() + " stages)");
         return true;
@@ -8259,13 +8265,17 @@ public final class BytecodeCompiler {
             java.util.List<ClassifiedStage> stages,
             NodeIR rangeStart, NodeIR rangeEnd, NodeIR rangeStep, NodeIR rawXsExpr,
             NodeIR rawListExpr,
+            NodeIR rawCursorExpr,
             FusedSinkMode mode,
             MezzeBytecodeRootNodeGen.Builder b,
             int argCount,
             com.oracle.truffle.api.bytecode.BytecodeLocal[] localMap) {
 
         boolean isRange = rangeStart != null;
-        boolean isList = rawListExpr != null;
+        // A cursor source takes the list's loop shape (no size up front, a cursor local) and differs in
+        // exactly four places: open, condition, element, advance.
+        boolean isCursor = rawCursorExpr != null;
+        boolean isList = rawListExpr != null || isCursor;
         boolean useShortCircuitBranch = mode instanceof FusedSinkMode.ShortCircuit;
         boolean hasTakeWhile = stages.stream()
                 .anyMatch(s -> s instanceof ClassifiedStage.TakeWhileStep);
@@ -8432,7 +8442,13 @@ public final class BytecodeCompiler {
             //   }
             cursorSlot = b.createLocal();
             b.beginStoreLocal(cursorSlot);
+            if (isCursor) {
+                b.beginCursorOpen();
+                  emitNode(rawCursorExpr, b, argCount, localMap);
+                b.endCursorOpen();
+            } else {
               emitNode(rawListExpr, b, argCount, localMap);
+            }
             b.endStoreLocal();
         } else {
             seqSlot = b.createLocal();
@@ -8769,7 +8785,11 @@ public final class BytecodeCompiler {
         // Condition: cursor-based lists use !ListIsEmpty(cursor);
         // range/seq use the indexed i < bound;
         // step ranges use (step > 0 ? i < end : end < i).
-        if (isList) {
+        if (isCursor) {
+            b.beginCursorHasNext();
+              b.emitLoadLocal(cursorSlot);
+            b.endCursorHasNext();
+        } else if (isList) {
             b.beginDirectNot();
               b.beginListIsEmpty();
                 b.emitLoadLocal(cursorSlot);
@@ -8800,6 +8820,10 @@ public final class BytecodeCompiler {
         b.beginStoreLocal(xSlot);
         if (isRange) {
             b.emitLoadLocal(iSlot);
+        } else if (isCursor) {
+            b.beginCursorNext();
+              b.emitLoadLocal(cursorSlot);
+            b.endCursorNext();
         } else if (isList) {
             b.beginListHead();
               b.emitLoadLocal(cursorSlot);
@@ -9389,7 +9413,9 @@ public final class BytecodeCompiler {
         }
         // Advance: cursor = ListTail(cursor) for lists;
         //          i += step for step ranges; i++ otherwise.
-        if (isList) {
+        if (isCursor) {
+            // CursorNext already advanced.
+        } else if (isList) {
             b.beginStoreLocal(cursorSlot);
               b.beginListTail();
                 b.emitLoadLocal(cursorSlot);

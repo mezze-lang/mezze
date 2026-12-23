@@ -5980,6 +5980,73 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+
+    // ── Chunked cursor: the fused loop's source for a deque, set or sorted set (SourceIR.RawCursor) ──
+    // The loop pulls elements from a small buffer; only a REFILL crosses a boundary (one Iterator walk per
+    // chunk), so the sink's callbacks are inlined in the compiled loop and an early exit wastes at most the
+    // rest of one chunk. Chunks grow 16 -> 512 so a short-circuit near the front reads little and a full
+    // walk amortises the boundary. 2026-12-23.
+    public static final class FusedCursor {
+        private final java.util.Iterator<?> it;
+        private Object[] buf = new Object[16];
+        private int pos;
+        private int len;
+
+        FusedCursor(java.util.Iterator<?> it) { this.it = it; }
+
+        @TruffleBoundary
+        private boolean refill() {
+            if (len == buf.length && buf.length < 512) buf = new Object[buf.length * 2];
+            int n = 0;
+            Object[] b = buf;
+            if (it instanceof com.mezze.datastructures.util.ChunkFill cf) {
+                n = cf.fill(b);
+            } else {
+                while (n < b.length && it.hasNext()) b[n++] = it.next();
+            }
+            pos = 0;
+            len = n;
+            return n > 0;
+        }
+
+        boolean hasNext() {
+            return pos < len || refill();
+        }
+
+        Object next() {
+            return buf[pos++];
+        }
+    }
+
+    @Operation
+    public static final class CursorOpen {
+        @Specialization
+        public static FusedCursor doIterable(Iterable<?> xs) {
+            return new FusedCursor(iteratorOf(xs));
+        }
+
+        @TruffleBoundary
+        static java.util.Iterator<?> iteratorOf(Iterable<?> xs) {
+            return xs.iterator();
+        }
+    }
+
+    @Operation
+    public static final class CursorHasNext {
+        @Specialization
+        public static boolean doCursor(FusedCursor c) {
+            return c.hasNext();
+        }
+    }
+
+    @Operation
+    public static final class CursorNext {
+        @Specialization
+        public static Object doCursor(FusedCursor c) {
+            return c.next();
+        }
+    }
+
     /** Read the head element of a non-empty MezzeList cursor.
      *  Specialized on Cons/LongCons/DoubleCons for direct field access.
      *  Total over the non-empty backings for the reason {@link ListIsEmpty} gives;

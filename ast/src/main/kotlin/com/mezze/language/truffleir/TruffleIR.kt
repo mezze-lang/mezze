@@ -693,6 +693,15 @@ sealed interface SourceIR {
      * fusion can delete the guest callback entirely.
      */
     @Serializable data class RawBytes(val xs: NodeIR) : SourceIR
+    /**
+     * Any expression evaluating to a collection with no in-place walk of its own here (deque, set,
+     * sorted set — anything Iterable at runtime). The fused loop pulls its elements through a CHUNKED
+     * CURSOR (CursorOpen / CursorHasNext / CursorNext): a boundary refill of a small buffer, so the
+     * sink's callbacks stay inlined in the compiled loop and an early exit wastes at most one chunk.
+     * That is why it may serve a short-circuiting sink, which the `to_seq` promotion (a whole copy up
+     * front) may not. 2026-12-23.
+     */
+    @Serializable data class RawCursor(val xs: NodeIR) : SourceIR
     /** Fall-through — canonicalizer refuses to fuse (unknown expression,
      *  descriptor we couldn't peel through). Peel MUST reject on Opaque
      *  and let ability-dispatch handle it. */

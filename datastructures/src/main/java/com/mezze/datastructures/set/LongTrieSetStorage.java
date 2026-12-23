@@ -625,6 +625,64 @@ public final class LongTrieSetStorage implements SetStorage {
         return walkUntilAll(root, p);
     }
 
+    /** {@link #collect}'s order, one element (or chunk) at a time — as TrieSetStorage's, over long[] nodes. */
+    @Override
+    public java.util.Iterator<Object> lazyIterator() {
+        return new LongTrieIter(root);
+    }
+
+    private static final class LongTrieIter implements java.util.Iterator<Object>, com.mezze.datastructures.util.ChunkFill {
+        private static final long[] NONE = new long[0];
+        private Node[] frames = new Node[8];
+        private int[] child = new int[8];
+        private int depth = -1;
+        private long[] cur = NONE;
+        private int i;
+
+        LongTrieIter(Node root) { if (root != null) enter(root); }
+
+        private void enter(Node n) {
+            if (++depth == frames.length) {
+                frames = java.util.Arrays.copyOf(frames, depth * 2);
+                child = java.util.Arrays.copyOf(child, depth * 2);
+            }
+            frames[depth] = n;
+            child[depth] = 0;
+            cur = n.elems;
+            i = 0;
+        }
+
+        private boolean advance() {
+            while (depth >= 0) {
+                Node n = frames[depth];
+                if (child[depth] < n.nodes.length) {
+                    enter(n.nodes[child[depth]++]);
+                    if (cur.length > 0) return true;
+                } else {
+                    frames[depth--] = null;
+                }
+            }
+            return false;
+        }
+
+        @Override public boolean hasNext() { return i < cur.length || advance(); }
+
+        @Override public Object next() {
+            if (!hasNext()) throw new java.util.NoSuchElementException();
+            return Long.valueOf(cur[i++]);
+        }
+
+        @Override public int fill(Object[] buf) {
+            int n = 0;
+            while (n < buf.length && (i < cur.length || advance())) {
+                long[] c = cur;
+                int lim = Math.min(c.length, i + buf.length - n);
+                while (i < lim) buf[n++] = Long.valueOf(c[i++]);
+            }
+            return n;
+        }
+    }
+
     /** As {@link #walkAll}, stopping the moment the predicate says so. */
     private static boolean walkUntilAll(Node n, java.util.function.Predicate<Object> p) {
         for (long e : n.elems) {

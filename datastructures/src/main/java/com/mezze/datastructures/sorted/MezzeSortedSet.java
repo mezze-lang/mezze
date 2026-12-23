@@ -820,8 +820,20 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
 
     @Override
     public Iterator<A> iterator() {
-        return new Iterator<>() {
+        return new SortedIter();
+    }
+
+    /** Index iteration, and a chunk at a time through ChunkFill (one arraycopy) for the fused loop's cursor. */
+    private final class SortedIter implements Iterator<A>, com.mezze.datastructures.util.ChunkFill {
             private int index = 0;
+
+            @Override
+            public int fill(Object[] buf) {
+                int k = Math.min(buf.length, length - index);
+                System.arraycopy(elements, index, buf, 0, k);
+                index += k;
+                return k;
+            }
 
             @Override
             public boolean hasNext() {
@@ -836,7 +848,6 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
                 }
                 return (A) elements[index++];
             }
-        };
     }
 
     /**

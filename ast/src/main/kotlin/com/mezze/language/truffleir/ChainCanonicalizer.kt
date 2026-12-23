@@ -1537,6 +1537,7 @@ object ChainCanonicalizer {
             is SourceIR.RawSeq -> newSource.xs
             is SourceIR.RawList -> newSource.xs
             is SourceIR.RawBytes -> newSource.xs
+            is SourceIR.RawCursor -> newSource.xs
             is SourceIR.RangeSeq -> null  // already terminal
             is SourceIR.RangeStepSeq -> null  // already terminal
             is SourceIR.Opaque -> newSource.expr
@@ -1575,6 +1576,7 @@ object ChainCanonicalizer {
         is SourceIR.RawSeq -> SourceIR.RawSeq(substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RawList -> SourceIR.RawList(substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RawBytes -> SourceIR.RawBytes(substituteSlots(source.xs, slotValues, paramCount))
+        is SourceIR.RawCursor -> SourceIR.RawCursor(substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RangeSeq -> SourceIR.RangeSeq(
             substituteSlots(source.start, slotValues, paramCount),
             substituteSlots(source.end, slotValues, paramCount),
@@ -2076,10 +2078,25 @@ object ChainCanonicalizer {
         val srcInner = srcNode ?: return null
         val pLambda = asMakeLambda(p) ?: return null
         val (stages, source) = peelSource(srcInner, classifier, allFunctions, ext)
-        val effectiveSource = promoteOpaqueSource(source, owner, stages.isNotEmpty()) ?: return null
+        val effectiveSource = cursorSource(source, owner, stages)
+            ?: promoteOpaqueSource(source, owner, stages.isNotEmpty()) ?: return null
         val candidate = FusedChainIR(effectiveSource, stages, wrap(pLambda), src)
         return if (isEffectSafe(candidate, allFunctions)) candidate else null
     }
+
+    /**
+     * A BARE predicate sink (any / all / find / none / partition) over a deque, set or sorted set walks the
+     * collection through a chunked cursor (SourceIR.RawCursor) instead of declining (2026-12-23). The native
+     * called the predicate through an indirect call per element: 4-9 ns/elem against 0.18 for seq, measured
+     * with a predicate that walks everything (perf/areas/fusion.md). The `to_seq` promotion stays refused
+     * here — a copy up front turns a short-circuit exit into O(n) — and a cursor does not: it pulls a small
+     * chunk at a time. With stages the existing promotion still applies (measured separately).
+     */
+    private fun cursorSource(source: SourceIR, owner: CollectionKind?, stages: List<StageIR>): SourceIR? =
+        if (source is SourceIR.Opaque && stages.isEmpty() && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
+            (owner == CollectionKind.SET || owner == CollectionKind.SORTED_SET || owner == CollectionKind.DEQUE))
+            SourceIR.RawCursor(source.expr)
+        else null
 
     /** Build a FusedChainIR with a predicate sink (any/all/find/none/partition) from a native call record.
      *  Legacy: kept for the mono-wrapper peek-through path which passes the native name directly. */
@@ -3471,6 +3488,7 @@ object ChainCanonicalizer {
                     is SourceIR.RawSeq -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawSeq(nXs) else s }
                     is SourceIR.RawList -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawList(nXs) else s }
                     is SourceIR.RawBytes -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawBytes(nXs) else s }
+                    is SourceIR.RawCursor -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawCursor(nXs) else s }
                     is SourceIR.Opaque -> { val nE = f(s.expr); if (nE !== s.expr) SourceIR.Opaque(nE) else s }
                 }
                 var stagesChanged = false
