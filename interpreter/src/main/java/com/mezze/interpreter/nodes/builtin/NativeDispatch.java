@@ -3302,7 +3302,9 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_run_on_virtual_thread", (r, c) -> AsyncNatives.runOnVirtualThread(r, null));
         reg("__native_blocking", (r, c) -> AsyncNatives.blocking(r));
         reg("__native_async_scoped", (r, c) -> AsyncNatives.scoped(r, c, null));
-        reg("__native_async_scope_spawn", (r, c) -> AsyncNatives.scopeSpawn(r, c, null));
+        reg("__native_async_scope_child_enter", (r, c) -> AsyncNatives.scopeChildEnter(r));
+        reg("__native_async_scope_child_leave", (r, c) -> AsyncNatives.scopeChildLeave(r));
+        reg("__native_async_scope_track", (r, c) -> AsyncNatives.scopeTrack(r));
 
         // Loom scope lifecycle (scoped effects)
         // CoopAsyncWith: hand the stall report to the machine for the boundary this perform is

@@ -581,22 +581,13 @@ public final class AsyncNatives {
         private final ConcurrentLinkedQueue<MezzePromise> children = new ConcurrentLinkedQueue<>();
         private final ConcurrentLinkedQueue<MezzeScope> childScopes = new ConcurrentLinkedQueue<>();
         private final AtomicBoolean cancelled = new AtomicBoolean(false);
-        private final AtomicInteger pendingCount = new AtomicInteger(0);
-
-        // Truffle environment for spawning child threads with proper context
-        Env env;
 
         void addChild(MezzePromise promise) {
             children.add(promise);
-            pendingCount.incrementAndGet();
         }
 
         void addChildScope(MezzeScope nested) {
             childScopes.add(nested);
-        }
-
-        void childCompleted() {
-            pendingCount.decrementAndGet();
         }
 
         boolean isCancelled() {
@@ -663,6 +654,20 @@ public final class AsyncNatives {
      * an outer scope adopts that outer scope as parent.
      */
     private static final ThreadLocal<MezzeScope> CURRENT_SCOPE = new ThreadLocal<>();
+
+    private static final Object NO_TASK = new Object();
+
+    /** The scope the running body is in: kept on the TASK when it runs on the fiber machine (fibers
+     *  share threads), else in {@link #CURRENT_SCOPE} for the thread. */
+    static MezzeScope currentScope() {
+        Object s = com.mezze.interpreter.nodes.continuation.TaskMachine.taskAsyncScope(NO_TASK);
+        return s == NO_TASK ? CURRENT_SCOPE.get() : (MezzeScope) s;
+    }
+
+    static void setCurrentScope(MezzeScope scope) {
+        if (com.mezze.interpreter.nodes.continuation.TaskMachine.setTaskAsyncScope(scope)) return;
+        if (scope == null) CURRENT_SCOPE.remove(); else CURRENT_SCOPE.set(scope);
+    }
 
     /**
      * Drop this thread's hold on a guest scope. Called from
@@ -1259,22 +1264,18 @@ public final class AsyncNatives {
         MezzeFunction f = getFunction(args, "f");
         MezzeScope scope = new MezzeScope();
 
-        // Store env for scope-spawned children
-        Env env = MezzeContext.get(node).getEnv();
-        scope.env = env;
-
         // Transitive cancellation linkage (#252): if this thread is already
         // running inside a parent Scope (because we were spawned by a parent
         // scope's body), register as its child so `cancelAll(parent)` reaches
-        // us. Outermost scopes have no parent → CURRENT_SCOPE is null.
-        MezzeScope prev = CURRENT_SCOPE.get();
+        // us. Outermost scopes have no parent → currentScope() is null.
+        MezzeScope prev = currentScope();
         if (prev != null) {
             prev.addChildScope(scope);
         }
 
         // Install this scope as current for the duration of the body so any
         // nested `Async.scoped` calls in the body register us as their parent.
-        CURRENT_SCOPE.set(scope);
+        setCurrentScope(scope);
         try {
             MezzeRecord scopeArg = MezzeRecord.fromFields(
                 new String[]{"sc"},
@@ -1307,82 +1308,42 @@ public final class AsyncNatives {
             scope.cancelAll();
             throw e;
         } finally {
-            if (prev == null) {
-                CURRENT_SCOPE.remove();
-            } else {
-                CURRENT_SCOPE.set(prev);
-            }
+            setCurrentScope(prev);
         }
     }
 
+    // `scope_spawn` (async.mz) is `Async.spawn` of the body between scopeChildEnter and scopeChildLeave,
+    // then scopeTrack: the child runs on whichever scheduler handles Async there (fibers under LoomAsync,
+    // a thread under OSThreadAsync, a cooperative task under CoopAsync), as `Async.spawn` does. It used to
+    // start a Truffle thread per child whatever the scheduler — the per-thread registry cost LoomAsync's
+    // spawn had (E1) — and the body stays in Mezze so a fiber can suspend inside it.
+
+    /** A scope child's body starts: a cancelled scope ends it at once, as cancelled; otherwise nested
+     *  `scoped` calls in it link to this scope (#252). */
     @TruffleBoundary
-    public static MezzePromise scopeSpawn(MezzeRecord args, IndirectCallNode callNode, MezzeNode node) {
+    public static MezzeRecord scopeChildEnter(MezzeRecord args) {
         MezzeScope scope = getScope(args, "sc");
-        MezzeFunction f = getFunction(args, "f");
+        if (scope.isCancelled()) throw new CancellationException("Scope cancelled");
+        setCurrentScope(scope);
+        return MezzeRecord.empty();
+    }
 
-        if (scope.isCancelled()) {
-            MezzePromise cancelled = new MezzePromise(null, null);
-            cancelled.cancel();
-            return cancelled;
-        }
+    /** A scope child's body ended: it is in no scope any more. */
+    @TruffleBoundary
+    public static MezzeRecord scopeChildLeave(MezzeRecord args) {
+        setCurrentScope(null);
+        return MezzeRecord.empty();
+    }
 
-        var callTarget = f.getCallTarget();
-        Object[] closure = f.getClosureValues();
-
-        // Use env from scope or from node
-        MezzeContext context = MezzeContext.get(node);
-        Env env = scope.env != null ? scope.env : context.getEnv();
-
-        HandlerChainEntry[] handlerChain = HandlerChainRegistry.snapshotHandlerChainEntries();
-        Object parentScope = HandlerChainRegistry.lookupScopeVar();
-
-        MezzePromise promise = new MezzePromise(null, null);
-
-        Thread vThread = env.newTruffleThreadBuilder(() -> {
-            // Pin this scope as current on the spawned thread so any nested
-            // `Async.scoped` opened by the body registers itself as child of
-            // `scope` (#252 transitive cancellation linkage).
-            CURRENT_SCOPE.set(scope);
-            try {
-                HandlerChainRegistry.runWithHandlerChain(handlerChain, parentScope, () -> {
-                    if (scope.isCancelled()) {
-                        promise.cancel();
-                        return;
-                    }
-                    Object result = callNode.call(callTarget, closure);
-                    promise.complete(result);
-                });
-            } catch (TaskUnhandledOpException tue) {
-                promise.setUnhandledOpCall(tue.opCall);
-                promise.complete(null);
-            } catch (CancellationException ce) {
-                // Cancel arrived while the body was blocked in a native
-                // op (sleep, park, mutex, etc.); the op translated its
-                // InterruptedException to CancellationException so we
-                // could finalize here as CANCELLED (not FAILED). If the
-                // parent already CAS'd to CANCELLED with a reason via
-                // cancelOutcome, this cancel(null) is a no-op. Otherwise
-                // (external interrupt), we finalize with null → the
-                // CancelExternalInterrupt fallback inside AsyncCancelled.
-                promise.cancel(null);
-            } catch (Throwable e) {
-                promise.fail(e);
-            } finally {
-                scope.childCompleted();
-                CURRENT_SCOPE.remove();
-            }
-        }).virtual(true).build();
-
-        // Set the executing thread BEFORE publishing the promise into the
-        // scope's child list. Without this, a concurrent cancelAll() could
-        // find the promise via scope.children, CAS it to CANCELLED, but
-        // skip the interrupt() because executingThread is still null — the
-        // vThread would then run un-interrupted. #92.
-        promise.setExecutingThread(vThread);
-        scope.addChild(promise);
-        vThread.start();
-
-        return promise;
+    /** The scope tracks a spawned child: `scoped` waits for it and `scope_cancel_all` cancels it. Added
+     *  first, the flag read after, so a cancel racing the spawn reaches the child either way. */
+    @TruffleBoundary
+    public static MezzePromise scopeTrack(MezzeRecord args) {
+        MezzeScope scope = getScope(args, "sc");
+        MezzePromise p = getPromise(args, "p");
+        scope.addChild(p);
+        if (scope.isCancelled()) p.cancel();
+        return p;
     }
 
     @TruffleBoundary

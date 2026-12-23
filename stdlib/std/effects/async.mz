@@ -852,9 +852,25 @@ pub let try_any: { ps: [Promise 'a] } -> Result 'a AsyncError <Async, ...> = { p
         None -> Err { error = AsyncFailed { msg = "try_any: empty input" } }
 
 
-## Spawn a task within a structured concurrency scope.
+## Spawn a task within a structured concurrency scope. It runs on the scheduler handling `Async`
+## here, as `Async.spawn` does; the scope waits for it and `scope_cancel_all` cancels it.
 pub let scope_spawn: { sc: Scope 'a, f: {} -> 'b <...> } -> Promise 'b <Async, ...> = { sc, f } ->
-  __native_async_scope_spawn { sc = sc, f = f }
+  scope_track {
+    sc = sc,
+    p = Async.spawn { f = {} -> do
+      scope_child_enter { sc = sc }
+      let r = f {}
+      scope_child_leave {}
+      r
+    },
+  }
+
+# A scope child's body starts (in a cancelled scope it ends at once, cancelled) and ends; the scope
+# tracks the child's promise, so `scoped` waits for it and `scope_cancel_all` cancels it.
+let scope_child_enter: { sc: Scope 'a } -> {} <Async> = { sc } -> __native_async_scope_child_enter { sc = sc }
+let scope_child_leave: {} -> {} <Async> = {} -> __native_async_scope_child_leave {}
+let scope_track: { sc: Scope 'a, p: Promise 'b } -> Promise 'b <Async> = { sc, p } ->
+  __native_async_scope_track { sc = sc, p = p }
 
 ## Cancel all tasks in a scope.
 pub let scope_cancel_all: { sc: Scope 'a } -> {} <Async, ...> = { sc } ->

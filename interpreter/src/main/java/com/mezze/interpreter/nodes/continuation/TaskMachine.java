@@ -115,6 +115,7 @@ public final class TaskMachine {
         Boundary owner;
         HandlerChainEntry[] chain;                 // the handlers in effect where it was spawned
         Object scope;                              // the performer scope variable where it was spawned (per thread, like the chain)
+        Object asyncScope;                         // the Async `Scope` its body is in (AsyncNatives.currentScope): per TASK, as fibers share threads
         MezzeFunction spawnedFn;                   // for diagnostics, resolved lazily
         Carrier carrier;
         /** Stepped in place, it reached a pinning call and kept the thread while the scheduler's loop
@@ -447,6 +448,19 @@ public final class TaskMachine {
 
     /** True on a thread that is a carrier running one of the machine's tasks. */
     public static boolean onCarrier() { return currentTask() != null; }
+
+    /** The Async {@code Scope} the running task's body is in, or {@code ifNoTask} off the machine (a real
+     *  thread keeps its own). Per task, not per thread: fibers interleave on one thread, so a thread-wide
+     *  slot would hand one task's scope to another, and cancelling it would cancel unrelated tasks. */
+    public static Object taskAsyncScope(Object ifNoTask) { Task t = currentTask(); return t == null ? ifNoTask : t.asyncScope; }
+
+    /** Set the running task's Async scope; false off the machine. */
+    public static boolean setTaskAsyncScope(Object scope) {
+        Task t = currentTask();
+        if (t == null) return false;
+        t.asyncScope = scope;
+        return true;
+    }
 
     /** Who holds a lock taken here: the running machine task (it may resume on another thread), else the thread. */
     public static Object currentTaskOrThread() {

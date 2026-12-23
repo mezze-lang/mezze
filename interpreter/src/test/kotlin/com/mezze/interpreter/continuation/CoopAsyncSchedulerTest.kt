@@ -99,6 +99,25 @@ open class CoopAsyncSchedulerTest {
         lines(program(imports, twoWorkers, "perform Console, SystemTime, $performer in program {}")),
     )
 
+    /** `scope_spawn` children run on the scheduler handling Async, as `Async.spawn`'s do: the same two
+     *  workers spawned in a scope interleave the same way, and the scope waits for both. They used to
+     *  get a thread each whatever the scheduler, so their lines came in any order. */
+    @Test
+    fun `scoped children run on the scheduler in force`() = assertLines(
+        listOf("a1", "b1", "a2", "b2", "a3", "b3", "end"),
+        lines(program(imports, twoWorkers, """
+            use std::effects::async::{ scoped, scope_spawn }
+            let scoped_program = {} -> do
+              scoped { f = { sc } -> do
+                scope_spawn { sc = sc, f = {} -> worker { name = "a" } }
+                scope_spawn { sc = sc, f = {} -> worker { name = "b" } }
+                {}
+              }
+              println { msg = "end" }
+        """, "perform Console, SystemTime, $performer in scoped_program {}")),
+        "a1" to "a2", "a2" to "a3", "b1" to "b2", "b2" to "b3", "a3" to "end", "b3" to "end",
+    )
+
     /** A userland scheduler on fibers: CoopAsync's operations with a LIFO loop instead of FIFO —
      *  the whole policy is which end of the queue `step` takes from. No native of its own. */
     private val lifo = """
