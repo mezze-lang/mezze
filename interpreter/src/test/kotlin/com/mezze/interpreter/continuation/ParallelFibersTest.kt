@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
 /**
  * The `Threads` effect (std::effects::threads) and `ParallelFibers`, a fiber scheduler whose FIFO
@@ -184,6 +185,40 @@ class ParallelFibersTest {
 
             perform SystemTime, VirtualThreads, ParallelFibers { workers = 4 } in
               seq::fold { xs = seq::range { start = 0, end = 200 }, init = 0, f = { acc, x } -> acc + round { i = x } }
+        """),
+    )
+
+    /** A park's condition is Mezze code and may itself wait (here on a mutex another fiber holds
+     *  across a yield). The scheduler re-checks conditions; if it did so holding its own lock, the
+     *  condition's wait would hold that lock too, the holder could never be scheduled to release the
+     *  mutex, and every worker would stop. */
+    @Test
+    @Timeout(60)
+    fun `a park condition that waits on a mutex does not stop the scheduler`() = assertEquals(
+        3L,
+        eval("""
+            $imports
+            use std::effects::async::mutex::{ mutex, with_lock }
+            use std::effects::async::atom::{ atom, deref, reset }
+
+            # b parks first, on a condition that is false without touching the mutex. a then takes the
+            # mutex, makes the condition worth checking, and yields holding it: the scheduler's re-check
+            # of b's condition now waits on the mutex, and only a running again releases it.
+            perform SystemTime, VirtualThreads, ParallelFibers { workers = 2 } in do
+              let m = mutex {}
+              let go = atom { val = False }
+              let b = Async.spawn { f = {} -> do
+                park { predicate = {} -> match deref { atom = go } is
+                  True -> with_lock { mutex = m, f = {} -> True }
+                  False -> False }
+                2 }
+              yield_now {}
+              let a = Async.spawn { f = {} -> with_lock { mutex = m, f = {} -> do
+                reset { atom = go, val = True }
+                yield_now {}
+                yield_now {}
+                1 } }
+              result::get_or { result = await { p = a }, def = 0 } + result::get_or { result = await { p = b }, def = 0 }
         """),
     )
 

@@ -384,7 +384,8 @@ public final class TaskMachine {
     }
     private static final ThreadLocal<Here> HERE = ThreadLocal.withInitial(Here::new);
     static Here here() { return HERE.get(); }
-    private static Task currentTask() { Carrier c = here().currentCarrier; return c == null ? null : c.current; }
+    private static Task currentTask() { return currentTask(here()); }
+    private static Task currentTask(Here h) { Carrier c = h.currentCarrier; return c == null ? null : c.current; }
 
     /** A wait queue signalled this parked task (from any thread): wake the boundary's idler so
      *  the next step re-evaluates it. Nothing to do when a carrier is already stepping. */
@@ -447,7 +448,34 @@ public final class TaskMachine {
     // ---------------------------------------------------------------- host-level waits on a carrier
 
     /** True on a thread that is a carrier running one of the machine's tasks. */
-    public static boolean onCarrier() { return currentTask() != null; }
+    public static boolean onCarrier() { Here h = here(); return h.waking != null || currentTask(h) != null; }
+
+    /** A park condition re-checked by the scheduler (or under its lock) would WAIT: a mutex another task
+     *  holds, a promise not yet settled, a sleep. A re-check must not wait — the thread may hold the
+     *  boundary lock, and the task that would end the wait cannot then be scheduled: every worker stops
+     *  (a deadlock seen as two loop threads queued on the lock, its owner a blocked virtual thread). So
+     *  the waiting primitive throws this, and the re-check counts the condition as not holding yet; the
+     *  task stays parked and is checked again at the next event. Nothing is taken: each primitive tests
+     *  without taking first, and throws only when that test fails. */
+    static final class ConditionWouldWait extends com.oracle.truffle.api.nodes.ControlFlowException {
+        private static final long serialVersionUID = 1L;
+        static final ConditionWouldWait INSTANCE = new ConditionWouldWait();
+    }
+
+    /** Throw {@link ConditionWouldWait} when this thread is re-checking a park condition. */
+    private static void refuseWaitInRecheck(Here h) { if (h.waking != null) throw ConditionWouldWait.INSTANCE; }
+
+    /** Re-check {@code t}'s park condition as the scheduler does: for its length {@code t} is the one
+     *  "waking" (a `try_lock` in it takes the lock for {@code t}), and a condition that would wait does
+     *  not hold yet. */
+    private int recheck(Task t, ParkRequest pr) {
+        Here h = here();
+        Task prev = h.waking;
+        h.waking = t;
+        try { return readyIndex(pr); }
+        catch (ConditionWouldWait w) { return -1; }
+        finally { h.waking = prev; }
+    }
 
     /** The Async {@code Scope} the running task's body is in, or {@code ifNoTask} off the machine (a real
      *  thread keeps its own). Per task, not per thread: fibers interleave on one thread, so a thread-wide
@@ -482,7 +510,9 @@ public final class TaskMachine {
      * counts as external for the deadlock verdict (the machine cannot know who satisfies it).
      */
     public static void javaWait(java.util.function.BooleanSupplier ready) {
-        Task t = currentTask();
+        Here h = here();
+        if (h.waking != null) { if (ready.getAsBoolean()) return; throw ConditionWouldWait.INSTANCE; }
+        Task t = currentTask(h);
         if (t == null) throw new IllegalStateException("javaWait off a carrier");
         while (!ready.getAsBoolean()) cancelledHostWait(t.machine.park(new ParkRequest(ready)));
     }
@@ -490,7 +520,9 @@ public final class TaskMachine {
     /** A host-level await of a promise on a carrier: the task parks on the PROMISE, so an idle
      *  boundary is woken by its settlement ({@code machineWaiter}) rather than by polling. */
     public static void awaitPromiseOnCarrier(MezzePromise p) {
-        Task t = currentTask();
+        Here h = here();
+        if (h.waking != null) { if (p.isDone()) return; throw ConditionWouldWait.INSTANCE; }
+        Task t = currentTask(h);
         if (t == null) throw new IllegalStateException("awaitPromiseOnCarrier off a carrier");
         while (!p.isDone()) cancelledHostWait(t.machine.park(new ParkRequest(p)));
     }
@@ -569,9 +601,11 @@ public final class TaskMachine {
      * at a deadline). The thread-per-task performers keep their blocking path.
      */
     public static boolean waitOnQueue(WaitQueue q, java.util.function.BooleanSupplier test, long deadlineNanos) {
-        Task t = currentTask();
-        if (t == null) throw new IllegalStateException("waitOnQueue off a carrier");
+        Here h = here();
         if (test.getAsBoolean()) return true;
+        refuseWaitInRecheck(h);
+        Task t = currentTask(h);
+        if (t == null) throw new IllegalStateException("waitOnQueue off a carrier");
         while (true) {
             if (deadlineNanos != 0 && System.nanoTime() - deadlineNanos >= 0) return false;
             QueueWait w = new QueueWait(q, test, deadlineNanos);
@@ -611,7 +645,9 @@ public final class TaskMachine {
 
     /** {@code LockSupport.parkNanos} that yields the baton when on a carrier. */
     public static void parkNanosCooperatively(long nanos) {
-        if (currentTask() == null) { LockSupport.parkNanos(nanos); return; }
+        Here h = here();
+        refuseWaitInRecheck(h);
+        if (currentTask(h) == null) { LockSupport.parkNanos(nanos); return; }
         javaWait(new Deadline(System.nanoTime() + nanos));
     }
 
@@ -669,7 +705,7 @@ public final class TaskMachine {
             t.state = PARKED;
             t.parkEpoch++;
             addParked(b, t, fp.request);
-            int nowReady = readyIndex(fp.request);     // the same registration race, for a foreign parker
+            int nowReady = recheck(t, fp.request);     // the same registration race, for a foreign parker
             if (nowReady >= 0) { removeParked(b, t); deliver(b, t, parkReady(nowReady)); }
         }
     }
@@ -1595,7 +1631,7 @@ public final class TaskMachine {
             lock(b);
             try {
                 if (t.state == PARKED) {                   // not woken by another thread meanwhile
-                    int nowReady = readyIndex(request);
+                    int nowReady = recheck(t, request);
                     if (nowReady >= 0) {
                         removeParked(b, t);
                         t.state = RUNNING;
@@ -1651,7 +1687,7 @@ public final class TaskMachine {
             b.running--;                               // waiting, not running: a verdict may now be taken
             t.state = PARKED;
             addParked(b, t, request);
-            int now = readyIndex(request);             // the registration race, as in park()
+            int now = recheck(t, request);             // the registration race, as in park()
             if (now >= 0 && t.state == PARKED) { removeParked(b, t); deliver(b, t, parkReady(now)); }
         } finally { unlock(b); }
         wakeOne(b);                                    // the verdict may have changed
@@ -1886,6 +1922,7 @@ public final class TaskMachine {
         h.waking = t;
         int which;
         try { which = needsChain(t.parkedOn) ? readyIndexUnderChain(t, es) : readyIndex(t.parkedOn); }
+        catch (ConditionWouldWait w) { which = -1; }      // it would wait: not yet (see ConditionWouldWait)
         finally { h.waking = prevWaking; }
         if (which < 0) return false;
         removeParked(b, t);
@@ -2410,7 +2447,7 @@ public final class TaskMachine {
         lock(b);
         try {
             t.state = PARKED; addParked(b, t, request);
-            int nowReady = readyIndex(request);            // the registration race, under the lock as in park()
+            int nowReady = recheck(t, request);            // the registration race, under the lock as in park()
             if (nowReady >= 0) {
                 removeParked(b, t);
                 t.state = RUNNING;
