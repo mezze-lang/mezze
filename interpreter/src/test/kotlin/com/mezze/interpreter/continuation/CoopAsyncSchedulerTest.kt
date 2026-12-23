@@ -118,6 +118,116 @@ open class CoopAsyncSchedulerTest {
         "a1" to "a2", "a2" to "a3", "b1" to "b2", "b2" to "b3", "a3" to "end", "b3" to "end",
     )
 
+
+    /** `cont.abort` across a suspension: each task installs its OWN handler, yields (so its frames are
+     *  parked and later resumed by the scheduler, interleaved with the other task), then throws. The
+     *  abort must end the perform inside that task (the code after the throw never runs) and leave
+     *  the other task and the scheduler running. */
+    private val abortAfterYield = """
+        use std::effects::exception::{ Exception, ExceptionToResult, throw }
+        let show = { r } -> match r is
+          Ok { val } -> "ok"
+          Err { error } -> "err ${'$'}(error)"
+        let failing = { name } -> do
+          let r = perform ExceptionToResult in do
+            println { msg = "${'$'}(name)1" }
+            yield_now {}
+            println { msg = "${'$'}(name)2" }
+            let x: Int = throw { error = name }
+            println { msg = "${'$'}(name) never" }
+            Ok { val = x }
+          println { msg = "${'$'}(name) ${'$'}(show { r = r })" }
+          {}
+    """.trimIndent()
+
+    @Test
+    fun `an abort after a yield ends that task's perform and nothing else`() = assertLines(
+        listOf("a1", "b1", "a2", "a err a", "b2", "b err b", "end"),
+        lines(program(imports, abortAfterYield, """
+            let program = {} -> do
+              let a = Async.spawn { f = {} -> failing { name = "a" } }
+              let b = Async.spawn { f = {} -> failing { name = "b" } }
+              let ra = await { p = a }
+              let rb = await { p = b }
+              println { msg = "end" }
+        """, "perform Console, SystemTime, $performer in program {}")),
+        "a1" to "a2", "a2" to "a err a", "b1" to "b2", "b2" to "b err b", "a err a" to "end", "b err b" to "end",
+    )
+
+    /** The handler is in the PARENT, around an await; the child throws after yielding. The abort ends
+     *  the parent's perform with the child's error, and the code after the await never runs. */
+    @Test
+    fun `a child's throw after a yield aborts the parent's perform around the await`() = assertLines(
+        listOf("c1", "c2", "parent err boom", "end"),
+        lines(program(imports, abortAfterYield, """
+            let child = {} -> do
+              println { msg = "c1" }
+              yield_now {}
+              println { msg = "c2" }
+              let x: Int = throw { error = "boom" }
+              x
+            let program = {} -> do
+              let r = perform ExceptionToResult in do
+                let p = Async.spawn { f = {} -> child {} }
+                let v = match await { p = p } is
+                  Ok { val } -> val
+                  Err { error } -> 0 - 1
+                println { msg = "after await never" }
+                Ok { val = v }
+              println { msg = "parent ${'$'}(show { r = r })" }
+              println { msg = "end" }
+        """, "perform Console, SystemTime, $performer in program {}")),
+        "c1" to "c2", "c2" to "parent err boom", "parent err boom" to "end",
+    )
+
+    /** The same, with the handler OUTSIDE the scheduler's perform: the child's throw ends that outer
+     *  perform, so neither the code after the await nor the rest of the program inside runs. */
+    @Test
+    fun `a child's throw after a yield aborts a perform outside the scheduler`() = assertLines(
+        listOf("c1", "c2", "outer err boom"),
+        lines(program(imports, abortAfterYield, """
+            let child = {} -> do
+              println { msg = "c1" }
+              yield_now {}
+              println { msg = "c2" }
+              let x: Int = throw { error = "boom" }
+              x
+            let program = {} -> do
+              let p = Async.spawn { f = {} -> child {} }
+              let v = match await { p = p } is
+                Ok { val } -> val
+                Err { error } -> 0 - 1
+              println { msg = "after await never" }
+              Ok { val = v }
+            let outer = {} -> do
+              let r = perform ExceptionToResult in perform $performer in program {}
+              println { msg = "outer ${'$'}(show { r = r })" }
+        """, "perform Console, SystemTime in outer {}")),
+        "c1" to "c2", "c2" to "outer err boom",
+    )
+
+    /** An abort in a task another task is parked on: a waits on b; b aborts its own perform and then
+     *  returns normally; a wakes with b's value. */
+    @Test
+    fun `an abort in a task another task is parked on still settles it`() = assertLines(
+        listOf("b1", "b2", "b err b", "a got done", "end"),
+        lines(program(imports, abortAfterYield, """
+            let program = {} -> do
+              let b = Async.spawn { f = {} -> do
+                failing { name = "b" }
+                "done" }
+              let a = Async.spawn { f = {} -> do
+                let v = match await { p = b } is
+                  Ok { val } -> val
+                  Err { error } -> "async error"
+                println { msg = "a got ${'$'}(v)" }
+                {} }
+              let ra = await { p = a }
+              println { msg = "end" }
+        """, "perform Console, SystemTime, $performer in program {}")),
+        "b1" to "b2", "b2" to "b err b", "b err b" to "a got done", "a got done" to "end",
+    )
+
     /** A userland scheduler on fibers: CoopAsync's operations with a LIFO loop instead of FIFO —
      *  the whole policy is which end of the queue `step` takes from. No native of its own. */
     private val lifo = """

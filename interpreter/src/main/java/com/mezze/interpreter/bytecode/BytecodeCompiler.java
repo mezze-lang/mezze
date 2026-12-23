@@ -2705,7 +2705,8 @@ public final class BytecodeCompiler {
     /**
      * {@code slot = <call>; if IsSuspension(slot) { slot = Yield(slot) }; slot}. The Yield's own
      * value, what the machine hands back with {@code continueWith}, is the callee's FINAL result,
-     * so the expression around the call sees what it would have seen had nothing suspended. A
+     * so the expression around the call sees what it would have seen had nothing suspended; if the
+     * callee THREW, the machine resumes with a ResumeThrow and the throw happens here. A
      * statement {@code if}, not a value-carrying conditional (BUG 76: the ternary form, first-tier
      * compiled, took the yield branch on a non-suspension).
      */
@@ -2722,9 +2723,11 @@ public final class BytecodeCompiler {
         b.emitLoadLocal(slot);
         b.endIsSuspension();
         b.beginStoreLocal(slot);
+        b.beginRethrowIfResumeThrow();
         b.beginYield();
         b.emitLoadLocal(slot);
         b.endYield();
+        b.endRethrowIfResumeThrow();
         b.endStoreLocal();
         b.endIfThen();
         b.emitLoadLocal(slot);

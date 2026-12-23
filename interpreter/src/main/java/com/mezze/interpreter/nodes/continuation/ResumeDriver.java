@@ -22,7 +22,9 @@ import com.oracle.truffle.api.nodes.RootNode;
  * root takes {@code (task, leaf, value)}, resumes the leaf, and then hands each completed value to
  * the next suspended root up the task's stack, all inside one compilation unit, through an inline
  * cache on the continuation root so Graal can inline it. It returns at the first new suspension
- * (a {@link ContinuationResult} or {@link ParkRequest}), or with the task's own result.
+ * (a {@link ContinuationResult} or {@link ParkRequest}), or with the task's own result. A root that
+ * THROWS passes the exception up the same way, as a {@link ResumeThrow}; only the outermost root's
+ * exception leaves the driver.
  */
 final class ResumeDriver extends RootNode {
     @Child private Step step = ResumeDriverFactory.StepNodeGen.create();
@@ -35,11 +37,24 @@ final class ResumeDriver extends RootNode {
     public Object execute(VirtualFrame frame) {
         Object[] a = frame.getArguments();
         TaskMachine.Task t = (TaskMachine.Task) a[0];
-        Object r = resume((ContinuationResult) a[1], a[2]);
+        Object r;
+        try {
+            r = resume((ContinuationResult) a[1], a[2]);
+        } catch (Throwable e) {
+            if (t.frameCount == 0) throw e;
+            r = new ResumeThrow(e);
+        }
         while (t.frameCount > 0 && !(r instanceof ContinuationResult) && !(r instanceof ParkRequest)) {
             ContinuationResult next = t.frameStack[--t.frameCount];
             t.frameStack[t.frameCount] = null;
-            r = resume(next, r);
+            try {
+                r = resume(next, r);
+            } catch (Throwable e) {
+                // A root that throws hands the exception to the root above it, which throws it at its
+                // own call site (ResumeThrow): its blocks see it, as they would had nothing suspended.
+                if (t.frameCount == 0) throw e;
+                r = new ResumeThrow(e);
+            }
         }
         return r;
     }

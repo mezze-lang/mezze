@@ -1542,7 +1542,9 @@ public final class AsyncNatives {
         return switch (state) {
             case MezzePromise.PENDING   -> promiseStatePending();
             case MezzePromise.COMPLETED -> promiseStateCompleted(p.snapshotResult());
-            case MezzePromise.FAILED    -> promiseStateFailed(asyncErrorFromResult(p.snapshotResult()));
+            case MezzePromise.FAILED    -> p.snapshotResult() instanceof TaskUnhandledOpException tue
+                ? promiseStateCompleted(performHere(tue))
+                : promiseStateFailed(asyncErrorFromResult(p.snapshotResult()));
             case MezzePromise.CANCELLED -> promiseStateFailed(createAsyncCancelled(p.getCancelReason()));
             // Internal invariant: `state` is one of exactly four snapshot
             // constants; any other value is a runtime bug, not a program input.
@@ -1729,6 +1731,24 @@ public final class AsyncNatives {
             throw sneakyThrow(t);
         }
         return createAsyncFailed(r == null ? "Unknown error" : r.toString());
+    }
+
+    /**
+     * A task ended on an operation whose handler it inherited: `cont.abort` in that handler ends a
+     * `perform` block of an ANCESTOR, which a task's own stack cannot unwind. The reader of the
+     * promise is that ancestor (or nearer to it), so the operation is performed again HERE, on the
+     * reader's handlers: a block the reader installed takes it, and its abort ends that block. With
+     * no handler for it here the operation travels on as before, out to whoever runs this task (the
+     * thread-per-task boundary re-performs it there: {@code runOnVirtualThread}). Re-throwing it
+     * unconditionally skipped every block between the reader and its scheduler, so a handler
+     * installed INSIDE the scheduler never saw a child's throw.
+     */
+    private static Object performHere(TaskUnhandledOpException tue) {
+        Object done = com.mezze.interpreter.nodes.effect.OpCallNode.dispatchOpOnChain(
+            HandlerChainRegistry.snapshotHandlerChainEntries(), tue.opCall.opName(), tue.opCall.args(),
+            tue.opCall.effectHash(), IndirectCallNode.getUncached());
+        if (done == com.mezze.interpreter.nodes.effect.OpCallNode.DISPATCH_NO_MATCH) throw tue;
+        return done;
     }
 
     @SuppressWarnings("unchecked")

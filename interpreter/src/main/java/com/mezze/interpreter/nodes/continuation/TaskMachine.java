@@ -770,7 +770,7 @@ public final class TaskMachine {
                 LockSupport.park(b);
             }
             if (b.reportLost) LOST.set(AsyncNatives.lostOf(b.failedTasks));
-            if (b.failure != null) sneakyThrow(b.failure);
+            if (b.failure != null) return reperformOrThrow(b.failure);
             return body.result;
         } finally {
             boundaries.pop();
@@ -780,6 +780,24 @@ public final class TaskMachine {
             // polyglot thread, so idle carriers must not outlive the last perform.
             if (boundaries.isEmpty()) releaseIdleCarriers();
         }
+    }
+
+    /**
+     * The perform's body failed. An operation whose handler is OUTSIDE this perform (the body got it
+     * from the chain it inherited, and `cont.abort` in it ends a block further out) is performed again
+     * here, on the thread that entered the perform, where those blocks are, as the thread-per-task
+     * boundary does ({@code AsyncNatives.runOnVirtualThread}). Rethrown as it was, it passed them all
+     * by and reached the program as an internal exception. Anything else is rethrown unchanged.
+     */
+    private static Object reperformOrThrow(Throwable failure) {
+        if (failure instanceof com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.TaskUnhandledOpException tue) {
+            Object done = com.mezze.interpreter.nodes.effect.OpCallNode.dispatchOpOnChain(
+                HandlerChainRegistry.snapshotHandlerChainEntries(), tue.opCall.opName(), tue.opCall.args(),
+                tue.opCall.effectHash(), IndirectCallNode.getUncached());
+            if (done != com.mezze.interpreter.nodes.effect.OpCallNode.DISPATCH_NO_MATCH) return done;
+        }
+        sneakyThrow(failure);
+        return null;
     }
 
     private void releaseIdleCarriers() {
@@ -1006,7 +1024,7 @@ public final class TaskMachine {
             if (b.live > 0) throw new MezzeGuestException(
                 "the scheduler returned with " + b.live + " fiber(s) unfinished: run fibers until `wait_for_ready` says `Finished`");
             if (b.reportLost) LOST.set(AsyncNatives.lostOf(b.failedTasks));
-            if (b.failure != null) sneakyThrow(b.failure);
+            if (b.failure != null) return reperformOrThrow(b.failure);
             return main.result;
         } finally {
             endForeignParks(b);
@@ -1778,7 +1796,8 @@ public final class TaskMachine {
 
     /**
      * The inline-child fast path's precondition: the request waits on exactly one promise, that
-     * promise is settled by a task of this boundary that has not started, that task is the ONLY
+     * promise is settled by a task of this boundary that has not started (no thunk run yet, no
+     * suspended leaf: a task that yielded keeps its thunk, and re-running it would run it twice), that task is the ONLY
      * runnable one, and nothing is waiting in the inbox ahead of it.
      */
     private Task inlineChild(Boundary b, ParkRequest request) {
@@ -1789,7 +1808,7 @@ public final class TaskMachine {
         if (seqSize(payload) != 1) return null;
         MezzePromise p = promiseOf(seqAt(payload, 0));
         if (p.isDone() || !(p.machineTask instanceof Task c)) return null;
-        if (c.state != RUNNABLE || c.carrier != null || c.thunk == null || b.ready.peekFirst() != c) return null;
+        if (c.state != RUNNABLE || c.carrier != null || c.thunk == null || c.leaf != null || b.ready.peekFirst() != c) return null;
         b.ready.pollFirst();
         return c;
     }

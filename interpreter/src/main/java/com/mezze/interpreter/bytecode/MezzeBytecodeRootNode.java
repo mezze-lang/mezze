@@ -7720,6 +7720,20 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         }
     }
 
+    /** The value a propagating Yield was resumed with: a {@link
+     *  com.mezze.interpreter.nodes.continuation.ResumeThrow} means the callee threw, and the throw happens
+     *  HERE, at the call, inside this root's blocks; anything else is the callee's result. */
+    @Operation
+    public static final class RethrowIfResumeThrow {
+        @Specialization
+        public static Object doCheck(Object value) {
+            if (value instanceof com.mezze.interpreter.nodes.continuation.ResumeThrow rt) throw sneak(rt.thrown);
+            return value;
+        }
+        @SuppressWarnings("unchecked")
+        private static <T extends Throwable> RuntimeException sneak(Throwable t) throws T { throw (T) t; }
+    }
+
     /** BDSL suspension: is this call's result a suspension to yield onward? */
     @Operation
     public static final class IsSuspension {

@@ -42,6 +42,33 @@ class InheritedHandlerAbortTest {
         assertEquals(7L, run("$effects\nperform Seven in ${awaited("(perform Five in (Count.count {} + (perform Seven in Stop.stop {}) + Stop.stop {})) + 100")}"))
     }
 
+    /** The handler installed INSIDE the scheduler's perform, and the task parks (yields) before it throws:
+     *  the abort still ends that block. It used to pass every block between the awaiter and the scheduler
+     *  and leave the program as an internal exception. */
+    @Test
+    fun `an inherited abort after a yield ends a block installed inside the scheduler`() = assertEquals(
+        "boom",
+        run("""
+            use std::effects::async::{ Async, LoomAsync, await, yield_now }
+            use std::effects::exception::{ Exception, ExceptionToResult, throw }
+            let work = {} -> do
+              let t = Async.spawn { f = {} -> do
+                yield_now {}
+                let x: Int = throw { error = "boom" }
+                x }
+              let v = match await { p = t } is
+                Ok { val } -> val + 1000
+                Err { error } -> 0 - 1
+              Ok { val = v }
+            let main = {} -> do
+              let r = perform LoomAsync in perform ExceptionToResult in work {}
+              match r is
+                Ok { val } -> "ok"
+                Err { error } -> error
+            main {}
+        """),
+    )
+
     @Test
     fun `an exception thrown inside a task's own block reaches the handler the task inherited`() = assertEquals(
         "boom",
