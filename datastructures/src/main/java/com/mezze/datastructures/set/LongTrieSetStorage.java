@@ -631,7 +631,8 @@ public final class LongTrieSetStorage implements SetStorage {
         return new LongTrieIter(root);
     }
 
-    private static final class LongTrieIter implements java.util.Iterator<Object>, com.mezze.datastructures.util.ChunkFill {
+    private static final class LongTrieIter implements java.util.Iterator<Object>, com.mezze.datastructures.util.ChunkFill,
+            com.mezze.datastructures.util.LongChunkFill {
         private static final long[] NONE = new long[0];
         private Node[] frames = new Node[8];
         private int[] child = new int[8];
@@ -678,6 +679,17 @@ public final class LongTrieSetStorage implements SetStorage {
                 long[] c = cur;
                 int lim = Math.min(c.length, i + buf.length - n);
                 while (i < lim) buf[n++] = Long.valueOf(c[i++]);
+            }
+            return n;
+        }
+
+        @Override public int fillLongs(long[] buf) {
+            int n = 0;
+            while (n < buf.length && (i < cur.length || advance())) {
+                int k = Math.min(cur.length - i, buf.length - n);
+                System.arraycopy(cur, i, buf, n, k);
+                i += k;
+                n += k;
             }
             return n;
         }

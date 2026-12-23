@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 5 525 | 20000 | 0 | — | setops:1 (fused through the chunked cursor, d2deb7275) |
-| `any` | 5 223 | 20000 | 0 | — | setops:2 (fused through the chunked cursor, d2deb7275) |
+| `all` | 2 660 | 200000 | 0 | — | setops:1 (chunked cursor; LongChunkFill for the set) |
+| `any` | 2 643 | 200000 | 0 | — | setops:2 (chunked cursor; LongChunkFill for the set) |
 | `collect_list` | 17 606 | 20000 | 0 | — | setops2:1 |
 | `collect_seq` | 13 948 | 20000 | 0 | — | setops2:2 |
 | `contains` | 6 299 |  |  | — | mapsurface:6 |
@@ -20,7 +20,7 @@
 | `equals` | 2 | 20000 | 0 | — | setops:10 (not converged) |
 | `filter` | 2 678 | 20000 | 0 | — | setops:9 |
 | `filter_map` | 25 746 | 20000 | 1 | — | setops2:3 |
-| `find` | 5 657 | 20000 | 0 | — | setops:13 (fused through the chunked cursor, d2deb7275) |
+| `find` | 2 785 | 200000 | 0 | — | setops:13 (chunked cursor; LongChunkFill for the set) |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
@@ -43,7 +43,7 @@
 | `max_by` | 18 649 | 20000 | 0 | — | setops:27 |
 | `min` | 14 204 | 20000 | 0 | — | setops:28 |
 | `min_by` | 19 257 | 20000 | 0 | — | setops:29 |
-| `none` | 5 002 | 20000 | 0 | — | setops:35 (fused through the chunked cursor, d2deb7275) |
+| `none` | 2 888 | 200000 | 0 | — | setops:35 (chunked cursor; LongChunkFill for the set) |
 | `partition` | 35 031 | 20000 | 1 | — | setops2:6 |
 | `product` | 914 | 20000 | 0 | — | setops:31 |
 | `product_float` | 1 758 | 20000 | 0 | — | setops:32 |
@@ -65,7 +65,7 @@
 
 `flat_map`
 
-## Rows that bind to no declared op (47)
+## Rows that bind to no declared op (49)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,6 +74,8 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `set::all_200_elements` | 298 | setops:1 |
+| `set::any_after_filter_early_exit` | 163 | cursorstages:2 (chunked cursor; LongChunkFill for the set) |
+| `set::any_after_filter_full_walk` | 7 036 | cursorstages:1 (chunked cursor; LongChunkFill for the set) |
 | `set::any_full_scan_NOT_promoted` | 8 428 | setprobe:7 |
 | `set::contains_with_evidence_200_elements` | 38 127 | setops:4 |
 | `set::count_200_elements` | 2 153 | setops:5 |

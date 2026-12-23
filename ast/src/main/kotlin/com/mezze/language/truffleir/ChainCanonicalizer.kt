@@ -2090,10 +2090,19 @@ object ChainCanonicalizer {
      * called the predicate through an indirect call per element: 4-9 ns/elem against 0.18 for seq, measured
      * with a predicate that walks everything (perf/areas/fusion.md). The `to_seq` promotion stays refused
      * here — a copy up front turns a short-circuit exit into O(n) — and a cursor does not: it pulls a small
-     * chunk at a time. With stages the existing promotion still applies (measured separately).
+     * chunk at a time.
+     *
+     * WITH STAGES TOO (same day). A staged chain over these collections used to take the `to_seq` promotion;
+     * bench/cases/cursorstages, n = 200 000, ps/elem, promotion -> cursor: deque filter+any full walk 3 242 ->
+     * 1 701, sorted_set 5 531 -> 1 570, deque map+all 3 213 -> 1 746; every EARLY exit 3 600-5 400 -> 141-222
+     * (the copy was the whole cost). A set of Ints' full walk was 4 723 -> 11 186 until its trie handed the
+     * cursor raw longs (LongChunkFill) and CursorNext returned them as primitives: 7 036 now, against the
+     * promotion's 3 908 — the copy reaches the vectorised long pipeline, the cursor the generic loop. KEPT
+     * anyway, knowingly: that is a 1.8x constant on one full-walk shape, against the copy's O(n) on every
+     * early exit (set filter+any stopping at once: 4 510 -> 163). OPEN: a long-typed cursor loop.
      */
     private fun cursorSource(source: SourceIR, owner: CollectionKind?, stages: List<StageIR>): SourceIR? =
-        if (source is SourceIR.Opaque && stages.isEmpty() && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
+        if (source is SourceIR.Opaque && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
             (owner == CollectionKind.SET || owner == CollectionKind.SORTED_SET || owner == CollectionKind.DEQUE))
             SourceIR.RawCursor(source.expr)
         else null

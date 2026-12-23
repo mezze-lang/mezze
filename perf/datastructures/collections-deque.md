@@ -86,7 +86,7 @@
 
 `flat_map`
 
-## Rows that bind to no declared op (60)
+## Rows that bind to no declared op (63)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -94,7 +94,10 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `deque::all_after_map_full_walk` | 1 923 | cursorstages:7 (chunked cursor; LongChunkFill for the set) |
 | `deque::any_200_elements` | 156 | dequeops:2 |
+| `deque::any_after_filter_early_exit` | 141 | cursorstages:4 (chunked cursor; LongChunkFill for the set) |
+| `deque::any_after_filter_full_walk` | 2 257 | cursorstages:3 (chunked cursor; LongChunkFill for the set) |
 | `deque::concat_200_elements` | 468 | dequeops:3 |
 | `deque::contains_200_elements` | 2 882 | dequeops:4 |
 | `deque::count_200_elements` | 2 000 | dequeops:5 |

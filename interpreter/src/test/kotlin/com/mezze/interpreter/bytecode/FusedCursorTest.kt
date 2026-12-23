@@ -148,4 +148,33 @@ class FusedCursorTest {
         }
         assertTrue("FusedLoop(Cursor)" in emitted, "did not fuse through the cursor: $emitted")
     }
+
+    // A STAGED chain (filter, then the sink) over these collections takes the cursor too, instead of the
+    // `to_seq` copy: filter evens, then any / all / find, at sizes around the chunk and trie boundaries.
+    @Test
+    fun `a filter stage then a predicate sink`() {
+        for (c in colls) for (n in listOf(0, 1, 17, 33, 100, 513, 1500)) {
+            emitted.clear()
+            val m = c.mod; val s = c.src; val p = c.p
+            fun lit(v: Int) = if (v < 0) "(0 - ${-v})" else "$v"
+            val ev = "$m::filter { $s = xs, p = { $p } -> $p % 2 == 0 }"
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::$m
+                let main = {} -> do
+                  let xs = $m::from_seq { xs = seq::range { start = 0, end = $n } }
+                  (if $m::any { $s = $ev, p = { $p } -> $p == ${lit(n - 1)} } then 1 else 0) +
+                  (if $m::all { $s = $ev, p = { $p } -> $p % 2 == 0 } then 2 else 0) +
+                  (if $m::any { $s = $ev, p = { $p } -> $p % 2 == 1 } then 4 else 0) +
+                  (match $m::find { $s = $ev, p = { $p } -> $p == ${lit(n / 2)} } is
+                    Some { val } -> (val + 1) * 8
+                    None -> 0)
+                main {}
+            """.trimIndent() + "\n")
+            val evens = (0 until n).filter { it % 2 == 0 }
+            val want = (if (n - 1 in evens) 1L else 0L) + 2L + 0L + (if (n / 2 in evens) (n / 2 + 1L) * 8 else 0L)
+            assertEquals(want, got, "$m n=$n")
+            assertTrue("FusedLoop(Cursor)" in emitted, "$m n=$n staged chain did not fuse through the cursor: $emitted")
+        }
+    }
 }

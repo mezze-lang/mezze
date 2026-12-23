@@ -524,7 +524,12 @@ BARE predicate sink over set / sorted_set / deque. ps/elem after (same launcher,
 | find | 4 746 -> 1 358 | 8 298 -> 1 241 | 7 971 -> 5 657 |
 | find_index | 9 051 -> 1 494 | — | — |
 
-STILL OPEN: the long set pays a `Long.valueOf` per element (its trie stores raw longs) plus the trie walk —
-a `long[]` chunk the loop reads unboxed would take it to the sorted_set's ~1.3 ns. The cursor is also not yet
-used for stages over these collections (they keep the `to_seq` promotion), nor for map / sorted_map (two-arg
-predicates), nonemptylist (no CollectionKind) or iter. `span` is still unfused everywhere.
+LATER THE SAME DAY: the set of Ints hands the cursor raw longs (`LongChunkFill`) and `CursorNext` returns them
+as primitives, so the element stays unboxed: set any/all/none/find 7.4-8.2 -> 2.6-2.9 ns. Staged chains over the
+three collections take the cursor too instead of the `to_seq` copy (bench/cases/cursorstages, n = 200 000):
+every early exit 3.3-5.1 ns/elem -> 0.14-0.16 (the copy was the whole cost), deque / sorted_set full walks
+3.5 / 5.6 -> 2.3 / 2.2. ONE REGRESSION, kept knowingly: a set of Ints filter+any FULL walk 3.9 -> 7.0 — the copy
+reached the vectorised long pipeline, the cursor feeds the generic loop.
+
+STILL OPEN: a long-typed cursor loop (closes that regression); map / sorted_map (two-argument predicates),
+nonemptylist (no CollectionKind) and iter do not use the cursor; `span` is unfused everywhere.

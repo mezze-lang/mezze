@@ -1,0 +1,62 @@
+## STAGED PREDICATE SINKS over set / deque / sorted_set (2026-12-23): a filter (or map) stage, then
+## any / all. Run with and without MEZZE_FUSED_CURSOR_STAGES=1 to compare the chunked cursor against the
+## `to_seq` promotion the canonicalizer applies to a staged chain. "full" walks everything (nothing matches),
+## "early" stops at the first element that passes the stage.
+## Args: <k> <n> <reps>; ps per ELEMENT of the n-element collection.
+##   1 set filter+any full    2 set filter+any early
+##   3 deque filter+any full  4 deque filter+any early
+##   5 sorted filter+any full 6 sorted filter+any early
+##   7 deque map+all full
+use std::collections::seq
+use std::collections::set
+use std::collections::deque
+use std::collections::sorted_set
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let repeat = { f, k, acc } -> if k <= 0 then acc else repeat { f = f, k = k - 1, acc = acc + f {} }
+
+let b = { v } -> if v then 1 else 0
+
+let run = { name, n, reps, f } -> do
+  f {}
+  f {}
+  f {}
+  let pass = {} -> do
+    let r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } }
+    println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / (n * reps) }) ps/elem  sum=$(int::to_str { n = r.result })" }
+  pass {}
+  pass {}
+  pass {}
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 200000 }
+  let reps = arg_at { args = args, i = 2, def = 20 }
+  let base = seq::range { start = 0, end = n }
+  let s = set::from_seq { xs = base }
+  let d = deque::from_seq { xs = base }
+  let ss = sorted_set::from_seq { xs = base }
+  if k == 1 then run { name = "1 set full   ", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val % 2 == 0 }, p = { val } -> val < 0 } } }
+  else if k == 2 then run { name = "2 set early  ", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val % 2 == 0 }, p = { val } -> val >= 0 } } }
+  else if k == 3 then run { name = "3 deque full ", n = n, reps = reps, f = {} -> b { v = deque::any { d = deque::filter { d = d, p = { x } -> x % 2 == 0 }, p = { x } -> x < 0 } } }
+  else if k == 4 then run { name = "4 deque early", n = n, reps = reps, f = {} -> b { v = deque::any { d = deque::filter { d = d, p = { x } -> x % 2 == 0 }, p = { x } -> x >= 0 } } }
+  else if k == 5 then run { name = "5 sorted full", n = n, reps = reps, f = {} -> b { v = sorted_set::any { s = sorted_set::filter { s = ss, p = { val } -> val % 2 == 0 }, p = { val } -> val < 0 } } }
+  else if k == 6 then run { name = "6 sorted early", n = n, reps = reps, f = {} -> b { v = sorted_set::any { s = sorted_set::filter { s = ss, p = { val } -> val % 2 == 0 }, p = { val } -> val >= 0 } } }
+  else run { name = "7 deque map+all", n = n, reps = reps, f = {} -> b { v = deque::all { d = deque::map { d = d, f = { x } -> x + 1 }, p = { x } -> x > 0 } } }

@@ -5988,14 +5988,27 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     // walk amortises the boundary. 2026-12-23.
     public static final class FusedCursor {
         private final java.util.Iterator<?> it;
-        private Object[] buf = new Object[16];
+        // Raw longs when the iterator can give them (LongChunkFill: a set of Ints' trie), else objects.
+        private final com.mezze.datastructures.util.LongChunkFill longs;
+        private Object[] buf;
+        private long[] lbuf;
         private int pos;
         private int len;
 
-        FusedCursor(java.util.Iterator<?> it) { this.it = it; }
+        FusedCursor(java.util.Iterator<?> it) {
+            this.it = it;
+            this.longs = it instanceof com.mezze.datastructures.util.LongChunkFill l ? l : null;
+            if (longs != null) lbuf = new long[16]; else buf = new Object[16];
+        }
 
         @TruffleBoundary
         private boolean refill() {
+            if (longs != null) {
+                if (len == lbuf.length && lbuf.length < 512) lbuf = new long[lbuf.length * 2];
+                len = longs.fillLongs(lbuf);
+                pos = 0;
+                return len > 0;
+            }
             if (len == buf.length && buf.length < 512) buf = new Object[buf.length * 2];
             int n = 0;
             Object[] b = buf;
@@ -6011,6 +6024,14 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
         boolean hasNext() {
             return pos < len || refill();
+        }
+
+        boolean isLong() {
+            return lbuf != null;
+        }
+
+        long nextLong() {
+            return lbuf[pos++];
         }
 
         Object next() {
@@ -6041,8 +6062,15 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
     @Operation
     public static final class CursorNext {
-        @Specialization
-        public static Object doCursor(FusedCursor c) {
+        // A long cursor's element leaves this op as a primitive, so boxing elimination keeps the loop's
+        // element local unboxed: boxing it here (even in compiled code) still allocated a Long per element.
+        @Specialization(guards = "c.isLong()")
+        public static long doLong(FusedCursor c) {
+            return c.nextLong();
+        }
+
+        @Specialization(guards = "!c.isLong()")
+        public static Object doObject(FusedCursor c) {
             return c.next();
         }
     }

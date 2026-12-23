@@ -4084,3 +4084,14 @@ set	any	5223	1200	20000	setops:2 (fused through the chunked cursor, d2deb7275)	2
 set	all	5525	1200	20000	setops:1 (fused through the chunked cursor, d2deb7275)	2026-12-23
 set	none	5002	1200	20000	setops:35 (fused through the chunked cursor, d2deb7275)	2026-12-23
 set	find	5657	1200	20000	setops:13 (fused through the chunked cursor, d2deb7275)	2026-12-23
+set	any_after_filter_full_walk	7036	20	200000	cursorstages:1 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	any_after_filter_early_exit	163	20	200000	cursorstages:2 (chunked cursor; LongChunkFill for the set)	2026-12-23
+deque	any_after_filter_full_walk	2257	20	200000	cursorstages:3 (chunked cursor; LongChunkFill for the set)	2026-12-23
+deque	any_after_filter_early_exit	141	20	200000	cursorstages:4 (chunked cursor; LongChunkFill for the set)	2026-12-23
+sorted_set	any_after_filter_full_walk	2184	20	200000	cursorstages:5 (chunked cursor; LongChunkFill for the set)	2026-12-23
+sorted_set	any_after_filter_early_exit	153	20	200000	cursorstages:6 (chunked cursor; LongChunkFill for the set)	2026-12-23
+deque	all_after_map_full_walk	1923	20	200000	cursorstages:7 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	any	2643	20	200000	setops:2 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	all	2660	20	200000	setops:1 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	none	2888	20	200000	setops:35 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	find	2785	20	200000	setops:13 (chunked cursor; LongChunkFill for the set)	2026-12-23

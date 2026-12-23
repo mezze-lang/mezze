@@ -59,7 +59,7 @@
 
 none
 
-## Rows that bind to no declared op (39)
+## Rows that bind to no declared op (41)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -69,6 +69,8 @@ real; the name needs a home.
 |---|---|---|
 | `sorted_set::all_200_elements` | 193 | sorted_setops:2 |
 | `sorted_set::any_200_elements` | 173 | sorted_setops:3 |
+| `sorted_set::any_after_filter_early_exit` | 153 | cursorstages:6 (chunked cursor; LongChunkFill for the set) |
+| `sorted_set::any_after_filter_full_walk` | 2 184 | cursorstages:5 (chunked cursor; LongChunkFill for the set) |
 | `sorted_set::count_200_elements` | 4 178 | sorted_setops:5 |
 | `sorted_set::count_scan` | 3 874 | setprobe:10 |
 | `sorted_set::count_scan_small` | 3 819 | setprobe:10 |
