@@ -216,7 +216,8 @@ object ChainCanonicalizer {
             // One extender per function: a relocated capture may need a slot
             // in THIS function's frame, and the frame grows only here.
             val ext = FrameExtender(fn)
-            val newBody = rewrite(fn.body, classifier, allFunctions, ext)
+            val walked = rewrite(fn.body, classifier, allFunctions, ext)
+            val newBody = if (BARE_STAGES) materializeBareStages(walked, classifier, allFunctions, ext) else walked
             if (newBody === fn.body && ext.isEmpty()) {
                 out[hash] = fn
             } else {
@@ -229,6 +230,63 @@ object ChainCanonicalizer {
             }
         }
         return if (anyChanged) out else functions
+    }
+
+    /** `MEZZE_NO_BARE_STAGE_FUSE=1` turns [materializeBareStages] off (A/B, triage). */
+    private val BARE_STAGES: Boolean = System.getenv("MEZZE_NO_BARE_STAGE_FUSE") == null
+
+    /**
+     * A SEQ `filter` / `map` WHOSE RESULT IS KEPT is a chain with a to-seq sink.
+     *
+     * Every chain needs a sink, and the walk above finds a chain only by starting from one — so a bare
+     * `let lo = seq::filter { xs, p = { x } -> x < pivot }`, whose result is bound and recursed on, was never
+     * a chain: it ran the record-ABI native filter, a non-inlined indirect call of the predicate per element
+     * behind a boundary. `bench/cases/filtercap` (2026-12-22): kept 6 349-7 565 ps/elem against 739 for the
+     * same filter ending in `seq::size` (fused into a count); `qsort_pure` calls it ~1M times.
+     *
+     * This runs AFTER the walk, top-down, so a stage some sink already absorbed is gone and what is left is
+     * exactly the stages nothing consumes; chains the walk built are not entered. SEQ only: the sink's result
+     * is a seq, which is what a seq stage returns (an iter stage returns an Iter, a list stage a List). The
+     * original call stays as the fallback, so an emitter that cannot classify the chain runs it as before.
+     */
+    private fun materializeBareStages(
+        node: NodeIR,
+        classifier: ChainHofClassifier,
+        allFunctions: Map<Hash, FunctionIR>,
+        ext: FrameExtender,
+    ): NodeIR {
+        if (node is FusedChainIR) return node
+        if (isBareSeqStage(node, classifier, allFunctions)) {
+            val mark = ext.mark()
+            val (stages, source) = peelSource(node, classifier, allFunctions, ext)
+            val eff = if (stages.isEmpty()) null else promoteOpaqueSource(source, CollectionKind.SEQ, true)
+            val candidate = eff?.let { FusedChainIR(it, stages, SinkIR.ToSeq, node.src) }
+            if (candidate != null && isEffectSafe(candidate, allFunctions)) {
+                val fused = candidate.copy(fallback = node)
+                val lets = ext.letsSince(mark)
+                return if (lets.isEmpty()) fused else BlockIR(lets, fused, fused.src)
+            }
+            ext.rollback(mark)
+        }
+        return recurseChildren(node) { materializeBareStages(it, classifier, allFunctions, ext) }
+    }
+
+    private fun isBareSeqStage(
+        node: NodeIR,
+        classifier: ChainHofClassifier,
+        allFunctions: Map<Hash, FunctionIR>,
+    ): Boolean {
+        val native = when (node) {
+            is CallNativeIR -> node
+            is CallDirectIR -> {
+                val kind = classifier.lookup(node.targetHash)?.kind
+                if (kind != ChainHofClassifier.HofKind.FILTER && kind != ChainHofClassifier.HofKind.MAP) return false
+                allFunctions[node.targetHash]?.body as? CallNativeIR ?: return false
+            }
+            else -> return false
+        }
+        return !native.isScalarABI && native.ownerKind == CollectionKind.SEQ &&
+            (native.isElementOp(NativeOp.FILTER) || native.isElementOp(NativeOp.MAP))
     }
 
     /**
@@ -814,11 +872,12 @@ object ChainCanonicalizer {
         if (node !is CallNativeIR || node.isScalarABI) return null
         val isEquals = node.name == NativeHofNames.native(NativeHofNames.SEQ, "equals")
         val isStartsWith = node.name == NativeHofNames.native(NativeHofNames.SEQ, "starts_with")
-        if (!isEquals && !isStartsWith) return null
+        val isEndsWith = node.name == NativeHofNames.native(NativeHofNames.SEQ, "ends_with")
+        if (!isEquals && !isStartsWith && !isEndsWith) return null
         val mr = node.arg as? MakeRecordIR ?: return null
         fun field(name: String) = mr.fields.firstOrNull { it.name == name }?.value
         val whole = field(if (isEquals) "l" else NativeHofNames.XS) ?: return null
-        val other = field(if (isEquals) "r" else "prefix") ?: return null
+        val other = field(if (isEquals) "r" else if (isStartsWith) "prefix" else "suffix") ?: return null
         val eq = field("eq") as? MakeLambdaIR ?: return null
         val fn = allFunctions[eq.functionHash] ?: return null
         if (fn.paramSlots.size != 2 || fn.paramNames.toSet() != setOf("a", "b")) return null
@@ -832,9 +891,25 @@ object ChainCanonicalizer {
             producesKind = null, ownerKind = NativeHofNames.ownerOf(sizeName), opKind = NativeHofNames.opOf(sizeName),
         )
         val sizesFit = if (isEquals) InlineBinaryOpIR(InlineOp.EQ, size(whole), size(other), node.src)
+                       // starts_with and ends_with: the other side may not be longer.
                        else InlineBinaryOpIR(InlineOp.LE, size(other), size(whole), node.src)
+        // ends_with: the same scan over the tail of `whole` that is as long as the suffix —
+        // `drop` is an O(1) view, which the fused loop reads in place. (2026-12-20: the
+        // native was ~16 700 ps an element, like equals / starts_with before this rewrite.)
+        val scanned = if (!isEndsWith) whole else {
+            val dropName = NativeHofNames.native(NativeHofNames.SEQ, "drop")
+            CallNativeIR(
+                name = dropName,
+                arg = MakeRecordIR(listOf(
+                    FieldIR(NativeHofNames.XS, whole),
+                    FieldIR("n", InlineBinaryOpIR(InlineOp.SUB, size(whole), size(other), node.src)),
+                ), node.src),
+                src = node.src, producesKind = CollectionKind.SEQ,
+                ownerKind = NativeHofNames.ownerOf(dropName), opKind = NativeHofNames.opOf(dropName),
+            )
+        }
         val scan = FusedChainIR(
-            source = SourceIR.RawSeq(whole),
+            source = SourceIR.RawSeq(scanned),
             stages = listOf(StageIR.Zip(SourceIR.RawSeq(other))),
             sink = SinkIR.All(eq),
             src = node.src,
@@ -929,8 +1004,9 @@ object ChainCanonicalizer {
         if (fn.captureSlots.size != pLambda.captures.size) return null
         if (mExpr !is ReadLocalIR && mExpr !is ReadArgIR && mExpr !is ReadCaptureIR) return null
         // Outer-to-inner: the predicate runs on what the zip produced.
-        return FusedChainIR(mapCopy(mExpr, "keys_seq"),
-            listOf(StageIR.Filter(pLambda), StageIR.Zip(mapCopy(mExpr, "values_seq"))),
+        // The PAIRED copies: one trie walk fills both columns (MapNatives.keysSeqPaired).
+        return FusedChainIR(mapCopy(mExpr, "keys_seq_paired"),
+            listOf(StageIR.Filter(pLambda), StageIR.Zip(mapCopy(mExpr, "values_seq_paired"))),
             SinkIR.Count, node.src)
     }
 
@@ -1001,7 +1077,8 @@ object ChainCanonicalizer {
                 opKind = NativeHofNames.opOf(name),
             ))
         }
-        return FusedChainIR(copy("keys_seq"), listOf(StageIR.Zip(copy("values_seq"))), SinkIR.Fold(init, f), node.src)
+        // The PAIRED copies: one trie walk fills both columns (MapNatives.keysSeqPaired).
+        return FusedChainIR(copy("keys_seq_paired"), listOf(StageIR.Zip(copy("values_seq_paired"))), SinkIR.Fold(init, f), node.src)
     }
 
     /**
@@ -2771,7 +2848,19 @@ object ChainCanonicalizer {
             if (fromSeqPeeled != null) {
                 // from_seq terminates the iter chain — the peeled inner is
                 // now a Seq expression. Classify it and return.
-                return foldLeadingDropIntoRange(stages, classifyTerminalSource(fromSeqPeeled, allFunctions))
+                //
+                // AN OPAQUE SEQ IS STILL A SEQ (2026-12-22). `from_seq` takes `['a]` and its native accepts
+                // only a MezzeSeq, so whatever the inner expression is, it is indexable — but it came back
+                // Opaque for anything that is not a range or a seq native (a parameter, a local), and an
+                // ITER sink rejects an Opaque source. `iter::to_seq(iter::filter(iter::from_seq xs))`
+                // therefore ran three record-ABI natives: `bench/cases/filtercap` k6 11 462 ps/elem against
+                // 807 for the same filter spelled with `seq::`.
+                // ONLY WITH A STAGE, the rule the list and set promotions follow: `iter::count(from_seq xs)`
+                // with nothing to fuse is faster as the native (iterops k14 285-357 ps/elem) than as a fused
+                // generic walk (688-784).
+                val terminal = classifyTerminalSource(fromSeqPeeled, allFunctions)
+                return foldLeadingDropIntoRange(stages,
+                    if (terminal is SourceIR.Opaque && stages.isNotEmpty()) SourceIR.RawSeq(terminal.expr) else terminal)
             }
             // Nothing peeled. If this is a call to a forwarding wrapper,
             // look through it and try again — the stages may be on the other

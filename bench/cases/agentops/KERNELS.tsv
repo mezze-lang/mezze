@@ -1,0 +1,8 @@
+1	agent	{ val: 'a } -> Agent 'a <Async>
+2	agent_error	{ agent: Agent 'a } -> Option Str <Async>
+3	await_agent	{ agent: Agent 'a } -> {} <Async>
+4	deref_agent	{ agent: Agent 'a } -> 'a <Async>
+5	has_error	{ agent: Agent 'a } -> Bool <Async>
+6	restart_agent	{ agent: Agent 'a, val: 'a } -> {} <Async>
+7	send	{ agent: Agent 'a, f: { current: 'a } -> 'a } -> {} <Async>
+8	send_off	{ agent: Agent 'a, f: { current: 'a } -> 'a } -> {} <Async>

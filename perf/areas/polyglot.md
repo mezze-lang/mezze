@@ -1062,3 +1062,76 @@ from the prefix operands and the sequence.
 
 **Python interop is at the host on every row measured**: read 16 vs 16, hoisted 26–30
 vs 25, method invoke 32 vs 28. Yesterday's single-pass figures were 190, 65 and 220.
+
+## JS: the ambient-context ceiling, why a dedicated thread cannot reach it, and the per-call record (2026-12-22)
+
+**User-approved plan:** (1) cut Mezze's own per-crossing cost; (2) price "one JS context on a dedicated
+thread" by its ceiling before building it; (3) no upstream work.
+
+**The ceiling.** `bench/cases/polyglot_js` built twice — today's per-thread inner context (A) and a copy whose
+vendored provider declares `shared_context = true` (B, the ambient context; sound only single-threaded):
+
+| ns/iter (pass 3 unless noted) | A inner context | B ambient context |
+|---|---|---|
+| property + int (read) | 110-116 | 9 / 3 / 0 (passes 1/2/3 — pass 3 hoisted) |
+| method + int (invoke) | 165-176 | 11 / 12 / 0 |
+
+**A trap that invalidated the first run:** copying a case copies its `.deps` symlink, which still points at
+the ORIGINAL provider — B ran the same program as A (115 vs 115). Delete `.deps` and `mez sync` in the copy,
+and check `.build/<app>-polyglot/js/Mezze.toml` for the option before measuring.
+
+**Option 2 is not built.** A dedicated JS thread would pay a thread handoff per call (hundreds of ns spinning,
+microseconds parking) — more than today's whole call — so it cannot reach B's 3-12 ns.
+
+**What B would need: the whole program single-threaded while JS is live.** `scratchpad` probe on the
+ambient-context build: (1) after JS is used, spawning ANY task — one that never touches JS — fails with
+"Multi threaded access requested by thread … not allowed for language(s) js"; (2) with a task running, JS
+refuses to initialise (`Js.eval` answers Err); (3) a spawned task that is the first to use JS works. Truffle
+asks every initialised language when a thread enters the context, so the restriction is the whole Mezze
+context, not a handler's scope. An opt-in `GraalJsShared` handler would therefore mean "this program runs no
+concurrent tasks while JS is live" — **REJECTED BY THE USER (2026-12-22): concurrency must always work.** No
+shared/ambient JS context in any form (handler, provider or project option), and no dedicated JS thread. The
+JS path is cutting the per-thread inner-context call cost.
+
+**(1) landed: no argument record per inner-context read / invoke.** JFR on row 3 (A): `ConcurrentHashMap.get`
+33% of samples — uncached library dispatch, the inner-context map, `MezzeRecord.fromFields`' shape cache and
+`nativeState`. Every member read / invoke on an inner-context foreign is generic by design (a cached library
+sending an argument across contexts bails PE of the enclosing root), and that generic path built a record per
+call only to pass two values to `inInnerContext`, which read them back by name. `readMemberGeneric` /
+`invokeMemberGeneric` now hand the foreign straight to `onForeign` (errored -> itself; context entered, result
+re-tagged): read **121 -> 80-86**, invoke **164-168 -> 122-127** ns/iter. Left in the profile: the uncached
+library's class-keyed dispatch and the context-map lookup.
+
+**Step 2 (same day):** array reads (`read_array` with an Int index) and coercions take the same direct path.
+`polyglot_js` gained row 5 (`arr[i]` + int) **89-91 -> 66-71** and row 6 (`.int` alone on a foreign read once):
+4 ns both sides — `as_int` already keeps its cached specialization for a tagged foreign (it sends no
+argument), so that change is off the hot path. Row 6 also prices the coercion inside rows 3-5: a read's ~83 ns
+is ~79 of the read crossing itself. `execute` stays on the record path (its arguments go through
+`getArgArray`, a different helper).
+
+**Step 3 (same day): a foreign carries its inner context.** The profile after step 2 (read 80 ns):
+`ConcurrentHashMap.get` 78 of 262 samples — 41 Truffle's uncached library dispatch, 21 the id -> context map in
+`onForeign`, 16 `MezzeContext.nativeState` finding that map. `MezzeForeign` now carries the `TruffleContext` it was
+tagged in (set by the eval sites, `onForeign` and `inInnerContext`); a message uses it directly, and only a
+missing or CLOSED context falls back to the lookup. Pass 3, x2: read **82-96 -> 70**, invoke **127-131 -> 105-111**,
+`arr[i]` **68-70 -> 56-57**, `.int` alone 4 = 4. Since the morning: read 121 -> 70, invoke 166 -> 108, array 90 -> 57.
+
+
+*Priced and NOT kept (same day):* `readMemberOn` through the DISPATCHED uncached library
+(`InteropLibrary.getUncached()`, as `readArrayOn` / `invokeMemberOn` use) instead of `getUncached(recv)` — read
+68 / 73 -> 72 / 76, array control 56 / 57 -> 56 / 54: no gain, reverted. The class-keyed lookup in the profile is
+Truffle's own dispatch for the cross-context proxy either way. What is left of a ~70 ns inner-context read is
+the cross-context message itself.
+
+**Step 4 (same day): a function call takes the direct path; the read is at the per-thread floor.** `execute`
+was the last inner-context op still building an argument record per call. `executeOn` (via
+`marshalArgsOrErrored` — the same unwrap, first-errored-argument answer and not-a-seq failure as
+`firstErroredArg` + `getArgArray`) behind `onForeign`: `polyglot_js` gained row 7 (a JS function call + int),
+**110-127 -> 74-75**; reads and array reads unchanged as controls.
+
+A re-profile of the read (69 ns) after steps 1-3: every remaining `ConcurrentHashMap.get` (56 of 231 samples) is
+Truffle's `LibraryFactory.getUncached` dispatch for the cross-context proxy; the rest is the cross-context send
+(`OtherContextGuestObject`, `PolyglotThreadInfo.enterInternal`) and JS's own uncached property lookup
+(`TrieNode`, `JSNonProxy.getHelper`). Mezze's own frames are a few percent. **For the per-thread design — the
+only one the user allows — the JS read is at its floor.** Since the morning: read 121 -> 69, invoke 166 -> 108,
+array 90 -> 55, function call ~120 -> 75.

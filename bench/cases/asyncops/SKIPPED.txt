@@ -1,0 +1,53 @@
+all	argument ps: [Promise 'a]
+and_then	not a function: { p: Promise 'a, f: { val: 'a } -> Promise 'b <Async, ...> }
+cancel	blocks, retries or raises in a per-element loop
+cancel_default	argument token: CancellationToken
+cancel_token	argument token: CancellationToken
+check_cancelled	argument token: CancellationToken
+create_child	argument token: CancellationToken
+fold_concurrent_ordered	callback parameter type 'acc, Result 'b AsyncError
+get_reason	argument token: CancellationToken
+inspect	result PromiseState 'a
+is_token_cancelled	argument token: CancellationToken
+join	result { l: Result 'a AsyncError, r: Result 'b AsyncError }
+join3	result { a: Result 'a AsyncError, b: Result 'b AsyncError, c: Result 'c AsyncError }
+join_on_failure	argument sc: Scope 'a
+join_on_first	argument sc: Scope 'a
+join_on_success	argument sc: Scope 'a
+new	result CancellationToken
+on_cancel	argument token: CancellationToken
+on_cancellation	argument token: CancellationToken
+on_complete	callback parameter type Result 'a AsyncError
+park	blocks, retries or raises in a per-element loop
+park_any	argument predicates: [{} -> Bool <...>]
+park_until	blocks, retries or raises in a per-element loop
+promise_failed	argument err: AsyncError
+promise_from	callback parameter type { val: 'a } -> {}, { err: AsyncError } -> {}, { hook: { reason: CancelReason } -> {} <...> } -> {} <...>
+promise_id	result PromiseId
+race	argument ps: [Promise 'a]
+recover	callback parameter type AsyncError
+remove_callback	argument token: CancellationToken
+runq_at	argument q: RunQueue
+runq_first	argument q: RunQueue
+runq_last	argument q: RunQueue
+runq_len	argument q: RunQueue
+scope_cancel_all	argument sc: Scope 'a
+scope_eq	argument l: Scope 'a
+scope_get_token	argument sc: Scope 'a
+scope_is_cancelled	argument sc: Scope 'a
+scope_join_until	argument sc: Scope 'a
+scope_neq	argument l: Scope 'a
+scope_spawn	argument sc: Scope 'a
+scoped	callback parameter type Scope 'a
+scoped_with	not a function: { policy: JoinPolicy, body: { sc: Scope 'a } -> [Promise 'a]
+select	argument branches: [SelectBranch 'a]
+settle	argument ps: [Promise 'a]
+sleep	blocks, retries or raises in a per-element loop
+spawn_task	blocks, retries or raises in a per-element loop
+task_id	argument t: Task
+throw_if_cancelled	argument token: CancellationToken
+token	result CancellationToken
+try_all	argument ps: [Promise 'a]
+try_any	argument ps: [Promise 'a]
+wait_on	result ({} -> Bool <...>)
+with_cancellation	argument token: CancellationToken

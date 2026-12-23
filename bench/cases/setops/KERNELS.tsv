@@ -1,0 +1,45 @@
+1	all	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+2	any	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+3	contains	{ s: Set 'a, x: 'a } with Eq 'a, Hash 'a -> Bool
+4	contains_with_evidence	{ s: Set 'a, x: 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Bool
+5	count	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Int <...>
+6	difference	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Set 'a
+7	empty	{} -> Set 'a
+8	equals	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Bool
+9	filter	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Set 'a <...>
+10	find	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Option 'a <...>
+11	fold	{ s: Set 'a, init: 'acc, f: { acc: 'acc, x: 'a } -> 'acc <...> } -> 'acc <...>
+12	from_list	{ xs: List 'a } with Eq 'a, Hash 'a -> Set 'a
+13	from_seq	{ xs: ['a] } with Eq 'a, Hash 'a -> Set 'a
+14	from_seq_with_evidence	{ xs: ['a], hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a
+15	from_sorted_set	{ s: SortedSet 'a } -> Set 'a
+16	group_by	{ s: Set 'a, f: { val: 'a } -> 'b <...> } with Eq 'b, Hash 'b -> List { key: 'b, values: Set 'a } <...>
+17	insert	{ s: Set 'a, x: 'a } with Eq 'a, Hash 'a -> Set 'a
+18	insert_all	{ s: Set 'a, xs: ['a] } with Eq 'a, Hash 'a -> Set 'a
+19	insert_with_evidence	{ s: Set 'a, x: 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a
+20	intersection	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Set 'a
+21	is_disjoint	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Bool
+22	is_empty	{ s: Set 'a } -> Bool
+23	is_subset	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Bool
+24	is_superset	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Bool
+25	map	{ s: Set 'a, f: { val: 'a } -> 'b <...> } with Eq 'b, Hash 'b -> Set 'b <...>
+26	max	{ s: Set 'a } with Ord 'a -> Option 'a
+27	max_by	{ s: Set 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+28	min	{ s: Set 'a } with Ord 'a -> Option 'a
+29	min_by	{ s: Set 'a, f: { val: 'a } -> 'b <...> } with Ord 'b -> Option 'a <...>
+30	none	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> Bool <...>
+31	product	{ s: Set Int } -> Int
+32	product_float	{ s: Set Float } -> Float
+33	reduce	{ s: Set 'a, f: { acc: 'a, x: 'a } -> 'a <...> } -> Option 'a <...>
+34	remove	{ s: Set 'a, x: 'a } with Eq 'a, Hash 'a -> Set 'a
+35	remove_all	{ s: Set 'a, xs: ['a] } with Eq 'a -> Set 'a
+36	remove_with_evidence	{ s: Set 'a, x: 'a, hash: { it: 'a } -> Int, eq: { it: 'a, r: 'a } -> Bool } -> Set 'a
+37	singleton	{ x: 'a } with Eq 'a, Hash 'a -> Set 'a
+38	size	{ s: Set 'a } -> Int
+39	sum	{ s: Set Int } -> Int
+40	sum_float	{ s: Set Float } -> Float
+41	symmetric_difference	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Set 'a
+42	to_list	{ s: Set 'a } -> List 'a
+43	to_seq	{ s: Set 'a } -> ['a]
+44	to_sorted_set	{ s: Set 'a } with Ord 'a -> SortedSet 'a
+45	union	{ s1: Set 'a, s2: Set 'a } with Eq 'a -> Set 'a

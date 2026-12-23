@@ -58,4 +58,23 @@ public class FromUnsortedTest {
         MezzeSortedSet.fromUnsorted(es, 4, null);
         assertArrayEquals(new Object[]{5L, 3L, 9L, 1L}, es);
     }
+
+    /** symmetricDifference by merge = the old two membership passes, under a comparator that
+     *  makes distinct values collide, so "in both" is decided by the order, not by equals. */
+    @Test
+    public void symmetricDifferenceMatchesTwoMembershipPasses() {
+        Random rnd = new Random(77);
+        for (int n : new int[]{0, 1, 5, 40, 500, 3000}) {
+            Object[] a = new Object[n], b = new Object[n];
+            for (int i = 0; i < n; i++) { a[i] = (long) rnd.nextInt(n * 20 + 1); b[i] = (long) rnd.nextInt(n * 20 + 1); }
+            MezzeSortedSet<Object> s1 = MezzeSortedSet.fromUnsorted(a, n, BY_TENS);
+            MezzeSortedSet<Object> s2 = MezzeSortedSet.fromUnsorted(b, n, BY_TENS);
+            MezzeSortedSet<Object> expected = MezzeSortedSet.empty(BY_TENS);
+            for (int i = 0; i < s1.size(); i++) if (!s2.containsObject(s1.elementAt(i))) expected = expected.addObject(s1.elementAt(i));
+            for (int i = 0; i < s2.size(); i++) if (!s1.containsObject(s2.elementAt(i))) expected = expected.addObject(s2.elementAt(i));
+            MezzeSortedSet<Object> got = s1.symmetricDifference(s2);
+            assertEquals(expected.size(), got.size(), "size n=" + n);
+            for (int i = 0; i < expected.size(); i++) assertEquals(expected.elementAt(i), got.elementAt(i), "element " + i + " n=" + n);
+        }
+    }
 }

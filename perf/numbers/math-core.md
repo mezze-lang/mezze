@@ -4,35 +4,35 @@
 
 # core
 
-`std::math::core` · 19 operations · 0 with a bench row · 0 with a number
+`std::math::core` · 19 operations · 17 with a bench row · 15 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `ceil` | **UNMEASURED** | | | | |
+| `ceil` | 837 | 20000 | 0 | — | coreops:1 |
 | `e` | **UNMEASURED** | | | | |
-| `exp` | **UNMEASURED** | | | | |
-| `floor` | **UNMEASURED** | | | | |
-| `is_finite` | **UNMEASURED** | | | | |
-| `is_infinite` | **UNMEASURED** | | | | |
-| `is_nan` | **UNMEASURED** | | | | |
-| `ln` | **UNMEASURED** | | | | |
-| `log10` | **UNMEASURED** | | | | |
-| `max` | **UNMEASURED** | | | | |
-| `min` | **UNMEASURED** | | | | |
+| `exp` | 2 829 | 20000 | 0 | — | coreops:2 |
+| `floor` | 831 | 20000 | 0 | — | coreops:3 |
+| `is_finite` | 778 | 20000 | 0 | — | coreops:4 |
+| `is_infinite` | 743 | 20000 | 0 | — | coreops:5 |
+| `is_nan` | 581 | 20000 | 0 | — | coreops:6 |
+| `ln` | 5 109 | 20000 | 0 | — | coreops:7 |
+| `log10` | 5 516 | 20000 | 0 | — | coreops:8 |
+| `max` | 762 | 20000 | 0 | — | coreops:9 |
+| `min` | 723 | 20000 | 0 | — | coreops:10 |
 | `pi` | **UNMEASURED** | | | | |
-| `pow` | **UNMEASURED** | | | | |
-| `pow_int` | **UNMEASURED** | | | | |
-| `pow_nat` | **UNMEASURED** | | | | |
-| `round` | **UNMEASURED** | | | | |
-| `sign` | **UNMEASURED** | | | | |
-| `sign_int` | **UNMEASURED** | | | | |
-| `sqrt` | **UNMEASURED** | | | | |
+| `pow` | 9 280 | 20000 | 0 | — | coreops:11 |
+| `pow_int` | — | | | | called in coreops, no number |
+| `pow_nat` | — | | | | called in coreops, no number |
+| `round` | 1 766 | 20000 | 0 | — | coreops:14 |
+| `sign` | 1 093 | 20000 | 0 | — | coreops:15 |
+| `sign_int` | 885 | 20000 | 0 | — | coreops:16 |
+| `sqrt` | 1 829 | 20000 | 0 | — | coreops:17 |
 
-## Unmeasured (19 of 19)
+## Unmeasured (2 of 19)
 
-`ceil`, `e`, `exp`, `floor`, `is_finite`, `is_infinite`, `is_nan`, `ln`, `log10`, `max`, `min`, `pi`, `pow`, `pow_int`, `pow_nat`, `round`, `sign`, `sign_int`, `sqrt`
+`e`, `pi`
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (2)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -41,3 +41,4 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `core::counted_loop_control` | 220 | coresurface:1 |
+| `core::walk_floor_fold` | 53 | coreops:0 |

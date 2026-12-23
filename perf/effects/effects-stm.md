@@ -4,17 +4,17 @@
 
 # stm
 
-`std::effects::stm` · 34 operations · 0 with a bench row · 0 with a number
+`std::effects::stm` · 34 operations · 24 with a bench row · 23 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `atomically` | **UNMEASURED** | | | | |
-| `capacity_tbqueue` | **UNMEASURED** | | | | |
-| `deref` | **UNMEASURED** | | | | |
-| `is_empty_tbqueue` | **UNMEASURED** | | | | |
-| `is_empty_tmvar` | **UNMEASURED** | | | | |
-| `is_empty_tqueue` | **UNMEASURED** | | | | |
-| `is_full_tbqueue` | **UNMEASURED** | | | | |
+| `capacity_tbqueue` | 25 381 | 20000 | 1 | — | stmops:1 |
+| `deref` | 10 215 | 20000 | 0 | — | stmops:2 |
+| `is_empty_tbqueue` | 23 253 | 20000 | 1 | — | stmops:3 |
+| `is_empty_tmvar` | 22 512 | 20000 | 1 | — | stmops:4 |
+| `is_empty_tqueue` | 28 399 | 20000 | 1 | — | stmops:5 |
+| `is_full_tbqueue` | 24 738 | 20000 | 1 | — | stmops:6 |
 | `peek_tbqueue` | **UNMEASURED** | | | | |
 | `peek_tqueue` | **UNMEASURED** | | | | |
 | `put_tmvar` | **UNMEASURED** | | | | |
@@ -22,30 +22,44 @@
 | `read_tbqueue` | **UNMEASURED** | | | | |
 | `read_tmvar` | **UNMEASURED** | | | | |
 | `read_tqueue` | **UNMEASURED** | | | | |
-| `size_tbqueue` | **UNMEASURED** | | | | |
-| `size_tqueue` | **UNMEASURED** | | | | |
-| `swap_tmvar` | **UNMEASURED** | | | | |
+| `size_tbqueue` | 23 286 | 20000 | 1 | — | stmops:7 |
+| `size_tqueue` | 30 770 | 20000 | 1 | — | stmops:8 |
+| `swap_tmvar` | 124 372 | 20000 | 6 | — | stmops:9 |
 | `take_tmvar` | **UNMEASURED** | | | | |
-| `tbqueue` | **UNMEASURED** | | | | |
-| `tmvar` | **UNMEASURED** | | | | |
-| `tmvar_empty` | **UNMEASURED** | | | | |
-| `tqueue` | **UNMEASURED** | | | | |
-| `tqueue_from_list` | **UNMEASURED** | | | | |
-| `transfer` | **UNMEASURED** | | | | |
-| `transfer_or_wait` | **UNMEASURED** | | | | |
-| `try_put_tmvar` | **UNMEASURED** | | | | |
-| `try_read_tbqueue` | **UNMEASURED** | | | | |
-| `try_read_tqueue` | **UNMEASURED** | | | | |
-| `try_take_tmvar` | **UNMEASURED** | | | | |
-| `try_write_tbqueue` | **UNMEASURED** | | | | |
-| `tvar` | **UNMEASURED** | | | | |
+| `tbqueue` | 26 591 | 20000 | 1 | — | stmops:10 |
+| `tmvar` | 19 457 | 20000 | 0 | — | stmops:11 |
+| `tmvar_empty` | 15 237 | 20000 | 0 | — | stmops:12 |
+| `tqueue` | 21 669 | 20000 | 1 | — | stmops:13 |
+| `tqueue_from_list` | 23 231 | 20000 | 1 | — | stmops:14 |
+| `transfer` | 25 084 | 20000 | 1 | — | stmops:15 |
+| `transfer_or_wait` | — | | | | called in stmops, no number |
+| `try_put_tmvar` | 21 439 | 20000 | 1 | — | stmops:17 |
+| `try_read_tbqueue` | 39 328 | 20000 | 1 | — | stmops:18 |
+| `try_read_tqueue` | 86 052 | 20000 | 4 | — | stmops:19 |
+| `try_take_tmvar` | 24 400 | 20000 | 1 | — | stmops:20 |
+| `try_write_tbqueue` | 70 690 | 20000 | 3 | — | stmops:21 |
+| `tvar` | 17 494 | 20000 | 0 | — | stmops:22 |
 | `write_all` | **UNMEASURED** | | | | |
-| `write_tbqueue` | **UNMEASURED** | | | | |
-| `write_tqueue` | **UNMEASURED** | | | | |
+| `write_tbqueue` | 71 346 | 20000 | 3 | — | stmops:23 |
+| `write_tqueue` | 66 575 | 20000 | 3 | — | stmops:24 |
 
-## Unmeasured (34 of 34)
+## Unmeasured (10 of 34)
 
-`atomically`, `capacity_tbqueue`, `deref`, `is_empty_tbqueue`, `is_empty_tmvar`, `is_empty_tqueue`, `is_full_tbqueue`, `peek_tbqueue`, `peek_tqueue`, `put_tmvar`, `read_all`, `read_tbqueue`, `read_tmvar`, `read_tqueue`, `size_tbqueue`, `size_tqueue`, `swap_tmvar`, `take_tmvar`, `tbqueue`, `tmvar`, `tmvar_empty`, `tqueue`, `tqueue_from_list`, `transfer`, `transfer_or_wait`, `try_put_tmvar`, `try_read_tbqueue`, `try_read_tqueue`, `try_take_tmvar`, `try_write_tbqueue`, `tvar`, `write_all`, `write_tbqueue`, `write_tqueue`
+`atomically`, `peek_tbqueue`, `peek_tqueue`, `put_tmvar`, `read_all`, `read_tbqueue`, `read_tmvar`, `read_tqueue`, `take_tmvar`, `write_all`
+
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `stm::deref_typed` | 3 301 | stmops:2 |
+| `stm::is_empty_tmvar_typed` | 13 490 | stmops:4 |
+| `stm::try_read_tqueue_typed` | 55 986 | stmops:19 |
+| `stm::tvar_typed` | 8 984 | stmops:22 |
+| `stm::write_tqueue_typed` | 42 394 | stmops:24 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `stm::set`) are NOT counted here — the scan looks for

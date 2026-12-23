@@ -1,0 +1,18 @@
+1	bernoulli	{ p: Float } -> Int <Random>
+2	box_muller	{ u1: Float, u2: Float, mean: Float, std_dev: Float } -> Float
+3	exponential	{ rate: Float } -> Float <Random>
+4	exponential_cdf	{ x: Float, rate: Float } -> Float
+5	exponential_inverse	{ u: Float, rate: Float } -> Float
+6	exponential_pdf	{ x: Float, rate: Float } -> Float
+7	normal	{ mean: Float, std_dev: Float } -> Float <Random>
+8	normal_cdf_approx	{ x: Float, mean: Float, std_dev: Float } -> Float
+9	normal_pdf	{ x: Float, mean: Float, std_dev: Float } -> Float
+10	random_boolean	{ probability: Float } -> Bool <Random>
+11	random_element	{ xs: ['a] } -> Option 'a <Random>
+12	random_float	{} -> Float <Random>
+13	random_int	{ min: Int, max: Int } -> Int <Random>
+14	random_nat	{ max: Nat } -> Nat <Random>
+15	random_range	{ min: Float, max: Float } -> Float <Random>
+16	seed_random	{ seed: Int } -> {} <Random>
+17	uniform	{ min: Float, max: Float } -> Float <Random>
+18	uniform_transform	{ u: Float, min: Float, max: Float } -> Float

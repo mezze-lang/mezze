@@ -1,0 +1,5 @@
+cursor	result IterCursor 'a
+cursor_next	argument c: IterCursor 'a
+flat_map	callback {x} -> Iter 'b
+for_each	callback {x} -> {}
+unfold	callback {s} -> Step 'a 's

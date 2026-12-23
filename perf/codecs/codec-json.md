@@ -4,7 +4,7 @@
 
 # json
 
-`std::codec::json` · 10 operations · 4 with a bench row · 4 with a number · walk floor `json::to_bytes` = 9 209 ps/elem
+`std::codec::json` · 10 operations · 4 with a bench row · 4 with a number · walk floor `json::parse` = 10 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,11 +13,11 @@
 | `json_strict` | **UNMEASURED** | | | | |
 | `json_utf8_camel` | **UNMEASURED** | | | | |
 | `json_utf8_default` | **UNMEASURED** | | | | |
-| `parse` | 8 556 031 | 501 | 17 077 | 1.9x walk | jsonsurface:4 |
-| `parse_str` | 8 140 157 | 501 | 16 247 | 1.8x walk | jsonsurface:3 |
+| `parse` | 214 269 | 20000 | 10 | 1.0x walk | jsonops:1 |
+| `parse_str` | 218 124 | 20000 | 10 | 1.0x walk | jsonops:2 |
 | `serialize_to_str` | **UNMEASURED** | | | | |
-| `to_bytes` | 4 614 136 | 501 | 9 209 | 1.0x walk | jsonsurface:2 |
-| `to_str` | 4 619 765 | 501 | 9 221 | 1.0x walk | jsonsurface:1 |
+| `to_bytes` | 3 921 842 | 2293 | 1 710 | 171.0x walk | jsonsurface:2 |
+| `to_str` | 4 152 444 | 2293 | 1 810 | 181.0x walk | jsonsurface:1 |
 
 ## Unmeasured (6 of 10)
 

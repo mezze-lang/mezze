@@ -570,3 +570,20 @@ callee, the second app's entry) equal the hand-computed ones.
 record where it is the value (the specialisation called directly is split). Still
 refused: a NON-generic function also taken as a value (step 2, the wrapper) and call
 sites that pass different field sets (step 3, a copy per shape).
+
+## Step 3 needed no copies; step 2 is only for annotated functions (2026-12-22)
+
+`recsplit` gained k14 (the k5 loop also handed to a function as a value) and k15 (called with `{ a, b }` and
+with `{ a, b, c }`). k14 was ALREADY 416 ps: the loop is unannotated, so the copy that runs is its Int
+specialisation, called directly and split; the value use keeps its record only where it is the value. Step 2
+(a wrapper) therefore matters only for an ANNOTATED, non-generic function also taken as a value.
+
+k15 was 3 790 — refused, because the sites disagreed. But a candidate's record parameter is, by its shape
+test, only field-read and spread into its own self call, so a field no read names is never observed. The
+field set is now the INTERSECTION of the sites' sets (it must still hold every field read, and two or more),
+and a site's extra fields are dropped — only when their values are inert (literals, reads), since dropping a
+field drops its evaluation. **k15 3 790 -> 427**, sum equal; k5 / k14 / k6 unchanged. Per-shape copies would
+be needed only for a parameter that escapes whole, which this pass refuses anyway.
+Tests: `ParamScalarizationTest` and `TopLevelParamScalarizationTest` (the two "disagree … refuse" tests are
+replaced by "split on the fields they share", beside a call-computed extra and a one-field intersection that
+still refuse), `RecordSplitTwoShapesTest` (answers, and a dropped-field call that still runs).

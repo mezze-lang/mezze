@@ -1,0 +1,6 @@
+1	collect_list	{ set: Set 'a, f: { val: 'a } -> Option 'b <...> } -> List 'b <...>
+2	collect_seq	{ set: Set 'a, f: { val: 'a } -> Option 'b <...> } -> ['b] <...>
+3	filter_map	{ set: Set 'a, f: { val: 'a } -> Option 'b <...> } with Eq 'b, Hash 'b -> Set 'b <...>
+4	for_each	{ s: Set 'a, f: { val: 'a } -> {} <...> } -> {} <...>
+5	from_iter	{ it: Iter 'a } with Eq 'a, Hash 'a -> Set 'a
+6	partition	{ s: Set 'a, p: { val: 'a } -> Bool <...> } -> { pass: Set 'a, fail: Set 'a } <...>

@@ -1,0 +1,24 @@
+1	concat	{ b1: Bytes, b2: Bytes } -> Bytes
+2	contains	{ b: Bytes, pattern: Bytes } -> Bool
+3	drop	{ b: Bytes, n: Int } -> Bytes
+4	empty	{} -> Bytes
+5	ends_with	{ b: Bytes, suffix: Bytes } -> Bool
+6	equals	{ b1: Bytes, b2: Bytes } -> Bool
+7	fold	{ b: Bytes, init: 'a, f: { acc: 'a, byte: Int } -> 'a <...> } -> 'a <...>
+8	from_base64	{ s: Str } -> Option Bytes
+9	from_hex	{ s: Str } -> Option Bytes
+10	from_seq	{ arr: [Int] } -> Bytes
+11	from_str	{ s: Str } -> Bytes
+12	get	{ b: Bytes, i: Int } -> Option Int
+13	index_of	{ b: Bytes, pattern: Bytes } -> Option Int
+14	is_empty	{ b: Bytes } -> Bool
+15	map	{ b: Bytes, f: { x: Int } -> Int <...> } -> Bytes <...>
+16	repeat	{ b: Bytes, n: Int } -> Bytes
+17	reverse	{ b: Bytes } -> Bytes
+18	size	{ b: Bytes } -> Int
+19	slice	{ b: Bytes, start: Int, end: Int } -> Bytes
+20	starts_with	{ b: Bytes, prefix: Bytes } -> Bool
+21	take	{ b: Bytes, n: Int } -> Bytes
+22	to_base64	{ b: Bytes } -> Str
+23	to_hex	{ b: Bytes } -> Str
+24	to_seq	{ b: Bytes } -> [Int]

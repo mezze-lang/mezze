@@ -246,4 +246,221 @@ object DateTimeOps {
     private val INSTANT_ENCODE = NativeOp("__native_instant_encode",
         listOf(Param("i", SlotKind.OBJECT)), SlotKind.OBJECT,
     ) { args -> DateTimeNatives.instantEncode(inst(args, 0, "i")) }
+
+    // ==================== Typed handlers (no Object[] / PositionalArgs per call) ====================
+    // The MEZZE_LOG_SCALAR_NATIVE census over `bench/cases/datetimeops` (2026-12-20): every core
+    // Instant / Duration native was called per element through CallNativeScalar. Each entry point
+    // is a boundary (the bodies reach java.time), registered by METHOD REFERENCE.
+    // MEZZE_NO_TYPED_DT=1 = the A side.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantFromMillisT(p0: Long): Any = DateTimeNatives.instantFromMillis(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantToMillisT(p0: Any): Long = DateTimeNatives.instantToMillis(p0 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantToSecondsT(p0: Any): Long = DateTimeNatives.instantToSeconds(p0 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantNanoOfSecondT(p0: Any): Long = DateTimeNatives.instantNanoOfSecond(p0 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantFromSecondsNanosT(p0: Long, p1: Long): Any = DateTimeNatives.instantFromSecondsNanos(p0, p1)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantAddT(p0: Any, p1: Any): Any = DateTimeNatives.instantAdd(p0 as DateTimeNatives.MezzeInstant, p1 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantSubDurationT(p0: Any, p1: Any): Any = DateTimeNatives.instantSubDuration(p0 as DateTimeNatives.MezzeInstant, p1 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantDiffT(p0: Any, p1: Any): Any = DateTimeNatives.instantDiff(p0 as DateTimeNatives.MezzeInstant, p1 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantAfterT(p0: Any, p1: Any): Boolean = DateTimeNatives.instantAfter(p0 as DateTimeNatives.MezzeInstant, p1 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantBeforeT(p0: Any, p1: Any): Boolean = DateTimeNatives.instantBefore(p0 as DateTimeNatives.MezzeInstant, p1 as DateTimeNatives.MezzeInstant)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromNanosT(p0: Long): Any = DateTimeNatives.durationFromNanos(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromMillisT(p0: Long): Any = DateTimeNatives.durationFromMillis(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromSecondsT(p0: Long): Any = DateTimeNatives.durationFromSeconds(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromMinutesT(p0: Long): Any = DateTimeNatives.durationFromMinutes(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromHoursT(p0: Long): Any = DateTimeNatives.durationFromHours(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationFromDaysT(p0: Long): Any = DateTimeNatives.durationFromDays(p0)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationToNanosT(p0: Any): Long = DateTimeNatives.durationToNanos(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationToMillisT(p0: Any): Long = DateTimeNatives.durationToMillis(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationToSecondsT(p0: Any): Long = DateTimeNatives.durationToSeconds(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationIsNegativeT(p0: Any): Boolean = DateTimeNatives.durationIsNegative(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationAbsT(p0: Any): Any = DateTimeNatives.durationAbs(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationNegateT(p0: Any): Any = DateTimeNatives.durationNegate(p0 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationAddT(p0: Any, p1: Any): Any = DateTimeNatives.durationAdd(p0 as DateTimeNatives.MezzeDuration, p1 as DateTimeNatives.MezzeDuration)
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationSubT(p0: Any, p1: Any): Any = DateTimeNatives.durationSub(p0 as DateTimeNatives.MezzeDuration, p1 as DateTimeNatives.MezzeDuration)
+
+    // The codec / zone natives, the last six the all-case census (2026-12-20) still found on the
+    // generic call per element.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantEncodeT(p0: Any): Any = DateTimeNatives.instantEncode(p0 as DateTimeNatives.MezzeInstant)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationEncodeT(p0: Any): Any = DateTimeNatives.durationEncode(p0 as DateTimeNatives.MezzeDuration)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantDecodeT(p0: Any): Any = DateTimeNatives.instantDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationDecodeT(p0: Any): Any = DateTimeNatives.durationDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneDecodeT(p0: Any): Any = DateTimeNatives.zoneDecode(p0 as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneOfT(p0: Any): Any = DateTimeNatives.zoneOf(p0 as String)
+
+
+    // ==================== Batch 2 of the record-ABI census (2026-12-20) ====================
+    // These were RECORD-ABI only (NativeDispatch): a MezzeRecord of the arguments per call
+    // behind CallNativeRecord. Declared scalar-ABI here; the record forms stay registered.
+    private val YEAR_OF = NativeOp("__native_year_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.yearOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val MONTH_OF = NativeOp("__native_month_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.monthOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val DAY_OF = NativeOp("__native_day_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.dayOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val HOUR_OF = NativeOp("__native_hour_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.hourOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val MINUTE_OF = NativeOp("__native_minute_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.minuteOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val SECOND_OF = NativeOp("__native_second_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.secondOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val NANOS_OF = NativeOp("__native_nanos_of",
+        listOf(Param("i", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
+    ) { a -> DateTimeNatives.nanosOf(inst(a, 0, "i"), a.obj(1) as DateTimeNatives.MezzeZone) }
+    private val DATETIME_FORMAT = NativeOp("__native_datetime_format",
+        listOf(Param("i", SlotKind.OBJECT), Param("pattern", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> DateTimeNatives.format(inst(a, 0, "i"), a.string(1), a.obj(2) as DateTimeNatives.MezzeZone) }
+    private val DATETIME_PARSE = NativeOp("__native_datetime_parse",
+        listOf(Param("s", SlotKind.OBJECT), Param("pattern", SlotKind.OBJECT), Param("z", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> DateTimeNatives.parse(a.string(0), a.string(1), a.obj(2) as DateTimeNatives.MezzeZone) }
+    private val ZONE_ENCODE = NativeOp("__native_zone_encode",
+        listOf(Param("z", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> DateTimeNatives.zoneEncode(a.obj(0) as DateTimeNatives.MezzeZone) }
+    private val ZONE_ID = NativeOp("__native_zone_id",
+        listOf(Param("z", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> DateTimeNatives.zoneId(a.obj(0) as DateTimeNatives.MezzeZone) }
+    private val ZONE_OFFSET_AT = NativeOp("__native_zone_offset_at",
+        listOf(Param("z", SlotKind.OBJECT), Param("at", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> DateTimeNatives.zoneOffsetAt(a.obj(0) as DateTimeNatives.MezzeZone, inst(a, 1, "at")) }
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneUtcT(): Any = DateTimeNatives.zoneUtc()
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun yearOfT(i: Any, z: Any): Long = DateTimeNatives.yearOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun monthOfT(i: Any, z: Any): Long = DateTimeNatives.monthOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun dayOfT(i: Any, z: Any): Long = DateTimeNatives.dayOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun hourOfT(i: Any, z: Any): Long = DateTimeNatives.hourOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun minuteOfT(i: Any, z: Any): Long = DateTimeNatives.minuteOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun secondOfT(i: Any, z: Any): Long = DateTimeNatives.secondOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun nanosOfT(i: Any, z: Any): Long = DateTimeNatives.nanosOf(i as DateTimeNatives.MezzeInstant, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun formatT(i: Any, p: Any, z: Any): Any = DateTimeNatives.format(i as DateTimeNatives.MezzeInstant, p as String, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun parseT(s: Any, p: Any, z: Any): Any = DateTimeNatives.parse(s as String, p as String, z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneEncodeT(z: Any): Any = DateTimeNatives.zoneEncode(z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneIdT(z: Any): Any = DateTimeNatives.zoneId(z as DateTimeNatives.MezzeZone)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun zoneOffsetAtT(z: Any, at: Any): Any = DateTimeNatives.zoneOffsetAt(z as DateTimeNatives.MezzeZone, at as DateTimeNatives.MezzeInstant)
+
+    // The clocks: zero-parameter, scalar since B-24, typed here (the `time` sweep, 2026-12-20:
+    // `now` 30 ns, every `current_*` 32-36 ns — each one reads `instant_now`).
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun instantNowT(): Any = DateTimeNatives.instantNow()
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun durationMonotonicT(): Any = DateTimeNatives.durationMonotonic()
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_DT") == null) {
+        TypedNativeHandlers.registerZ("__native_instant_now", ::instantNowT)
+        TypedNativeHandlers.registerZ("__native_duration_monotonic", ::durationMonotonicT)
+        TypedNativeHandlers.registerZ("__native_zone_utc", ::zoneUtcT)
+        TypedNativeHandlers.registerOOL("__native_year_of", ::yearOfT)
+        TypedNativeHandlers.registerOOL("__native_month_of", ::monthOfT)
+        TypedNativeHandlers.registerOOL("__native_day_of", ::dayOfT)
+        TypedNativeHandlers.registerOOL("__native_hour_of", ::hourOfT)
+        TypedNativeHandlers.registerOOL("__native_minute_of", ::minuteOfT)
+        TypedNativeHandlers.registerOOL("__native_second_of", ::secondOfT)
+        TypedNativeHandlers.registerOOL("__native_nanos_of", ::nanosOfT)
+        TypedNativeHandlers.registerOOOO("__native_datetime_format", ::formatT)
+        TypedNativeHandlers.registerOOOO("__native_datetime_parse", ::parseT)
+        TypedNativeHandlers.registerOO("__native_zone_encode", ::zoneEncodeT)
+        TypedNativeHandlers.registerOO("__native_zone_id", ::zoneIdT)
+        TypedNativeHandlers.registerOOO("__native_zone_offset_at", ::zoneOffsetAtT)
+        TypedNativeHandlers.registerOO("__native_instant_encode", ::instantEncodeT)
+        TypedNativeHandlers.registerOO("__native_duration_encode", ::durationEncodeT)
+        TypedNativeHandlers.registerOO("__native_instant_decode", ::instantDecodeT)
+        TypedNativeHandlers.registerOO("__native_duration_decode", ::durationDecodeT)
+        TypedNativeHandlers.registerOO("__native_zone_decode", ::zoneDecodeT)
+        TypedNativeHandlers.registerOO("__native_zone_of", ::zoneOfT)
+        TypedNativeHandlers.registerLO("__native_instant_from_millis", ::instantFromMillisT)
+        TypedNativeHandlers.registerOL("__native_instant_to_millis", ::instantToMillisT)
+        TypedNativeHandlers.registerOL("__native_instant_to_seconds", ::instantToSecondsT)
+        TypedNativeHandlers.registerOL("__native_instant_nano_of_second", ::instantNanoOfSecondT)
+        TypedNativeHandlers.registerLLO("__native_instant_from_seconds_nanos", ::instantFromSecondsNanosT)
+        TypedNativeHandlers.registerOOO("__native_instant_add", ::instantAddT)
+        TypedNativeHandlers.registerOOO("__native_instant_sub_duration", ::instantSubDurationT)
+        TypedNativeHandlers.registerOOO("__native_instant_diff", ::instantDiffT)
+        TypedNativeHandlers.registerOOB("__native_instant_after", ::instantAfterT)
+        TypedNativeHandlers.registerOOB("__native_instant_before", ::instantBeforeT)
+        TypedNativeHandlers.registerLO("__native_duration_from_nanos", ::durationFromNanosT)
+        TypedNativeHandlers.registerLO("__native_duration_from_millis", ::durationFromMillisT)
+        TypedNativeHandlers.registerLO("__native_duration_from_seconds", ::durationFromSecondsT)
+        TypedNativeHandlers.registerLO("__native_duration_from_minutes", ::durationFromMinutesT)
+        TypedNativeHandlers.registerLO("__native_duration_from_hours", ::durationFromHoursT)
+        TypedNativeHandlers.registerLO("__native_duration_from_days", ::durationFromDaysT)
+        TypedNativeHandlers.registerOL("__native_duration_to_nanos", ::durationToNanosT)
+        TypedNativeHandlers.registerOL("__native_duration_to_millis", ::durationToMillisT)
+        TypedNativeHandlers.registerOL("__native_duration_to_seconds", ::durationToSecondsT)
+        TypedNativeHandlers.registerOB("__native_duration_is_negative", ::durationIsNegativeT)
+        TypedNativeHandlers.registerOO("__native_duration_abs", ::durationAbsT)
+        TypedNativeHandlers.registerOO("__native_duration_negate", ::durationNegateT)
+        TypedNativeHandlers.registerOOO("__native_duration_add", ::durationAddT)
+        TypedNativeHandlers.registerOOO("__native_duration_sub", ::durationSubT)
+      }
+    }
 }

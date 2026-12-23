@@ -1,0 +1,5 @@
+default_config	not a function: SampleConfig
+default_size	not a function: Nat
+frequency	argument choices: [{ weight: Int, gen: {} -> 'a <Sample> }]
+list_of	callback {} -> 'a
+resize	not a function: { n: Nat, call: {} -> 'a <Sample, ...> } -> 'a <Sample>

@@ -12,7 +12,7 @@ use std::codec::core::{ Decode, DecodeError }
 use std::codec::json::{ Json, JsonC, json_default, parse_str, to_str }
 use std::collections::seq
 use std::effects::log::{ println, Console }
-use std::effects::filesystem::{ FileSystem, LocalDisk, read_text_or }
+use std::effects::filesystem::{ FileSystem, LocalFileSystem, read_text_or }
 use std::str
 use std::int
 
@@ -112,6 +112,6 @@ let spin: { n: Int, acc: Int, t: Json } -> Int = { n, acc, t } ->
   if n <= 0 then acc
   else spin { t = t, n = n - 1, acc = acc + hand_decode { t = row_at { t = t, n = n } } }
 
-let main = {} -> perform Console in perform LocalDisk in do
+let main = {} -> perform Console in perform LocalFileSystem in do
   let t = load_tree {}
   println { msg = int::to_str { n = spin { t = t, n = 400000, acc = 0 } } }

@@ -137,7 +137,7 @@
 
 `equal_range`
 
-## Rows that bind to no declared op (30)
+## Rows that bind to no declared op (44)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -147,12 +147,20 @@ real; the name needs a home.
 |---|---|---|
 | `seq::any_let_in_predicate` | 953 | collfold:16 |
 | `seq::any_plain` | 196 | collfold:15 |
+| `seq::compare_scalarcall` | 11 907 | seqops:12 |
 | `seq::count_if_in_predicate` | 936 | collfold:18 |
 | `seq::count_if_in_predicate_vs_java_452` | 963 | collfold:18 |
 | `seq::count_if_predicate_called` | 752 | collfold:18 |
 | `seq::count_if_written_as_fold_tree` | 919 | collfold:28 |
 | `seq::count_plain` | 140 | collfold:17 |
 | `seq::count_plain_mod2_sign_correct` | 211 | collfold:17 |
+| `seq::dedup_by_scalarcall` | 21 822 | seqops:18 |
+| `seq::ends_with_zipped_scan` | 1 412 | seqops:23 |
+| `seq::ends_with_zipped_scan_before` | 21 509 | seqops:23 |
+| `seq::fill_with_scalarcall` | 8 915 | seqops:27 |
+| `seq::filter_kept_capture_free` | 1 084 | filtercap:4 |
+| `seq::filter_kept_capturing` | 807 | filtercap:5 |
+| `seq::filter_kept_via_iter_to_seq_UNFUSED` | 11 462 | filtercap:6 |
 | `seq::filter_sum_PLAIN_OPEN` | 10 276 | collfold:21 |
 | `seq::filter_sum_let_in_predicate` | 1 113 | collfold:22 |
 | `seq::filter_sum_plain_mod3` | 751 | collfold:21 |
@@ -166,12 +174,18 @@ real; the name needs a home.
 | `seq::fold_real_let_in_callback` | 960 | collfold:14 |
 | `seq::fold_real_max` | 730 | collfold:10 |
 | `seq::fold_real_max_before_conditional_fusion` | 9 400 | collfold:10 |
+| `seq::fold_sum_range_closed_form` | 9 | intloop:3 |
 | `seq::fold_sum_rewritten` | 205 | collfold:2 |
+| `seq::group_consecutive_by_scalarcall` | 41 170 | seqops:45 |
+| `seq::map_kept` | 741 | filtercap:7 |
 | `seq::map_sum_if_in_mapper` | 685 | collfold:23 |
 | `seq::map_sum_let_in_mapper` | 1 069 | collfold:20 |
 | `seq::map_sum_plain` | 146 | collfold:19 |
 | `seq::sum_via_fold_rewrite` | 132 | collfold:2 |
 | `seq::sum_via_fold_rewrite_small` | 241 | collfold:2 |
+| `seq::to_set_bulk` | 34 407 | seqops:109 |
 | `seq::to_sorted_map_20k` | 74 751 | seqops:110 |
 | `seq::to_sorted_map_20k_before` | 301 777 | seqops:110 |
+| `seq::to_sorted_set_one_sort` | 10 761 | seqops:111 |
 | `seq::walk_floor_fold` | 57 | seqops:0 |
+| `seq::zip_with_scalarcall` | 13 934 | seqops:121 |

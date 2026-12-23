@@ -603,8 +603,32 @@ public final class AsyncNatives {
             return cancelled.get();
         }
 
+        // The scope's CancellationToken (2026-12-22). `scope_get_token` was typed to answer a CancellationToken and
+        // answered a record `{ _scope_ref }` instead, so every token operation on it failed ("Expected
+        // CancellationToken, got: MezzeRecord"). One token per scope, made on first ask: cancelling the scope
+        // cancels it (firing its callbacks), and cancelling it cancels the scope.
+        private volatile com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token;
+
+        // Lock-free once made (a volatile read): `scope_get_token` per iteration took the monitor every call.
+        com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken token() {
+            var t = token;
+            return t != null ? t : makeToken();
+        }
+
+        private synchronized com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken makeToken() {
+            if (token == null) {
+                var t = new com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken(null, this::cancelAll);
+                if (cancelled.get()) t.cancel("Scope cancelled");
+                token = t;
+            }
+            return token;
+        }
+
         void cancelAll() {
             if (cancelled.compareAndSet(false, true)) {
+                com.mezze.interpreter.nodes.builtin.concurrency.ConcurrencyNatives.MezzeCancellationToken t;
+                synchronized (this) { t = token; }
+                if (t != null) t.cancel("Scope cancelled");
                 for (MezzePromise child : children) {
                     child.cancel();
                 }
@@ -1367,18 +1391,26 @@ public final class AsyncNatives {
         return MezzeRecord.empty();
     }
 
+    // Typed forms (ConcurrencyOps, 2026-12-22): the record path built a MezzeRecord per call for one read —
+    // bench/cases/asynccancel k6, scope_is_cancelled every iteration, 6 356 ps against 1 922 for a typed token read.
+    @TruffleBoundary public static boolean scopeIsCancelledT(Object sc) { return asScope(sc).isCancelled(); }
+    @TruffleBoundary public static Object scopeGetTokenT(Object sc) { return asScope(sc).token(); }
+
+    /** As getScope, for a value already in hand: the Scope newtype's payload. */
+    private static MezzeScope asScope(Object val) {
+        if (val instanceof MezzeVariant v) val = v.getPayloadValue();
+        if (val instanceof MezzeScope s) return s;
+        throw new NativeTypeMismatchException("Expected Scope for 'sc'");
+    }
+
     @TruffleBoundary
     public static boolean scopeIsCancelled(MezzeRecord args) {
         return getScope(args, "sc").isCancelled();
     }
 
     @TruffleBoundary
-    public static MezzeRecord scopeGetToken(MezzeRecord args) {
-        MezzeScope scope = getScope(args, "sc");
-        return MezzeRecord.fromFields(
-            new String[]{"_scope_ref"},
-            new Object[]{scope}
-        );
+    public static Object scopeGetToken(MezzeRecord args) {
+        return getScope(args, "sc").token();
     }
 
     // ==================== OS Thread Operations ====================
@@ -1519,7 +1551,13 @@ public final class AsyncNatives {
      *  PromiseState 'a ADT value. Used by `Promise.inspect`. */
     @TruffleBoundary
     public static MezzeVariant promiseInspect(MezzeRecord args) {
-        MezzePromise p = getPromise(args, "p");
+        return promiseInspectT(getPromise(args, "p"));
+    }
+
+    /** promiseInspect with the promise passed directly (ConcurrencyOps typed shape; record-ABI census batch 6). */
+    @TruffleBoundary
+    public static MezzeVariant promiseInspectT(Object pObj) {
+        MezzePromise p = (MezzePromise) pObj;
         p.observed = true;
         int state = p.snapshotState();
         // A task that ran into an op NOBODY has handled yet is marked COMPLETED
@@ -1565,6 +1603,14 @@ public final class AsyncNatives {
     }
 
     /** Construct an already-Completed Promise. */
+    /** promiseSucceed with the value passed directly (record-ABI census batch 6). */
+    @TruffleBoundary
+    public static Object promiseSucceedT(Object val) {
+        MezzePromise p = new MezzePromise(null, null);
+        p.complete(val);
+        return p;
+    }
+
     @TruffleBoundary
     public static MezzePromise promiseSucceed(MezzeRecord args) {
         Object val = getFieldValue(args, "val");
@@ -1591,7 +1637,12 @@ public final class AsyncNatives {
      *  Saves ~150-300ns per completed-promise await vs the old path that
      *  crossed two boundaries and threw+caught for FAILED/CANCELLED. */
     public static Object promiseAwaitResult(MezzeRecord args) {
-        MezzePromise p = getPromise(args, "p");
+        return promiseAwaitResultT(getPromise(args, "p"));
+    }
+
+    /** promiseAwaitResult with the promise passed directly (ConcurrencyOps typed shape; record-ABI census batch 6). */
+    public static Object promiseAwaitResultT(Object pObj) {
+        MezzePromise p = (MezzePromise) pObj;
         p.observed = true;
         if (p.isDone()) {
             return promiseAwaitResultDone(p);

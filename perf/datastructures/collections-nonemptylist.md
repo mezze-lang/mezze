@@ -4,40 +4,73 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 3 with a bench row · 4 with a number · point floor `nonemptylist::size` = 669 ps · walk floor `nonemptylist::sum` = 1 220 ps/elem
+`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 18 with a number · point floor `nonemptylist::size` = 669 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
-| `any` | **UNMEASURED** | | | | |
-| `append` | **UNMEASURED** | | | | |
-| `append_list` | **UNMEASURED** | | | | |
-| `cons` | **UNMEASURED** | | | | |
-| `contains` | **UNMEASURED** | | | | |
+| `all` | — | | | | called in nonemptylistops, no number |
+| `any` | — | | | | called in nonemptylistops, no number |
+| `append` | 397 | 20000 | 0 | — | nonemptylistops:3 |
+| `append_list` | — | | | | called in nonemptylistops, no number |
+| `cons` | — | | | | called in nonemptylistops, no number |
+| `contains` | 3 422 | 20000 | 0 | — | nonemptylistops:6 |
 | `flat_map` | **UNMEASURED** | | | | |
-| `fold_left` | — | | | | called in fuseall, no number |
-| `fold_right` | **UNMEASURED** | | | | |
-| `from_head_tail` | **UNMEASURED** | | | | |
-| `from_list` | **UNMEASURED** | | | | |
-| `from_seq` | — | | | | called in allocsurface, fuseall, no number |
-| `get` | **UNMEASURED** | | | | |
-| `head` | **UNMEASURED** | | | | |
-| `intersperse` | **UNMEASURED** | | | | |
-| `last` | **UNMEASURED** | | | | |
-| `map` | **UNMEASURED** | | | | |
-| `prepend_list` | **UNMEASURED** | | | | |
-| `reduce` | **UNMEASURED** | | | | |
-| `reverse` | **UNMEASURED** | | | | |
-| `singleton` | **UNMEASURED** | | | | |
+| `fold_left` | 8 578 | 20000 | 0 | — | nonemptylistops:7 |
+| `fold_right` | 8 574 | 20000 | 0 | — | nonemptylistops:8 |
+| `from_head_tail` | — | | | | called in nonemptylistops, no number |
+| `from_list` | — | | | | called in nonemptylistops, no number |
+| `from_seq` | 2 852 | 20000 | 0 | — | nonemptylistops:11 |
+| `get` | — | | | | called in nonemptylistops, no number |
+| `head` | — | | | | called in nonemptylistops, no number |
+| `intersperse` | 1 317 | 20000 | 0 | — | nonemptylistops:14 |
+| `last` | — | | | | called in nonemptylistops, no number |
+| `map` | 5 202 | 20000 | 0 | — | nonemptylistops:16 |
+| `prepend_list` | — | | | | called in nonemptylistops, no number |
+| `reduce` | 7 537 | 20000 | 0 | — | nonemptylistops:18 |
+| `reverse` | 651 | 20000 | 0 | — | nonemptylistops:19 |
+| `singleton` | 21 | 20000 | 0 | — | nonemptylistops:20 |
 | `size` | 669 |  |  | 1.0x | allocsurface:30 |
-| `sort` | 875 225 | 400 | 2 188 | 1.8x walk | nelsort |
-| `sort_by` | 4 254 247 | 400 | 10 635 | 8.7x walk | nelsort |
-| `sum` | 1 220 000 000 | 1000000 | 1 220 | 1.0x walk | fuseall:3 |
-| `tail` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_seq` | **UNMEASURED** | | | | |
-| `zip` | **UNMEASURED** | | | | |
+| `sort` | 1 469 | 20000 | 0 | — | nonemptylistops:22 |
+| `sort_by` | 9 767 | 20000 | 0 | — | nonemptylistops:23 |
+| `sum` | 428 | 20000 | 0 | — | nonemptylistops:24 |
+| `tail` | 4 430 | 20000 | 0 | — | nonemptylistops:25 |
+| `to_list` | 4 334 | 20000 | 0 | — | nonemptylistops:26 |
+| `to_seq` | 213 | 20000 | 0 | — | nonemptylistops:27 |
+| `zip` | 5 281 | 20000 | 0 | — | nonemptylistops:28 |
 
-## Unmeasured (26 of 29)
+## Unmeasured (1 of 29)
 
-`all`, `any`, `append`, `append_list`, `cons`, `contains`, `flat_map`, `fold_right`, `from_head_tail`, `from_list`, `get`, `head`, `intersperse`, `last`, `map`, `prepend_list`, `reduce`, `reverse`, `singleton`, `sort`, `sort_by`, `sum`, `tail`, `to_list`, `to_seq`, `zip`
+`flat_map`
+
+## Rows that bind to no declared op (24)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `nonemptylist::all_200` | 176 | nonemptylistops:1 |
+| `nonemptylist::any_200` | 153 | nonemptylistops:2 |
+| `nonemptylist::append_200` | 481 | nonemptylistops:3 |
+| `nonemptylist::append_list_200` | 97 651 | nonemptylistops:4 |
+| `nonemptylist::cons_200` | 301 | nonemptylistops:5 |
+| `nonemptylist::contains_200` | 2 532 | nonemptylistops:6 |
+| `nonemptylist::fold_left_200` | 8 808 | nonemptylistops:7 |
+| `nonemptylist::fold_right_200` | 9 174 | nonemptylistops:8 |
+| `nonemptylist::from_head_tail_200` | 96 523 | nonemptylistops:9 |
+| `nonemptylist::from_list_200` | 98 805 | nonemptylistops:10 |
+| `nonemptylist::from_seq_200` | 1 512 | nonemptylistops:11 |
+| `nonemptylist::intersperse_200` | 1 361 | nonemptylistops:14 |
+| `nonemptylist::map_200` | 4 746 | nonemptylistops:16 |
+| `nonemptylist::prepend_list_200` | 100 894 | nonemptylistops:17 |
+| `nonemptylist::reduce_200` | 8 510 | nonemptylistops:18 |
+| `nonemptylist::reverse_200` | 662 | nonemptylistops:19 |
+| `nonemptylist::sort_200` | 1 453 | nonemptylistops:22 |
+| `nonemptylist::sort_by_200` | 10 221 | nonemptylistops:23 |
+| `nonemptylist::sum_200` | 420 | nonemptylistops:24 |
+| `nonemptylist::tail_200` | 3 047 | nonemptylistops:25 |
+| `nonemptylist::to_list_200` | 2 779 | nonemptylistops:26 |
+| `nonemptylist::to_seq_200` | 262 | nonemptylistops:27 |
+| `nonemptylist::walk_floor_fold` | 58 | nonemptylistops:0 |
+| `nonemptylist::zip_200` | 3 663 | nonemptylistops:28 |

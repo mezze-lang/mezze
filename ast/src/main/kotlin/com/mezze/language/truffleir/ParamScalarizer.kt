@@ -218,7 +218,9 @@ object ParamScalarizer {
     private fun splittableTopLevel(fn: FunctionIR): Boolean {
         if (!fn.topLevelLet) return false
         val roots = closedWorldRoots() ?: return false
-        return fn.name !in roots
+        if (fn.name in roots) return false
+        // Asked only once the roots are known (build / dev), where the stdlib is loaded.
+        return !frozenSource(fn.hash)
     }
 
     /** The process-wide name the typechecker's `LoweringFlags` reads the roots under;
@@ -229,6 +231,15 @@ object ParamScalarizer {
     /** Where the roots come from: set by `LoweringFlags` (typechecker) through this
      *  hook, or the environment. Null = unknown = nothing top-level is split. */
     @Volatile var rootsSource: () -> String? = { System.getenv(ROOTS_PROPERTY) }
+
+    /**
+     * A function whose body the runtime may take from ELSEWHERE by its hash — the precompiled
+     * stdlib's. Splitting one rewrites this program's call sites to pass scalars while the
+     * runtime still runs the precompiled body, which reads a record: B-26,
+     * `http::is_success { resp = { status = 200, … } }` died with "Expected record for field
+     * 'status', got: Long" in every built and `mez dev` app. Set by `LoweringFlags`.
+     */
+    @Volatile var frozenSource: (Hash) -> Boolean = { false }
 
     private fun closedWorldRoots(): Set<String>? =
         rootsSource()?.takeIf { it.isNotEmpty() }?.split(",")?.map { it.trim() }?.toSet()
@@ -367,8 +378,9 @@ object ParamScalarizer {
 
     /**
      * The fields the parameter is proved to hold: the field names of the literal
-     * record every call site OTHER than a spreading self call passes. They must all
-     * pass the same set, it must contain every field read, and it must have at least
+     * record every call site OTHER than a spreading self call passes — the INTERSECTION
+     * when sites differ (a site's inert extras are dropped; see [recordMatches]). The set
+     * must contain every field read, and it must have at least
      * two fields (one is a record that exists to hold one value: still a win, but two
      * is where the measured cases are and where the shape is unambiguous).
      *
@@ -385,8 +397,13 @@ object ParamScalarizer {
             if (SPREAD in names) return                       // judged against F later
             if (names.size != names.toSet().size) { ok = false; return }
             val prior = literal
+            // Sites that pass DIFFERENT field sets agree on their intersection (2026-12-22): the parameter
+            // is only field-read and spread into its own self call ([shapeFor]), so a field no read names
+            // is unobservable, and a site's extra fields are dropped — only when their values are inert,
+            // which [recordMatches] checks for every site. `recsplit` k15, the k5 loop called with `{ a, b }`
+            // and with `{ a, b, c }`: refused, 3 512 ps an iteration against 414 for one shape.
             if (prior == null) literal = names
-            else if (prior.toSet() != names.toSet()) ok = false
+            else literal = prior.filter { it in names }
         }
         for (fh in mentioning) {
             val fn = functions[fh] ?: return null
@@ -710,7 +727,17 @@ object ParamScalarizer {
             spreads = true
         }
         val explicit = names.filter { it != SPREAD }.toSet()
-        return if (spreads) fields.containsAll(explicit) else explicit == fields.toSet()
+        if (spreads) return fields.containsAll(explicit)
+        if (!explicit.containsAll(fields)) return false
+        // Fields beyond the plan's are dropped at the call — sound only if evaluating them did nothing.
+        return rec.fields.all { it.name in fields || isInert(it.value) }
+    }
+
+    /** A value whose evaluation has no effect and cannot fail, so not evaluating it changes nothing. */
+    private fun isInert(v: NodeIR): Boolean = when (v) {
+        is LongLitIR, is DoubleLitIR, is BoolLitIR, is StringLitIR, is UnitLitIR, is CharLitIR, is FracLitIR,
+        is ReadLocalIR, is ReadArgIR, is ReadCaptureIR -> true
+        else -> false
     }
 
     // One walker per walk, handed to every node, not a closure made per node:

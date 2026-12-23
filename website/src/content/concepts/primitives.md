@@ -8,16 +8,21 @@ name in the editor at the bottom to see what the compiler worked out.
 
 ## Int
 
-A signed 64-bit integer, written `42`. Arithmetic saturates at the bounds
-rather than wrapping: adding one to the largest `Int` gives the largest `Int`
-back, not a negative number. That is the safer failure of the two, since a
-value stuck at the maximum is easier to notice than one that silently changed
-sign.
+A whole number of any size, written `42`. It never overflows: adding one to
+`9223372036854775807` gives `9223372036854775808`, and `fact { n = 30 }` is all
+33 digits of it. Like Haskell's `Integer` or Python's `int`, it is a 64-bit
+number while it fits, which is almost always and costs nothing extra, and grows
+only when a value really leaves that range. A literal can be any size too.
+
+The one arithmetic error left is dividing by zero. Everything else is a value:
+an `Int` too big for a `Float` converts to `Infinity`, and one too big to be a
+list index or a `Char` is simply out of range, which those conversions already
+answer with an `Option`.
 
 ## Nat
 
-A non-negative 64-bit integer, written `5n`. A count that cannot go below zero
-says so in its type instead of relying on a comment or a runtime check.
+A non-negative whole number of any size, written `5n`. A count that cannot go
+below zero says so in its type instead of relying on a comment or a runtime check.
 
 Going from `Int` to `Nat` can fail, so `int::to_nat` hands back an `Option`
 rather than guessing.
@@ -35,7 +40,8 @@ or Java, with the same infinities and NaN.
 
 An exact rational, written `1//3`. It holds a numerator and a denominator
 rather than a binary approximation, so thirds stay thirds and no value is
-unrepresentable. Arithmetic keeps the fraction reduced.
+unrepresentable. Its numerator and denominator are `Int`s, so they grow as
+large as the arithmetic needs. Arithmetic keeps the fraction reduced.
 
 ## Bool
 

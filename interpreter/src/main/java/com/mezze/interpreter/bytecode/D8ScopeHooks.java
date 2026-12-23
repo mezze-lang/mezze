@@ -19,6 +19,39 @@ import com.oracle.truffle.api.nodes.Node;
 final class D8ScopeHooks {
     private D8ScopeHooks() {}
 
+    // PER-INSTALL COSTS A SCOPED HANDLER PAID BY NAME (2026-12-22, JFR of bench/cases/stmcore k2 — one
+    // `OptimisticSTM` install per `atomically`): the finalize argument `{ scope }` was built with
+    // `MezzeRecord.fromFields`, a shape lookup in a ConcurrentHashMap keyed by a List of names (~100 of 1 400
+    // samples), and push / pop found `initialize_scope` / `finalize_scope` by name in the handler's ~13-field
+    // shape, a HashMap lookup each (~80). The shape is built once; each hook's index is remembered for the
+    // last handler shape seen (one handler re-installed is the common case; another shape just re-resolves).
+    private static final com.mezze.interpreter.values.MezzeRecord.Shape SCOPE_ARG_SHAPE =
+        com.mezze.interpreter.values.ShapeCache.getOrCreateAllObjects(new String[]{ScopedEffectConstants.SCOPE});
+
+    private record HookIndex(com.mezze.interpreter.values.MezzeRecord.Shape shape, int index) {}
+    private static volatile HookIndex initIndex;
+    private static volatile HookIndex finIndex;
+
+    /** {@code rec}'s {@code initialize_scope} field, or null. */
+    static Object initializeHook(MezzeRecord rec) {
+        HookIndex h = initIndex;
+        if (h == null || h.shape() != rec.getShape()) {
+            h = new HookIndex(rec.getShape(), rec.getFieldIndex(ScopedEffectConstants.INITIALIZE_SCOPE));
+            initIndex = h;
+        }
+        return h.index() < 0 ? null : rec.getField(h.index());
+    }
+
+    /** {@code rec}'s {@code finalize_scope} field, or null. */
+    static Object finalizeHook(MezzeRecord rec) {
+        HookIndex h = finIndex;
+        if (h == null || h.shape() != rec.getShape()) {
+            h = new HookIndex(rec.getShape(), rec.getFieldIndex(ScopedEffectConstants.FINALIZE_SCOPE));
+            finIndex = h;
+        }
+        return h.index() < 0 ? null : rec.getField(h.index());
+    }
+
     @TruffleBoundary
     static Object invokeInitializeScope(MezzeFunction initFn) {
         Object[] cv = initFn.getClosureValues();
@@ -33,10 +66,8 @@ final class D8ScopeHooks {
         Object[] cv = finFn.getClosureValues();
         Object[] args = new Object[cv.length + 1];
         System.arraycopy(cv, 0, args, 0, cv.length);
-        args[cv.length] = MezzeRecord.fromFields(
-            new String[]{ScopedEffectConstants.SCOPE},
-            new Object[]{scope == null ? MezzeRecord.empty() : scope}
-        );
+        args[cv.length] = MezzeRecord.ofShape(SCOPE_ARG_SHAPE,
+            new Object[]{scope == null ? MezzeRecord.empty() : scope});
         try {
             IndirectCallNode.getUncached().call(finFn.getCallTarget(), args);
         } catch (Throwable ignored) {

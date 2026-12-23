@@ -120,6 +120,84 @@ public final class TypedNativeHandlers {
         boolean invoke(Object a, Object b);
     }
 
+    /** (long) -> Object. A value built from one Int (`frac::from_int`). See {@link OL} for why a shape and not a flag. */
+    @FunctionalInterface
+    public interface LO {
+        Object invoke(long a);
+    }
+
+    /** (double) -> Object. An Option or value built from one Float (`float::to_int`). See {@link OL}. */
+    @FunctionalInterface
+    public interface DO {
+        Object invoke(double a);
+    }
+
+    /** (long, long) -> Object. A value built from two Ints (`frac::make`). See {@link OL}. */
+    @FunctionalInterface
+    public interface LLO {
+        Object invoke(long a, long b);
+    }
+
+    /** (Object, Object) -> Object. Binary ops on boxed values (`frac::add`). See {@link OL}. */
+    @FunctionalInterface
+    public interface OOO {
+        Object invoke(Object a, Object b);
+    }
+
+    /** (Object, long, long) -> boolean. Three-operand mutation ops (2026-12-20 census). See {@link OL}. */
+    @FunctionalInterface
+    public interface OLLB {
+        boolean invoke(Object a, long b, long c);
+    }
+
+    /** (Object, long, Object) -> boolean. Three-operand mutation ops (2026-12-20 census). See {@link OL}. */
+    @FunctionalInterface
+    public interface OLOB {
+        boolean invoke(Object a, long b, Object c);
+    }
+
+    /** (Object, Object, Object) -> Object. Three-operand mutation ops (2026-12-20 census). See {@link OL}. */
+    @FunctionalInterface
+    public interface OOOO {
+        Object invoke(Object a, Object b, Object c);
+    }
+
+    /** (Object, long, long) -> Object. Three-operand mutation ops (2026-12-20 census). See {@link OL}. */
+    @FunctionalInterface
+    public interface OLLO {
+        Object invoke(Object a, long b, long c);
+    }
+
+    /** (Object, long, Object) -> Object. Three-operand mutation ops (2026-12-20 census). See {@link OL}. */
+    @FunctionalInterface
+    public interface OLOO {
+        Object invoke(Object a, long b, Object c);
+    }
+
+    /** () -> Object. A zero-operand native (`datetime::utc`). See {@link OL}. */
+    @FunctionalInterface
+    public interface Z {
+        Object invoke();
+    }
+
+    /** (Object, Object) -> long. Two receivers to an Int (`datetime::day { i, z }`). See {@link OL}. */
+    @FunctionalInterface
+    public interface OOL {
+        long invoke(Object a, Object b);
+    }
+
+    /** (Object, Object, Object) -> boolean: `atom::compare_and_set`. See {@link OL}. */
+    @FunctionalInterface
+    public interface OOOB {
+        boolean invoke(Object a, Object b, Object c);
+    }
+
+    /** (Object, long) -> boolean: `waitgroup::wait_timeout`. See {@link OL}. */
+    @FunctionalInterface
+    public interface OLB {
+        boolean invoke(Object a, long b);
+    }
+
     /** (long, long) -> long. */
     @FunctionalInterface
     public interface LLL {
@@ -149,10 +227,144 @@ public final class TypedNativeHandlers {
         boolean invoke(long a, long b);
     }
 
+    /**
+     * THE GROWING Int (2026-12-21): an LLL / LL / LLB handler that ALSO answers for Int values past 64 bits
+     * (`java.math.BigInteger`) and for a long result that overflows. `invoke` stays the long fast path and
+     * throws ArithmeticException on overflow; the CallNative op then moves the site to `big`, which takes and
+     * returns Int values in either form (BigInts). A handler without a big form gets its BigInteger operands
+     * SATURATED to the long range (an index, a count, a size).
+     */
+    public interface GrowLLL extends LLL {
+        Object big(Object a, Object b);
+    }
+
+    public interface GrowLL extends LL {
+        Object big(Object a);
+    }
+
+    public interface GrowLLB extends LLB {
+        boolean big(Object a, Object b);
+    }
+
+    public interface GrowLO extends LO {
+        Object big(Object a);
+    }
+
+    public interface GrowLD extends LD {
+        double big(Object a);
+    }
+
+    @FunctionalInterface
+    public interface BigToDouble { double apply(Object a); }
+
+    public static void registerGrowLO(String name, LO fast, BigUn big) {
+        lo.put(name, new GrowLO() {
+            @Override public Object invoke(long a) { return fast.invoke(a); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
+    public static void registerGrowLD(String name, LD fast, BigToDouble big) {
+        ld.put(name, new GrowLD() {
+            @Override public double invoke(long a) { return fast.invoke(a); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public double big(Object a) { return big.apply(a); }
+        });
+    }
+
+    @FunctionalInterface
+    public interface BigBin { Object apply(Object a, Object b); }
+
+    @FunctionalInterface
+    public interface BigUn { Object apply(Object a); }
+
+    @FunctionalInterface
+    public interface BigPred { boolean apply(Object a, Object b); }
+
+    public static void registerGrowLLL(String name, LLL fast, BigBin big) {
+        lll.put(name, new GrowLLL() {
+            @Override public long invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    public static void registerGrowLL(String name, LL fast, BigUn big) {
+        ll.put(name, new GrowLL() {
+            @Override public long invoke(long a) { return fast.invoke(a); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
+    /** (long, long) -> Object whose arguments may have GROWN past 64 bits: `frac::make`. */
+    public interface GrowLLO extends LLO {
+        Object big(Object a, Object b);
+    }
+
+    public static void registerGrowLLO(String name, LLO fast, BigBin big) {
+        llo.put(name, new GrowLLO() {
+            @Override public Object invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    /**
+     * (Object) -> long whose result may have GROWN past 64 bits (`frac::numerator`, `mut_int_read`): the
+     * long form throws ArithmeticException when the answer does not fit, and the call site moves to [big].
+     */
+    public interface GrowOL extends OL {
+        Object big(Object a);
+    }
+
+    /** (Object, long) -> Object whose long argument may have GROWN: the mutable Int cell's updates. */
+    public interface GrowOLO extends OLO {
+        Object big(Object a, Object b);
+    }
+
+    public static void registerGrowOLO(String name, OLO fast, BigBin big) {
+        olo.put(name, new GrowOLO() {
+            @Override public Object invoke(Object a, long b) { return fast.invoke(a, b); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
+    /** (Object, long, long) -> boolean whose long arguments may have GROWN: the mutable Int's compare-and-swap. */
+    public interface GrowOLLB extends OLLB {
+        boolean big(Object a, Object b, Object c);
+    }
+
+    @FunctionalInterface
+    public interface BigTriPred { boolean apply(Object a, Object b, Object c); }
+
+    public static void registerGrowOLLB(String name, OLLB fast, BigTriPred big) {
+        ollb_.put(name, new GrowOLLB() {
+            @Override public boolean invoke(Object a, long b, long c) { return fast.invoke(a, b, c); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public boolean big(Object a, Object b, Object c) { return big.apply(a, b, c); }
+        });
+    }
+
+    public static void registerGrowOL(String name, OL fast, BigUn big) {
+        ol.put(name, new GrowOL() {
+            @Override public long invoke(Object a) { return fast.invoke(a); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public Object big(Object a) { return big.apply(a); }
+        });
+    }
+
+    public static void registerGrowLLB(String name, LLB fast, BigPred big) {
+        llb.put(name, new GrowLLB() {
+            @Override public boolean invoke(long a, long b) { return fast.invoke(a, b); }
+            @Override @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary public boolean big(Object a, Object b) { return big.apply(a, b); }
+        });
+    }
+
     /** (double, double) -> double. */
     @FunctionalInterface
     public interface DDD {
         double invoke(double a, double b);
+    }
+
+    /** (double, double, double) -> double: `float::clamp`, the Float twin of {@link LLLL}. */
+    @FunctionalInterface
+    public interface DDDD {
+        double invoke(double a, double b, double c);
     }
 
     /** (double) -> double. */
@@ -205,6 +417,20 @@ public final class TypedNativeHandlers {
     private static final java.util.concurrent.ConcurrentHashMap<String, ODO> odo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, OBO> obo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, OOB> oob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLLB> ollb_ = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLOB> olob_ = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOOO> oooo_ = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLLO> ollo_ = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLOO> oloo_ = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Z> z0 = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOL> ool = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOOB> ooob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OLB> olb = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LO> lo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DO> dob = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, DDDD> dddd = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, LLO> llo = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, OOO> ooo = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LLL> lll = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LLLL> llll = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<String, LL> ll = new java.util.concurrent.ConcurrentHashMap<>();
@@ -226,6 +452,20 @@ public final class TypedNativeHandlers {
     public static void registerODO(String name, ODO fn) { odo.put(name, fn); }
     public static void registerOBO(String name, OBO fn) { obo.put(name, fn); }
     public static void registerOOB(String name, OOB fn) { oob.put(name, fn); }
+    public static void registerOLLB(String name, OLLB fn) { ollb_.put(name, fn); }
+    public static void registerOLOB(String name, OLOB fn) { olob_.put(name, fn); }
+    public static void registerOOOO(String name, OOOO fn) { oooo_.put(name, fn); }
+    public static void registerOLLO(String name, OLLO fn) { ollo_.put(name, fn); }
+    public static void registerOLOO(String name, OLOO fn) { oloo_.put(name, fn); }
+    public static void registerZ(String name, Z fn) { z0.put(name, fn); }
+    public static void registerOOL(String name, OOL fn) { ool.put(name, fn); }
+    public static void registerOOOB(String name, OOOB fn) { ooob.put(name, fn); }
+    public static void registerOLB(String name, OLB fn) { olb.put(name, fn); }
+    public static void registerLO(String name, LO fn) { lo.put(name, fn); }
+    public static void registerDO(String name, DO fn) { dob.put(name, fn); }
+    public static void registerDDDD(String name, DDDD fn) { dddd.put(name, fn); }
+    public static void registerLLO(String name, LLO fn) { llo.put(name, fn); }
+    public static void registerOOO(String name, OOO fn) { ooo.put(name, fn); }
     public static void registerLLL(String name, LLL fn) { lll.put(name, fn); }
     public static void registerLLLL(String name, LLLL fn) { llll.put(name, fn); }
     public static void registerLL(String name, LL fn) { ll.put(name, fn); }
@@ -247,6 +487,20 @@ public final class TypedNativeHandlers {
     public static ODO lookupODO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return odo.get(name); }
     public static OBO lookupOBO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return obo.get(name); }
     public static OOB lookupOOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oob.get(name); }
+    public static OLLB lookupOLLB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ollb_.get(name); }
+    public static OLOB lookupOLOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return olob_.get(name); }
+    public static OOOO lookupOOOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oooo_.get(name); }
+    public static OLLO lookupOLLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ollo_.get(name); }
+    public static OLOO lookupOLOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return oloo_.get(name); }
+    public static Z lookupZ(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return z0.get(name); }
+    public static OOL lookupOOL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ool.get(name); }
+    public static OOOB lookupOOOB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ooob.get(name); }
+    public static OLB lookupOLB(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return olb.get(name); }
+    public static LO lookupLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lo.get(name); }
+    public static DO lookupDO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dob.get(name); }
+    public static DDDD lookupDDDD(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return dddd.get(name); }
+    public static LLO lookupLLO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return llo.get(name); }
+    public static OOO lookupOOO(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ooo.get(name); }
     public static LLL lookupLLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return lll.get(name); }
     public static LLLL lookupLLLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return llll.get(name); }
     public static LL lookupLL(String name) { NativeBootstrap.INSTANCE.ensureLoadedFor(name); return ll.get(name); }

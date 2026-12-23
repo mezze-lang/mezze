@@ -17,7 +17,7 @@ object BuiltinTypeDocs {
         name to Doc(if (body == null) (listOf(name) + params).joinToString(" ") else TypeDeclText.line(name, params, body), what, module)
 
     private val docs: Map<String, Doc> = mapOf(
-        doc("Int", emptyList(), null, "A whole number, 64-bit and signed: `42`, `-7`. Overflow is an error, never a wrap.", "std::int"),
+        doc("Int", emptyList(), null, "A whole number of any size: `42`, `-7`, `100000000000000000000`. It grows past 64 bits instead of overflowing.", "std::int"),
         doc("Nat", emptyList(), "newtype Int", "A whole number that is never negative: `42n`. An `Int` at run time.", "std::nat"),
         doc("Float", emptyList(), null, "A 64-bit floating-point number: `3.14`, `1e-9`.", "std::float"),
         doc("Frac", emptyList(), null, "An exact fraction of two whole numbers, never rounded.", "std::frac"),

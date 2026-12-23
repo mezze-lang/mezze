@@ -391,6 +391,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             String s = (String) v;
             return dbgStyle ? com.mezze.interpreter.nodes.builtin.effects.InspectNatives.quoteStr(s) : s;
         }
+        /** THE GROWING Int past 64 bits (USER 2026-12-21). */
+        @Specialization
+        @TruffleBoundary
+        public static String doBigInt(boolean dbgStyle, java.math.BigInteger v) { return v.toString(); }
+
         @Fallback
         @TruffleBoundary
         @InliningCutoff
@@ -3803,6 +3808,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         @TruffleBoundary
         public static Object doInvoke(NativeHandler handler, @Variadic Object[] args) {
+            if (NativeCallCensus.ON) NativeCallCensus.hit(handler);
             return handler.invoke(new PositionalArgs(args, null, null));
         }
     }
@@ -3843,6 +3849,9 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 Object arg,
                 @Cached(value = "createIndirect()", allowUncached = true)
                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+            if (NativeCallCensus.ON) NativeCallCensus.hit(handler);
+            java.util.Set<Object> testHits = NativeCallCensus.TEST_RECORD_HITS;
+            if (testHits != null) testHits.add(handler);
             if (!(arg instanceof com.mezze.interpreter.values.MezzeRecord record)) {
                 com.oracle.truffle.api.CompilerDirectives.transferToInterpreterAndInvalidate();
                 throw new RuntimeException("native handler expects record argument, got: "
@@ -3882,6 +3891,29 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * ~20 544 ps and `random_int` measures 16 081 against Java's 2 311 for the
      * same draw. `char_at`'s identical port measured 1.41x on the JVM.
      */
+    /** Typed fast path, three doubles in, one out: `float::clamp`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.DDDD.class)
+    public static final class CallNativeDDDD {
+        @Specialization
+        @ForceQuickening
+        public static double doInvoke(TypedNativeHandlers.DDDD handler, double a, double b, double c) {
+            return handler.invoke(a, b, c);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DDDD handler, Object a, Object b, Object c) {
+            return handler.invoke((Double) a, (Double) b, (Double) c);
+        }
+    }
+
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LLLL.class)
     public static final class CallNativeLLLL {
@@ -3890,15 +3922,46 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static long doInvoke(TypedNativeHandlers.LLLL handler, long a, long b, long c) {
             return handler.invoke(a, b, c);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.LLLL handler, Object a, Object b, Object c) {
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
+        }
     }
 
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LLL.class)
     public static final class CallNativeLLL {
-        @Specialization
+        /** The long fast path. A GROWING Int handler throws ArithmeticException on overflow (BigInts). */
+        @Specialization(rewriteOn = ArithmeticException.class)
         @ForceQuickening
         public static long doInvoke(TypedNativeHandlers.LLL handler, long a, long b) {
             return handler.invoke(a, b);
+        }
+
+        /** A site whose long result overflowed: the handler's big form (exact or BigInteger). */
+        @Specialization(replaces = "doInvoke")
+        public static Object doGrow(TypedNativeHandlers.LLL handler, long a, long b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLL g) return g.big(a, b);
+            return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result, or an Int past 64 bits.
+         * Settling here (rather than re-quickening) is what ended the B-23 deopt cycle. A growing handler
+         * takes either Int form; any other gets its operands saturated to the long range.
+         */
+        @Specialization(replaces = {"doInvoke", "doGrow"})
+        public static Object doBoxed(TypedNativeHandlers.LLL handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLL g) return g.big(a, b);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 
@@ -3916,8 +3979,15 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.OL.class)
     public static final class CallNativeOL {
-        @Specialization
+        /** The long fast path. A GROWING handler throws ArithmeticException when its answer left 64 bits. */
+        @Specialization(rewriteOn = ArithmeticException.class)
         public static long doInvoke(TypedNativeHandlers.OL handler, Object a) {
+            return handler.invoke(a);
+        }
+
+        @Specialization(replaces = "doInvoke")
+        public static Object doGrow(TypedNativeHandlers.OL handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowOL g) return g.big(a);
             return handler.invoke(a);
         }
     }
@@ -3958,6 +4028,187 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
      * measurement, and no {@code @ForceQuickening} for the reason
      * given there.
      */
+    /** Typed fast path, (long) -> Object: `frac::from_int`. Same reasoning as {@link CallNativeOO}. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.LO.class)
+    public static final class CallNativeLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.LO handler, long a) {
+            return handler.invoke(a);
+        }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.LO handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowLO g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
+        }
+    }
+
+    /** Typed fast path, OLLB: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLLB.class)
+    public static final class CallNativeOLLB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLLB handler, Object a, long b, long c) {
+            return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLLB handler, Object a, Object b, Object c) {
+            if (handler instanceof TypedNativeHandlers.GrowOLLB g) return g.big(a, b, c);   // a grown Int argument
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
+        }
+    }
+
+    /** Typed fast path, OLOB: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLOB.class)
+    public static final class CallNativeOLOB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLOB handler, Object a, long b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLOB handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), c);
+        }
+    }
+
+    /** Typed fast path, OOOO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOOO.class)
+    public static final class CallNativeOOOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OOOO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, OLLO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLLO.class)
+    public static final class CallNativeOLLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OLLO handler, Object a, long b, long c) {
+            return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLLO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), com.mezze.interpreter.values.BigInts.sat(c));
+        }
+    }
+
+    /** Typed fast path, OLOO: three-operand mutation ops (receiver first). */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLOO.class)
+    public static final class CallNativeOLOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OLOO handler, Object a, long b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLOO handler, Object a, Object b, Object c) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b), c);
+        }
+    }
+
+    /** Typed fast path, () -> Object: `datetime::utc`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.Z.class)
+    public static final class CallNativeZ {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.Z handler) {
+            return handler.invoke();
+        }
+    }
+
+    /** Typed fast path, (Object, Object) -> long: `datetime::day { i, z }` and its siblings. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOL.class)
+    public static final class CallNativeOOL {
+        @Specialization
+        public static long doInvoke(TypedNativeHandlers.OOL handler, Object a, Object b) {
+            return handler.invoke(a, b);
+        }
+    }
+
+    /** Typed fast path, (Object, Object, Object) -> boolean: `atom::compare_and_set`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOOB.class)
+    public static final class CallNativeOOOB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OOOB handler, Object a, Object b, Object c) {
+            return handler.invoke(a, b, c);
+        }
+    }
+
+    /** Typed fast path, (Object, long) -> boolean: `waitgroup::wait_timeout`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OLB.class)
+    public static final class CallNativeOLB {
+        @Specialization
+        public static boolean doInvoke(TypedNativeHandlers.OLB handler, Object a, long b) {
+            return handler.invoke(a, b);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat). */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.OLB handler, Object a, Object b) {
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b));
+        }
+    }
+
+    /** Typed fast path, (double) -> Object: `float::to_int`, `frac::from_float`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.DO.class)
+    public static final class CallNativeDO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.DO handler, double a) {
+            return handler.invoke(a);
+        }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.DO handler, Object a) {
+            return handler.invoke((Double) a);
+        }
+    }
+
+    /** Typed fast path, (long, long) -> Object: `frac::make`. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.LLO.class)
+    public static final class CallNativeLLO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.LLO handler, long a, long b) {
+            return handler.invoke(a, b);
+        }
+
+        /** Boxed operands settle here; see {@link CallNativeLL#doBoxed}. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.LLO handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLO g) return g.big(a, b);   // a grown Int argument
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
+        }
+    }
+
+    /** Typed fast path, (Object, Object) -> Object: `frac::add` and its siblings. */
+    @Operation
+    @ConstantOperand(type = TypedNativeHandlers.OOO.class)
+    public static final class CallNativeOOO {
+        @Specialization
+        public static Object doInvoke(TypedNativeHandlers.OOO handler, Object a, Object b) {
+            return handler.invoke(a, b);
+        }
+    }
+
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.OO.class)
     public static final class CallNativeOO {
@@ -3979,6 +4230,13 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization
         public static Object doInvoke(TypedNativeHandlers.OLO handler, Object a, long b) {
             return handler.invoke(a, b);
+        }
+
+        /** An Int argument that GREW past 64 bits: an index / count saturates (BigInts.sat), a growing handler takes it exactly. */
+        @Specialization(replaces = "doInvoke")
+        public static Object doBoxed(TypedNativeHandlers.OLO handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowOLO g) return g.big(a, b);   // a grown Int argument
+            return handler.invoke(a, com.mezze.interpreter.values.BigInts.sat(b));
         }
     }
 
@@ -4031,10 +4289,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = TypedNativeHandlers.LL.class)
     public static final class CallNativeLL {
-        @Specialization
+        @Specialization(rewriteOn = ArithmeticException.class)
         @ForceQuickening
         public static long doInvoke(TypedNativeHandlers.LL handler, long a) {
             return handler.invoke(a);
+        }
+
+        @Specialization(replaces = "doInvoke")
+        public static Object doGrow(TypedNativeHandlers.LL handler, long a) {
+            if (handler instanceof TypedNativeHandlers.GrowLL g) return g.big(a);
+            return handler.invoke(a);
+        }
+
+        /** A boxed operand or an Int past 64 bits — see CallNativeLLL.doBoxed. */
+        @Specialization(replaces = {"doInvoke", "doGrow"})
+        public static Object doBoxed(TypedNativeHandlers.LL handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowLL g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
         }
     }
 
@@ -4050,6 +4321,13 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.LLB handler, long a, long b) {
             return handler.invoke(a, b);
         }
+
+        /** A boxed operand or an Int past 64 bits — see CallNativeLLL.doBoxed. */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.LLB handler, Object a, Object b) {
+            if (handler instanceof TypedNativeHandlers.GrowLLB g) return g.big(a, b);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a), com.mezze.interpreter.values.BigInts.sat(b));
+        }
     }
 
     /** Typed fast path for (double, double) -> double natives: float arith. */
@@ -4060,6 +4338,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static double doInvoke(TypedNativeHandlers.DDD handler, double a, double b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DDD handler, Object a, Object b) {
+            return handler.invoke((Double) a, (Double) b);
         }
     }
 
@@ -4072,6 +4362,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static double doInvoke(TypedNativeHandlers.DD handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.DD handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (double, double) -> boolean natives: float comparisons. */
@@ -4082,6 +4384,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static boolean doInvoke(TypedNativeHandlers.DDB handler, double a, double b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.DDB handler, Object a, Object b) {
+            return handler.invoke((Double) a, (Double) b);
         }
     }
 
@@ -4094,6 +4408,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.DB handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.DB handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (long) -> double natives: int→float conversion. */
@@ -4104,6 +4430,19 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static double doInvoke(TypedNativeHandlers.LD handler, long a) {
             return handler.invoke(a);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static double doBoxed(TypedNativeHandlers.LD handler, Object a) {
+            if (handler instanceof TypedNativeHandlers.GrowLD g) return g.big(a);
+            return handler.invoke(com.mezze.interpreter.values.BigInts.sat(a));
         }
     }
 
@@ -4116,6 +4455,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static long doInvoke(TypedNativeHandlers.DL handler, double a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static long doBoxed(TypedNativeHandlers.DL handler, Object a) {
+            return handler.invoke((Double) a);
+        }
     }
 
     /** Typed fast path for (boolean) -> boolean natives: bool_not. */
@@ -4127,6 +4478,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static boolean doInvoke(TypedNativeHandlers.BB handler, boolean a) {
             return handler.invoke(a);
         }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.BB handler, Object a) {
+            return handler.invoke((Boolean) a);
+        }
     }
 
     /** Typed fast path for (boolean, boolean) -> boolean natives: and/or/xor/eq/neq. */
@@ -4137,6 +4500,18 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @ForceQuickening
         public static boolean doInvoke(TypedNativeHandlers.BBB handler, boolean a, boolean b) {
             return handler.invoke(a, b);
+        }
+
+        /**
+         * A BOXED operand — a variant payload, a generic function's result — reaching the
+         * quickened primitive form failed its expect, invalidated, and was quickened straight
+         * back: a DEOPT CYCLE (Truffle: "Deopt taken too many times"), 160-420 ns a call for
+         * `int::abs { n = option::get_or { … } }` against ~1 ns (natprobe, 2026-12-20).
+         * Replacing the primitive specialization gives it somewhere to settle.
+         */
+        @Specialization(replaces = "doInvoke")
+        public static boolean doBoxed(TypedNativeHandlers.BBB handler, Object a, Object b) {
+            return handler.invoke((Boolean) a, (Boolean) b);
         }
     }
 
@@ -4557,6 +4932,29 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long sinkPredCmpRhs, long foldInit,
                 long takeLimit,
                 Node node, InlinedLoopConditionProfile loopProfile) {
+            try {
+                return runLong(config, extraOps, extraLits, data, off, n, cells, mapOperand, filterPreRhs,
+                        filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: a stage left 64 bits. Every stage is pure, so restart in BigInteger form.
+                CompilerDirectives.transferToInterpreter();
+                boolean hasTake = (config & (1 << 30)) != 0;
+                FlpBig.Source src = cells == null
+                        ? FlpBig.ofArray(data, off, hasTake ? (int) Math.min(n, takeLimit) : n)
+                        : FlpBig.ofIterator(cells.iterator(), n);
+                return FlpBig.eval(config, extraOps, extraLits, src, mapOperand, filterPreRhs, filterCmpRhs,
+                        sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+            }
+        }
+
+        private static Object runLong(
+                int config, int extraOps, long[] extraLits, long[] data, int off, int n,
+                com.mezze.datastructures.list.MezzeList<?> cells,
+                long mapOperand, long filterPreRhs,
+                long filterCmpRhs, long sinkPredPreRhs,
+                long sinkPredCmpRhs, long foldInit,
+                long takeLimit,
+                Node node, InlinedLoopConditionProfile loopProfile) {
             // Unpack config — each field is PE-constant.
             int sinkKind      = config & 0xF;
             int mapOp         = ((config >> 4) & 0xF) - 1;
@@ -4604,11 +5002,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // FlpSimd.vectorisable for what the vector path costs otherwise.
                     && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
                             filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
-                return FlpSimd.flpArraySimd(data, off, n, sinkKind,
+                Object simd = FlpSimd.flpArraySimd(data, off, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
                         foldOp, foldInit, filterFirst,
                         sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
+                if (simd != FlpSimd.UNPROVEN) return simd;   // else: the exact scalar loop below
             }
 
             long acc = foldInit;
@@ -4745,92 +5144,73 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long filterCmpRhs, long sinkPredPreRhs,
                 long sinkPredCmpRhs, long foldInit,
                 long takeLimit) {
-            int sinkKind      = config & 0xF;
-            int mapOp         = ((config >> 4) & 0xF) - 1;
-            int filterPreOp   = ((config >> 8) & 0xF) - 1;
-            int filterCmpOp   = ((config >> 12) & 0xF) - 1;
-            int sinkPredPreOp = ((config >> 16) & 0xF) - 1;
-            int sinkPredCmpOp = ((config >> 20) & 0xF) - 1;
-            int foldOp        = ((config >> 24) & 0xF) - 1;
-            boolean selfMap    = (config & (1 << 28)) != 0;
-            boolean filterFirst = (config & (1 << 29)) != 0;
-
+            // A sequence of Ints that is not long-backed — every EMPTY one built from an Object[], and one that
+            // holds a GROWING Int past 64 bits. Evaluated in Int form (FlpBig), which also materialises the
+            // to_seq / to_list sinks (2026-12-19: this fallback used to hand back the untouched accumulator).
             int n = seq.size();
-            boolean hasTake = (config & (1 << 30)) != 0;
-            if (hasTake) n = (int) Math.min(n, takeLimit);
-            long acc = foldInit;
-            boolean found = false;
-            long foundVal = 0;
-            boolean reduceNeedInit = sinkKind == FLP_SINK_REDUCE;
-            if (reduceNeedInit && n == 0) return flpResultReduceEmpty();
-            // A MATERIALISING SINK HAS TO MATERIALISE HERE TOO. This fallback — a
-            // sequence of Ints that is not long-backed, which includes every EMPTY one
-            // built from an Object[] — had no case for to_seq / to_list and fell out
-            // of the loop into `flpResult`, handing back the untouched accumulator: a
-            // Long where a sequence was promised. Found 2026-12-19 through
-            // `map::map_values` over an emptied map ("Expected MezzeSeq for field
-            // 'vs', got: Long").
-            boolean materializes = sinkKind == FLP_SINK_TO_SEQ || sinkKind == FLP_SINK_TO_LIST;
-            long[] matData = materializes ? new long[n] : null;
-            int matCount = 0;
-            for (int i = 0; i < n; i++) {
-                Object raw = seq.get(i);
-                long v = raw instanceof Long l ? l : ((Number) raw).longValue();
-                if (filterFirst && filterCmpOp >= 0) {
-                    long fv = filterPreOp >= 0
-                            ? flpOp(filterPreOp, v, filterPreRhs) : v;
-                    if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
-                }
-                if (mapOp >= 0) v = flpOp(mapOp, v, selfMap ? v : mapOperand);
-                if (extraOps != 0) v = flpApplyExtraMaps(extraOps, extraLits, v);
-                if (!filterFirst && filterCmpOp >= 0) {
-                    long fv = filterPreOp >= 0
-                            ? flpOp(filterPreOp, v, filterPreRhs) : v;
-                    if (!flpCmp(filterCmpOp, fv, filterCmpRhs)) continue;
-                }
-                if (materializes) { matData[matCount++] = v; }
-                else if (sinkKind == FLP_SINK_SUM) { acc = flpOp(foldOp, acc, v); }
-                else if (sinkKind == FLP_SINK_REDUCE) {
-                    if (reduceNeedInit) { acc = v; reduceNeedInit = false; }
-                    else { acc = flpOp(foldOp, acc, v); }
-                }
-                else if (sinkKind == FLP_SINK_COUNT) { acc++; }
-                else if (sinkKind == FLP_SINK_ANY) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    } else { found = true; break; }
-                } else if (sinkKind == FLP_SINK_ALL) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (!flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    }
-                } else if (sinkKind == FLP_SINK_FIND) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; foundVal = v; break; }
-                    }
-                } else if (sinkKind == FLP_SINK_NONE) {
-                    if (sinkPredCmpOp >= 0) {
-                        long sv = sinkPredPreOp >= 0 ? flpOp(sinkPredPreOp, v, sinkPredPreRhs) : v;
-                        if (flpCmp(sinkPredCmpOp, sv, sinkPredCmpRhs)) { found = true; break; }
-                    } else { found = true; break; }
-                }
-            }
-            if (sinkKind == FLP_SINK_REDUCE && reduceNeedInit) return flpResultReduceEmpty();
-            if (sinkKind == FLP_SINK_TO_SEQ) return FusedLongRangePipeline.flpResultToSeq(matData, matCount);
-            if (sinkKind == FLP_SINK_TO_LIST) return FusedLongRangePipeline.flpResultToList(matData, matCount);
-            return flpResult(sinkKind, acc, found, foundVal);
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, takeLimit);
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofIterator(seq.iterator(), n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
         }
 
+        /**
+         * EXACT, for the GROWING Int (2026-12-21): overflow throws ArithmeticException (one jump-on-overflow
+         * per op in compiled code), which the fused op catches to finish the work in BigInteger (flpOpBig).
+         * It used to WRAP — a silent wrong answer: `go { acc * b }` to 2^100 answered 0. Division or remainder
+         * by zero is the guest error, as on every other route (it leaked the host `/ by zero`).
+         */
         static long flpOp(int op, long a, long b) {
             return switch (op) {
-                case 0 -> a + b;   // ADD
-                case 1 -> a - b;   // SUB
-                case 2 -> a * b;   // MUL
-                case 3 -> a / b;   // DIV
-                case 4 -> a % b;   // MOD
+                case 0 -> Math.addExact(a, b);        // ADD
+                case 1 -> Math.subtractExact(a, b);   // SUB
+                case 2 -> Math.multiplyExact(a, b);   // MUL
+                case 3 -> flpDiv(a, b);               // DIV
+                case 4 -> flpMod(a, b);               // MOD
                 default -> a;
+            };
+        }
+
+        static long flpDiv(long a, long b) {
+            if (b == 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Division");
+            }
+            if (a == Long.MIN_VALUE && b == -1) throw new ArithmeticException("int_min / -1 grows");
+            return a / b;
+        }
+
+        static long flpMod(long a, long b) {
+            if (b == 0) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+                throw com.mezze.interpreter.values.MezzeGuestException.dividingByZero("Modulo");
+            }
+            return a % b;
+        }
+
+        /** The same op on Int values in either form (BigInts), for a fused loop that left 64 bits. */
+        @TruffleBoundary
+        static Object flpOpBig(int op, Object a, Object b) {
+            return switch (op) {
+                case 0 -> com.mezze.interpreter.values.BigInts.add(a, b);
+                case 1 -> com.mezze.interpreter.values.BigInts.subtract(a, b);
+                case 2 -> com.mezze.interpreter.values.BigInts.multiply(a, b);
+                case 3 -> com.mezze.interpreter.values.BigInts.divide(a, b);
+                case 4 -> com.mezze.interpreter.values.BigInts.remainder(a, b);
+                default -> a;
+            };
+        }
+
+        @TruffleBoundary
+        static boolean flpCmpBig(int op, Object a, Object b) {
+            int c = com.mezze.interpreter.values.BigInts.compare(a, b);
+            return switch (op) {
+                case 5 -> c == 0;
+                case 6 -> c != 0;
+                case 7 -> c < 0;
+                case 8 -> c <= 0;
+                case 9 -> c > 0;
+                case 10 -> c >= 0;
+                default -> false;
             };
         }
 
@@ -4882,6 +5262,34 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
         private static Object flpResultReduceSome(long acc) {
             return MezzeVariant.some(acc);
+        }
+
+        /**
+         * THE GROWING Int: an operand that grew past 64 bits — `seq::contains { x = int_max + 1 }` makes the
+         * comparison value one — matches none of the long-typed forms above. The chain runs in Int form.
+         */
+        @Specialization
+        @TruffleBoundary
+        public static Object doBigOperand(
+                int config, int extraOps, long[] extraLits,
+                Object source,
+                Object mapOperand, Object filterPreRhs,
+                Object filterCmpRhs, Object sinkPredPreRhs,
+                Object sinkPredCmpRhs, Object foldInit,
+                Object takeLimit) {
+            java.util.Iterator<?> it;
+            int n;
+            if (source instanceof MezzeSeq<?> seq) {
+                it = seq.iterator();
+                n = seq.size();
+            } else {
+                com.mezze.datastructures.list.MezzeList<?> list = (com.mezze.datastructures.list.MezzeList<?>) source;
+                it = list.iterator();
+                n = Integer.MAX_VALUE;
+            }
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, com.mezze.interpreter.values.BigInts.sat(takeLimit));
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofIterator(it, n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
         }
 
         public static boolean isLongStorage(MezzeSeq<?> seq) {
@@ -4945,6 +5353,45 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 long takeLimit,
                 @Bind Node node,
                 @Cached InlinedLoopConditionProfile loopProfile) {
+            try {
+                return rangeLong(config, extraOps, extraLits, start, end, mapOperand, filterPreRhs,
+                        filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit, takeLimit, node, loopProfile);
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: a stage left 64 bits. Every stage is pure, so restart in BigInteger form.
+                CompilerDirectives.transferToInterpreter();
+                int n = (int) (end - start);
+                if ((config & (1 << 30)) != 0) n = (int) Math.min(n, takeLimit);
+                return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofRange(start, n), mapOperand,
+                        filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+            }
+        }
+
+        /** As FusedLongPipeline.doBigOperand: an operand (or bound) that grew past 64 bits. */
+        @Specialization
+        @TruffleBoundary
+        public static Object doBigOperand(
+                int config, int extraOps, long[] extraLits,
+                Object start, Object end,
+                Object mapOperand, Object filterPreRhs,
+                Object filterCmpRhs, Object sinkPredPreRhs,
+                Object sinkPredCmpRhs, Object foldInit,
+                Object takeLimit) {
+            long s = com.mezze.interpreter.values.BigInts.sat(start), e = com.mezze.interpreter.values.BigInts.sat(end);
+            int n = (int) Math.max(0, Math.min(Integer.MAX_VALUE, e - s));
+            if ((config & (1 << 30)) != 0) n = (int) Math.min(n, com.mezze.interpreter.values.BigInts.sat(takeLimit));
+            return FlpBig.eval(config, extraOps, extraLits, FlpBig.ofRange(s, n), mapOperand,
+                    filterPreRhs, filterCmpRhs, sinkPredPreRhs, sinkPredCmpRhs, foldInit);
+        }
+
+        static Object rangeLong(
+                int config, int extraOps, long[] extraLits,
+                long start, long end,
+                long mapOperand, long filterPreRhs,
+                long filterCmpRhs, long sinkPredPreRhs,
+                long sinkPredCmpRhs, long foldInit,
+                long takeLimit,
+                Node node,
+                InlinedLoopConditionProfile loopProfile) {
             // Unpack config — each field is PE-constant.
             CompilerAsserts.partialEvaluationConstant(config);
             int sinkKind      = config & 0xF;
@@ -4996,11 +5443,12 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     // FlpSimd.vectorisable for what the vector path costs otherwise.
                     && FlpSimd.vectorisable(mapOp, mapOperand, selfMap, extraOps, extraLits,
                             filterPreOp, filterPreRhs, foldOp, sinkPredPreOp, sinkPredPreRhs)) {
-                return FlpSimd.flpRangeSimd(start, n, sinkKind,
+                Object simd = FlpSimd.flpRangeSimd(start, n, sinkKind,
                         mapOp, mapOperand, selfMap, extraOps, extraLits,
                         filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs,
                         foldOp, foldInit, filterFirst,
                         sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
+                if (simd != FlpSimd.UNPROVEN) return simd;   // else: the exact scalar loop below
             }
 
             long acc = foldInit;
@@ -5190,7 +5638,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init, long p1Init,
                 long condRhs, long p0Rhs, long p1Rhs,
@@ -5210,21 +5658,46 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
             // Loop while the condition is NOT met (the condition triggers
             // the base case, so we loop while it's false).
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp,
-                            condOnP0 ? p0 : p1, condRhs))) {
-                long newP0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, p0Other ? p1 : p0Rhs)
-                        : p0;
-                long newP1 = p1Op >= 0
-                        ? FusedLongPipeline.flpOp(p1Op, p1, p1Other ? p0 : p1Rhs)
-                        : p1;
-                p0 = newP0;
-                p1 = newP1;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp,
+                                condOnP0 ? p0 : p1, condRhs))) {
+                    long newP0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, p0Other ? p1 : p0Rhs)
+                            : p0;
+                    long newP1 = p1Op >= 0
+                            ? FusedLongPipeline.flpOp(p1Op, p1, p1Other ? p0 : p1Rhs)
+                            : p1;
+                    p0 = newP0;
+                    p1 = newP1;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int: an update left 64 bits. Finish from THIS iteration's state (the
+                // values before the failing update — pure arithmetic, so nothing is repeated) in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, p1, condRhs, p0Rhs, p1Rhs);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultIdx == 0 ? p0 : p1;
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, Object p1, long condRhs, long p0Rhs, long p1Rhs) {
+            int condCmpOp    = config & 0xF;
+            boolean condOnP0 = (config & (1 << 4)) != 0;
+            int p0Op         = ((config >> 5) & 0xF) - 1;
+            int p1Op         = ((config >> 9) & 0xF) - 1;
+            int resultIdx    = (config >> 13) & 0x3;
+            boolean p0Other  = (config & (1 << 15)) != 0;
+            boolean p1Other  = (config & (1 << 16)) != 0;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, condOnP0 ? p0 : p1, condRhs)) {
+                Object newP0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, p0Other ? p1 : (Object) p0Rhs) : p0;
+                Object newP1 = p1Op >= 0 ? FusedLongPipeline.flpOpBig(p1Op, p1, p1Other ? p0 : (Object) p1Rhs) : p1;
+                p0 = newP0;
+                p1 = newP1;
+            }
             return resultIdx == 0 ? p0 : p1;
         }
     }
@@ -5301,7 +5774,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop3P {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init, long p1Init, long p2Init,
                 long condRhs, long p0Rhs, long p1Rhs, long p2Rhs,
@@ -5323,29 +5796,64 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
             // Loop while the condition is NOT met: the condition triggers the
             // base case, exactly as in the 2-param operation.
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp,
-                            condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2,
-                            condRhs))) {
-                // All three new values are computed from the OLD ones before
-                // any is stored, so `p1 = p1 + p0` sees the old p0 — the same
-                // rule the 2-param operation follows.
-                long newP0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, fltl3Rhs(p0Src, p0Rhs, p0, p1, p2))
-                        : p0;
-                long newP1 = p1Op >= 0
-                        ? FusedLongPipeline.flpOp(p1Op, p1, fltl3Rhs(p1Src, p1Rhs, p0, p1, p2))
-                        : p1;
-                long newP2 = p2Op >= 0
-                        ? FusedLongPipeline.flpOp(p2Op, p2, fltl3Rhs(p2Src, p2Rhs, p0, p1, p2))
-                        : p2;
-                p0 = newP0;
-                p1 = newP1;
-                p2 = newP2;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp,
+                                condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2,
+                                condRhs))) {
+                    // All three new values are computed from the OLD ones before
+                    // any is stored, so `p1 = p1 + p0` sees the old p0 — the same
+                    // rule the 2-param operation follows.
+                    long newP0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, fltl3Rhs(p0Src, p0Rhs, p0, p1, p2))
+                            : p0;
+                    long newP1 = p1Op >= 0
+                            ? FusedLongPipeline.flpOp(p1Op, p1, fltl3Rhs(p1Src, p1Rhs, p0, p1, p2))
+                            : p1;
+                    long newP2 = p2Op >= 0
+                            ? FusedLongPipeline.flpOp(p2Op, p2, fltl3Rhs(p2Src, p2Rhs, p0, p1, p2))
+                            : p2;
+                    p0 = newP0;
+                    p1 = newP1;
+                    p2 = newP2;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int — see FusedLongTailLoop: finish from this iteration's state in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, p1, p2, condRhs, p0Rhs, p1Rhs, p2Rhs);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultIdx == 0 ? p0 : resultIdx == 1 ? p1 : p2;
+        }
+
+        private static Object rhs(int src, long lit, Object p0, Object p1, Object p2) {
+            switch (src) {
+                case 1: return p0;
+                case 2: return p1;
+                case 3: return p2;
+                default: return lit;
+            }
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, Object p1, Object p2, long condRhs, long p0Rhs, long p1Rhs, long p2Rhs) {
+            int condCmpOp = config & 0xF;
+            int condOnIdx = (config >> 4) & 0x3;
+            int p0Op      = ((config >> 6) & 0xF) - 1;
+            int p1Op      = ((config >> 10) & 0xF) - 1;
+            int p2Op      = ((config >> 14) & 0xF) - 1;
+            int resultIdx = (config >> 18) & 0x3;
+            int p0Src     = (config >> 20) & 0x3;
+            int p1Src     = (config >> 22) & 0x3;
+            int p2Src     = (config >> 24) & 0x3;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, condOnIdx == 0 ? p0 : condOnIdx == 1 ? p1 : p2, condRhs)) {
+                Object n0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, rhs(p0Src, p0Rhs, p0, p1, p2)) : p0;
+                Object n1 = p1Op >= 0 ? FusedLongPipeline.flpOpBig(p1Op, p1, rhs(p1Src, p1Rhs, p0, p1, p2)) : p1;
+                Object n2 = p2Op >= 0 ? FusedLongPipeline.flpOpBig(p2Op, p2, rhs(p2Src, p2Rhs, p0, p1, p2)) : p2;
+                p0 = n0; p1 = n1; p2 = n2;
+            }
             return resultIdx == 0 ? p0 : resultIdx == 1 ? p1 : p2;
         }
     }
@@ -5381,7 +5889,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class FusedLongTailLoop1P {
 
         @Specialization
-        public static long doLoop(
+        public static Object doLoop(
                 int config,
                 long p0Init,
                 long condRhs, long p0Rhs,
@@ -5396,16 +5904,32 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             long p0 = p0Init;
             int count = 0;
 
-            // Loop while condition is NOT met (condition triggers base case).
-            while (loopProfile.inject(node,
-                    !FusedLongPipeline.flpCmp(condCmpOp, p0, condRhs))) {
-                p0 = p0Op >= 0
-                        ? FusedLongPipeline.flpOp(p0Op, p0, p0Rhs)
-                        : p0;
-                count++;
+            try {
+                while (loopProfile.inject(node,
+                        !FusedLongPipeline.flpCmp(condCmpOp, p0, condRhs))) {
+                    p0 = p0Op >= 0
+                            ? FusedLongPipeline.flpOp(p0Op, p0, p0Rhs)
+                            : p0;
+                    count++;
+                }
+            } catch (ArithmeticException grows) {
+                // The GROWING Int — see FusedLongTailLoop: finish from this iteration's state in BigInteger.
+                CompilerDirectives.transferToInterpreter();
+                return big(config, p0, condRhs, p0Rhs, baseResult);
             }
             LoopNode.reportLoopCount(node, count);
 
+            return resultParam ? p0 : baseResult;
+        }
+
+        @TruffleBoundary
+        static Object big(int config, Object p0, long condRhs, long p0Rhs, long baseResult) {
+            int condCmpOp       = config & 0xF;
+            int p0Op            = ((config >> 4) & 0xF) - 1;
+            boolean resultParam = (config & (1 << 8)) != 0;
+            while (!FusedLongPipeline.flpCmpBig(condCmpOp, p0, condRhs)) {
+                p0 = p0Op >= 0 ? FusedLongPipeline.flpOpBig(p0Op, p0, p0Rhs) : p0;
+            }
             return resultParam ? p0 : baseResult;
         }
     }
@@ -5561,23 +6085,68 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class MakeSeqWithSpread {
         @Specialization
         @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+        @SuppressWarnings("unchecked")
         public static MezzeSeq<Object> doMake(long isSpreadBits, @Variadic Object[] elements) {
-            java.util.ArrayList<Object> result = new java.util.ArrayList<>();
+            // Sized exactly, in one pass, and built straight into its final array (2026-12-22): this was an
+            // un-presized ArrayList filled by boxed get(j), copied out by toArray, then scanned and copied again
+            // into the storage — `[...base, i]` 40 ns against 19 for seq::push (bench/cases/mechsurface k6/k10).
+            // When every part is an Int — a spread over unboxed long storage, or a Long — the result is a long[]
+            // with no boxing at all.
+            int total = 0;
+            boolean allLong = true;
             for (int i = 0; i < elements.length; i++) {
+                Object v = elements[i];
                 if (((isSpreadBits >>> i) & 1L) != 0L) {
-                    Object v = elements[i];
                     if (v instanceof MezzeSeq<?> seq) {
-                        for (int j = 0; j < seq.size(); j++) result.add(seq.get(j));
-                    } else if (v instanceof Object[] arr) {
-                        for (Object elem : arr) result.add(elem);
-                    } else {
-                        result.add(v);
+                        int n = seq.size();
+                        total += n;
+                        if (n > 0 && !(seq.getStorage() instanceof com.mezze.datastructures.seq.LongSeqStorage)) allLong = false;
+                        continue;
                     }
-                } else {
-                    result.add(elements[i]);
+                    if (v instanceof Object[] arr) {
+                        total += arr.length;
+                        allLong = false;
+                        continue;
+                    }
                 }
+                total++;
+                if (!(v instanceof Long)) allLong = false;
             }
-            return MezzeSeq.of(result.toArray());
+            if (allLong) {
+                long[] out = new long[total];
+                int k = 0;
+                for (int i = 0; i < elements.length; i++) {
+                    Object v = elements[i];
+                    if (((isSpreadBits >>> i) & 1L) != 0L && v instanceof MezzeSeq<?> seq) {
+                        int n = seq.size();
+                        if (n > 0) {
+                            com.mezze.datastructures.seq.LongSeqStorage ls = (com.mezze.datastructures.seq.LongSeqStorage) seq.getStorage();
+                            for (int j = 0; j < n; j++) out[k++] = ls.getLong(j);
+                        }
+                    } else {
+                        out[k++] = (Long) v;
+                    }
+                }
+                return (MezzeSeq<Object>) (MezzeSeq<?>) MezzeSeq.ownLongs(out);
+            }
+            Object[] out = new Object[total];
+            int k = 0;
+            for (int i = 0; i < elements.length; i++) {
+                Object v = elements[i];
+                if (((isSpreadBits >>> i) & 1L) != 0L) {
+                    if (v instanceof MezzeSeq<?> seq) {
+                        for (int j = 0, n = seq.size(); j < n; j++) out[k++] = seq.get(j);
+                        continue;
+                    }
+                    if (v instanceof Object[] arr) {
+                        System.arraycopy(arr, 0, out, k, arr.length);
+                        k += arr.length;
+                        continue;
+                    }
+                }
+                out[k++] = v;
+            }
+            return MezzeSeq.ownArray(out);
         }
     }
 
@@ -6350,6 +6919,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         @Specialization(assumptions = "churnedTier",
                         guards = {"cachedHandler != null", "cachedTarget != null",
                                   "resolveHandler(effectHash) == cachedHandler"},
+                        limit = "1",
                         excludeForUncached = true)
         public static Object doCachedShared(Hash effectHash, String opName, Object arg,
                 @Cached("resolveHandler(effectHash)") MezzeRecord cachedHandler,
@@ -6359,6 +6929,38 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached("getChurnedTierAssumption(effectHash)") com.oracle.truffle.api.Assumption churnedTier,
                 @Cached("createInlined(cachedTarget)") DirectCallNode callNode) {
             return invokeHandlerOp(effectHash, opName, arg, cachedCV, callNode);
+        }
+
+        // THE HANDLER'S IMPLEMENTATION, NOT ITS IDENTITY. `doCachedShared` caches one handler
+        // RECORD and compares by reference, but a performer with a config record —
+        // `perform SeededRandom { seed = 42 } in …` once per batch, a handler per request — builds
+        // a NEW record every time it is installed, so that guard failed on every batch, the DSL
+        // ran out of instances (now `limit = "1"`) and every op fell to `doGeneric` and its
+        // boundaried YieldDispatch: 40 ns a random draw against 5.2 with one outer perform
+        // (2026-12-20). Every instance of one performer has the same SHAPE and the same op
+        // CallTarget; only the closure values differ, and those are read from the handler this
+        // call resolved. So one cached instance serves them all, and the op still inlines.
+        @Specialization(assumptions = "churnedTier",
+                        guards = {"handler != null", "handler.getShape() == cachedShape",
+                                  "cachedTarget != null",
+                                  "targetOf(handler, cachedShape, cachedFieldIndex) == cachedTarget"},
+                        limit = "2",
+                        excludeForUncached = true)
+        public static Object doCachedByImpl(Hash effectHash, String opName, Object arg,
+                @Bind("resolveHandler(effectHash)") MezzeRecord handler,
+                @Cached("handler.getShape()") Shape cachedShape,
+                @Cached("resolveFieldIndex(handler, opName)") int cachedFieldIndex,
+                @Cached("resolveCallTarget(handler, cachedFieldIndex)") CallTarget cachedTarget,
+                @Cached("getChurnedTierAssumption(effectHash)") com.oracle.truffle.api.Assumption churnedTier,
+                @Cached("createInlined(cachedTarget)") DirectCallNode callNode) {
+            MezzeFunction fn = (MezzeFunction) handler.getFieldKnownShape(cachedShape, cachedFieldIndex);
+            return invokeHandlerOp(effectHash, opName, arg, fn.getClosureValues(), callNode);
+        }
+
+        static CallTarget targetOf(MezzeRecord handler, Shape shape, int fieldIndex) {
+            if (fieldIndex < 0) return null;
+            Object val = handler.getFieldKnownShape(shape, fieldIndex);
+            return val instanceof MezzeFunction fn ? fn.getCallTarget() : null;
         }
 
         private static Object invokeHandlerOp(Hash effectHash, String opName, Object arg,
@@ -6527,8 +7129,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     "Handler must be a record, got: "
                     + (handler == null ? "null" : handler.getClass().getSimpleName()));
             }
-            Object initFn = rec.getField(
-                com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE);
+            Object initFn = D8ScopeHooks.initializeHook(rec);
             Object scope = null;
             Object prevScope = null;
             if (initFn instanceof MezzeFunction fn) {
@@ -6568,8 +7169,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         public static void doPop(@Bind Node node) {
             var result = com.mezze.interpreter.nodes.continuation.HandlerChainRegistry.popScoped();
             if (result.handler != null) {
-                Object finFn = result.handler.getField(
-                    com.mezze.language.ast.ScopedEffectConstants.FINALIZE_SCOPE);
+                Object finFn = D8ScopeHooks.finalizeHook(result.handler);
                 if (finFn instanceof MezzeFunction fn) {
                     D8ScopeHooks.invokeFinalizeScope(fn, result.scope);
                 }
@@ -6594,8 +7194,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                     "Handler must be a record, got: "
                     + (handler == null ? "null" : handler.getClass().getSimpleName()));
             }
-            Object initFn = rec.getField(
-                com.mezze.language.ast.ScopedEffectConstants.INITIALIZE_SCOPE);
+            Object initFn = D8ScopeHooks.initializeHook(rec);
             Object scope = null;
             Object prevScope = null;
             if (initFn instanceof MezzeFunction fn) {
@@ -6618,8 +7217,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             var result = com.mezze.interpreter.nodes.continuation.HandlerChainRegistry
                 .popHandlerAndExitHandle();
             if (result.scopeFrame != null && result.handler != null) {
-                Object finFn = result.handler.getField(
-                    com.mezze.language.ast.ScopedEffectConstants.FINALIZE_SCOPE);
+                Object finFn = D8ScopeHooks.finalizeHook(result.handler);
                 if (finFn instanceof MezzeFunction fn) {
                     D8ScopeHooks.invokeFinalizeScope(fn, result.scopeFrame.scope);
                 }
@@ -6855,12 +7453,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
     @Operation
     public static final class AutoForceIfSuspended {
-        @TruffleBoundary
+        /**
+         * The type test is OUTSIDE the boundary (2026-12-22): this runs on the result of every handled body, and
+         * the result is almost never a suspension, but the whole method was a {@code @TruffleBoundary} — a third
+         * out-of-line call per handler install beside the push and the pop (JFR, `effectsurface` k5, a handler
+         * installed per iteration: ~12% of samples). Only a real suspension takes the boundary now.
+         */
         @Specialization
         public static Object doForce(Object value) {
             if (!(value instanceof com.mezze.interpreter.values.MezzeSuspend s)) {
                 return value;
             }
+            return forceSuspended(s);
+        }
+
+        @TruffleBoundary
+        private static Object forceSuspended(com.mezze.interpreter.values.MezzeSuspend s) {
+            Object value = s;
             if (s.isPathE()) {
                 // Path E full-body continuation. Only force if the current
                 // thread's live chain can discharge at least one of the
@@ -7752,6 +8361,11 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     @Operation
     @ConstantOperand(type = Hash.class)   // effect hash (unused — Mut is hermetic)
     @ConstantOperand(type = Hash.class)   // original function hash (unused)
+    // THE LOOP CONDITION IS THE STDLIB'S, `if step > 0 then i < end else i > end` (2026-12-22). Every loop
+    // below was `i < end`, so `for_range` with a NEGATIVE step ran zero iterations (10..0 step -2 summed 0, not 30)
+    // or, from below its end, never stopped (0..10 step -2). Found by calling each unmeasured Mut helper; a copy of
+    // the stdlib body under another name worked, because only the stdlib's own `for_range` reaches this operation
+    // (KnownMutOps, by name). MutForRangeStepTest.
     public static final class CompiledForRange {
 
         @Specialization(guards = {"bodyTargetMatches(bodyFn, cachedBodyTarget)",
@@ -7765,7 +8379,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Cached("createForceInlined(resolved)") DirectCallNode callNode,
                 @Bind("$node") Node node) {
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(i);
                 count++;
             }
@@ -7785,7 +8399,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 @Bind("$node") Node node) {
             Object c0 = ((MezzeFunction) bodyFn).getClosureValues()[0];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, i);
                 count++;
             }
@@ -7806,7 +8420,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
             Object c0 = cv[0], c1 = cv[1];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, c1, i);
                 count++;
             }
@@ -7827,7 +8441,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] cv = ((MezzeFunction) bodyFn).getClosureValues();
             Object c0 = cv[0], c1 = cv[1], c2 = cv[2];
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 callNode.call(c0, c1, c2, i);
                 count++;
             }
@@ -7848,7 +8462,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             Object[] args = new Object[closureLen + 1];
             System.arraycopy(cv, 0, args, 0, closureLen);
             long count = 0;
-            for (long i = start; i < end; i += step) {
+            for (long i = start; step > 0 ? i < end : i > end; i += step) {
                 args[closureLen] = i;
                 callNode.call(args);
                 count++;
@@ -7872,7 +8486,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 com.oracle.truffle.api.nodes.IndirectCallNode callNode =
                     com.oracle.truffle.api.nodes.IndirectCallNode.getUncached();
                 CallTarget ct = fn.getCallTarget();
-                for (long i = start; i < end; i += step) {
+                for (long i = start; step > 0 ? i < end : i > end; i += step) {
                     args[closureLen] = i;
                     callNode.call(ct, args);
                 }
@@ -8248,7 +8862,8 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
     public static final class IterSumDynamic {
 
         @Specialization(guards = "iterFoldDescClass(iter) == cachedDescClass",
-                        limit = "3", excludeForUncached = true)
+                        limit = "3", excludeForUncached = true,
+                        rewriteOn = ArithmeticException.class)   // the growing Int: a total past 64 bits -> doUncached
         public static long doCached(
                 com.mezze.datastructures.iter.MezzeIter iter,
                 @Cached("iterFoldDescClass(iter)") Class<?> cachedDescClass,
@@ -8265,7 +8880,7 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
                 int count = 0;
                 boolean asc = step > 0;
                 while (asc ? i < end : i > end) {
-                    acc += i;
+                    acc = Math.addExact(acc, i);
                     i += step;
                     count++;
                 }
@@ -8273,23 +8888,23 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
             } else if (desc instanceof com.mezze.datastructures.iter.SeqIterNode seqNode) {
                 int n = seqNode.size();
                 for (int idx = 0; idx < n; idx++) {
-                    acc += (Long) seqNode.get(idx);
+                    acc = Math.addExact(acc, exactLong(seqNode.get(idx)));
                 }
                 LoopNode.reportLoopCount(node, n);
             } else if (desc instanceof com.mezze.datastructures.iter.ListIterNode listNode) {
                 Object[] arr = iterSumListToArray(listNode);
                 for (int idx = 0; idx < arr.length; idx++) {
-                    acc += (Long) arr[idx];
+                    acc = Math.addExact(acc, exactLong(arr[idx]));
                 }
                 LoopNode.reportLoopCount(node, arr.length);
             } else if (desc instanceof com.mezze.datastructures.iter.OnceIterNode once) {
-                acc = (Long) once.value;
+                acc = exactLong(once.value);
             } else if (desc instanceof com.mezze.datastructures.iter.EmptyIterNode) {
                 // stays 0
             } else {
                 Object[] elements = com.mezze.interpreter.nodes.builtin.collections.IterNatives.collectToArray(iter);
                 for (int idx = 0; idx < elements.length; idx++) {
-                    acc += (Long) elements[idx];
+                    acc = Math.addExact(acc, exactLong(elements[idx]));
                 }
                 LoopNode.reportLoopCount(node, elements.length);
             }
@@ -8299,8 +8914,14 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
         @Specialization(replaces = "doCached")
         @TruffleBoundary
-        public static long doUncached(com.mezze.datastructures.iter.MezzeIter iter) {
+        public static Object doUncached(com.mezze.datastructures.iter.MezzeIter iter) {
             return com.mezze.interpreter.nodes.builtin.collections.IterNatives.sum(iter);
+        }
+
+        /** An element that already GREW is not a long: leave the long loop for the exact one. */
+        static long exactLong(Object x) {
+            if (x instanceof Long l) return l;
+            throw new ArithmeticException("a grown Int element");
         }
 
         static Class<?> iterFoldDescClass(com.mezze.datastructures.iter.MezzeIter iter) {

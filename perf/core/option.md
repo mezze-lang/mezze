@@ -4,27 +4,49 @@
 
 # option
 
-`std::option` · 16 operations · 2 with a bench row · 0 with a number
+`std::option` · 16 operations · 16 with a bench row · 16 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `filter` | **UNMEASURED** | | | | |
-| `flat_map` | **UNMEASURED** | | | | |
-| `flatten` | **UNMEASURED** | | | | |
-| `fold` | **UNMEASURED** | | | | |
-| `get_or` | — | | | | called in bytesurface, parallelops, no number |
-| `if_none` | **UNMEASURED** | | | | |
-| `if_some` | **UNMEASURED** | | | | |
-| `is_none` | **UNMEASURED** | | | | |
-| `is_some` | — | | | | called in listops, mapops, seqops, sorted_mapops, no number |
-| `map` | **UNMEASURED** | | | | |
-| `map2` | **UNMEASURED** | | | | |
-| `or_else` | **UNMEASURED** | | | | |
-| `to_list` | **UNMEASURED** | | | | |
-| `to_result` | **UNMEASURED** | | | | |
-| `zip` | **UNMEASURED** | | | | |
-| `zip_with` | **UNMEASURED** | | | | |
+| `filter` | 3 834 | 20000 | 0 | — | optionops:1 |
+| `flat_map` | 5 991 | 20000 | 0 | — | optionops2:1 |
+| `flatten` | 6 436 | 20000 | 0 | — | optionops:2 |
+| `fold` | 2 315 | 20000 | 0 | — | optionops2:2 |
+| `get_or` | 2 522 | 20000 | 0 | — | optionops:3 |
+| `if_none` | 2 434 | 20000 | 0 | — | optionops2:3 |
+| `if_some` | 2 226 | 20000 | 0 | — | optionops2:4 |
+| `is_none` | 3 128 | 20000 | 0 | — | optionops:4 |
+| `is_some` | 3 152 | 20000 | 0 | — | optionops:5 |
+| `map` | 4 936 | 20000 | 0 | — | optionops:6 |
+| `map2` | 6 647 | 20000 | 0 | — | optionops:7 |
+| `or_else` | 4 766 | 20000 | 0 | — | optionops:8 |
+| `to_list` | 5 370 | 20000 | 0 | — | optionops:9 |
+| `to_result` | 4 040 | 20000 | 0 | — | optionops:10 |
+| `zip` | 8 764 | 20000 | 0 | — | optionops:11 |
+| `zip_with` | 6 109 | 20000 | 0 | — | optionops:12 |
 
-## Unmeasured (14 of 16)
+## Unmeasured (0 of 16)
 
-`filter`, `flat_map`, `flatten`, `fold`, `if_none`, `if_some`, `is_none`, `map`, `map2`, `or_else`, `to_list`, `to_result`, `zip`, `zip_with`
+none
+
+## Rows that bind to no declared op (13)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `option::filter_200` | 3 385 | optionops:1 |
+| `option::flatten_200` | 6 199 | optionops:2 |
+| `option::get_or_200` | 1 938 | optionops:3 |
+| `option::is_none_200` | 2 793 | optionops:4 |
+| `option::is_some_200` | 2 821 | optionops:5 |
+| `option::map2_200` | 5 924 | optionops:7 |
+| `option::map_200` | 4 206 | optionops:6 |
+| `option::or_else_200` | 4 450 | optionops:8 |
+| `option::to_list_200` | 4 034 | optionops:9 |
+| `option::to_result_200` | 3 580 | optionops:10 |
+| `option::walk_floor_fold` | 57 | optionops:0 |
+| `option::zip_200` | 8 761 | optionops:11 |
+| `option::zip_with_200` | 5 997 | optionops:12 |

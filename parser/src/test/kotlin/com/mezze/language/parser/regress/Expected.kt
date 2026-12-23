@@ -9,9 +9,9 @@ object Expected {
         Case("A", "parse", "let x = if 1 then") to
             "ERR Expected an expression, but got end of file @17 1:18 P0101_EXPECTED_TOKEN []",
         Case("A", "parse", "let x = 99999999999999999999") to
-            "ERR Integer literal '99999999999999999999' is out of range for a 64-bit integer (max 9223372036854775807). @8 1:9 P0125_INTEGER_LITERAL_OUT_OF_RANGE []",
+            "OK ParsedIntLit@t.mz:1:9-1:28",   // the growing Int (2026-12-21): was P0125
         Case("A", "parse", "let x = 99999999999999999999n") to
-            "ERR Natural-number literal '99999999999999999999n' is out of range for a 64-bit integer (max 9223372036854775807). @8 1:9 P0125_INTEGER_LITERAL_OUT_OF_RANGE []",
+            "OK ParsedNatLit@t.mz:1:9-1:28",   // the growing Int (2026-12-21): was P0125
         Case("A", "parse", "let x = `") to
             "ERR a quote is a backtick followed by parentheses: `( \u2026 ) @9 1:10 P0136_MALFORMED_QUOTE []",
         Case("A", "parse", "let x = `a") to

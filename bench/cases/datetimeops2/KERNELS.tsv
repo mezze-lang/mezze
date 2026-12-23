@@ -1,0 +1,7 @@
+1	compose	{ dt: DateTime, z: Zone } -> Result Instant Str
+2	decompose	{ i: Instant, z: Zone } -> DateTime
+3	test_clock_advance	{ c: TestClock, d: Duration } -> {}
+4	test_clock_at	{ i: Instant } -> TestClock
+5	test_clock_monotonic	{ c: TestClock } -> Duration
+6	test_clock_now	{ c: TestClock } -> Instant
+7	test_clock_set	{ c: TestClock, i: Instant } -> {}

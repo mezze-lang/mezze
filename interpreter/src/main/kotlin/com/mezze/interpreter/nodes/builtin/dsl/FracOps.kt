@@ -41,11 +41,11 @@ object FracOps {
     // ==================== Frac -> scalar (TOTAL, so pure) ====================
     private val NUMERATOR = NativeOp("__native_frac_numerator",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
-    ) { a -> FracNatives.numerator(frac(a, 0, "n")) }
+    ) { a -> FracNatives.num(frac(a, 0, "n")) }
 
     private val DENOMINATOR = NativeOp("__native_frac_denominator",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG, pure = true,
-    ) { a -> FracNatives.denominator(frac(a, 0, "n")) }
+    ) { a -> FracNatives.den(frac(a, 0, "n")) }
 
     private val LESS_THAN = NativeOp("__native_frac_less_than",
         listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)),
@@ -93,13 +93,52 @@ object FracOps {
 
     private val FROM_INT = NativeOp("__native_int_to_frac",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> FracNatives.fromInt(a.long(0)) }
+    ) { a -> FracNatives.fromInt(a.obj(0)) }
 
     private val FROM_NAT = NativeOp("__native_nat_to_frac",
         listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> FracNatives.fromNat(a.long(0)) }
+    ) { a -> FracNatives.fromInt(a.obj(0)) }
 
     private val FROM_FLOAT = NativeOp("__native_float_to_frac",
         listOf(Param("f", SlotKind.DOUBLE)), SlotKind.OBJECT,
     ) { a -> FracNatives.fromFloat(a.double(0)) }
+
+    // ==================== Scalar ABI for the three that were record-only ====================
+    // `make` THROWS (zero denominator), so it is not pure; equals / greater_than are total.
+    private val MAKE = NativeOp("__native_make_frac",
+        listOf(Param("numerator", SlotKind.LONG), Param("denominator", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> FracNatives.make(a.obj(0), a.obj(1)) }
+
+    private val EQUALS = NativeOp("__native_frac_equals",
+        listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { a -> FracNatives.equals(frac(a, 0, "l"), frac(a, 1, "r")) }
+
+    private val GREATER_THAN = NativeOp("__native_frac_greater_than",
+        listOf(Param("l", SlotKind.OBJECT), Param("r", SlotKind.OBJECT)), SlotKind.BOOLEAN, pure = true,
+    ) { a -> FracNatives.greaterThan(frac(a, 0, "l"), frac(a, 1, "r")) }
+
+    // ==================== Typed handlers (no Object[] / PositionalArgs per call) ====================
+    // By METHOD REFERENCE to the boundaried entry points in FracNatives (see TypedNativeHandlers.OL
+    // for why never through a Kotlin function type). MEZZE_NO_TYPED_FRAC=1 at run time = the A side.
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_FRAC") == null) {
+        TypedNativeHandlers.registerGrowLLO("__native_make_frac", FracNatives::makeT, FracNatives::makeBig)
+        TypedNativeHandlers.registerGrowLO("__native_int_to_frac", FracNatives::fromIntT, FracNatives::fromIntBig)
+        TypedNativeHandlers.registerGrowLO("__native_nat_to_frac", FracNatives::fromNatT, FracNatives::fromIntBig)
+        TypedNativeHandlers.registerGrowOL("__native_frac_numerator", FracNatives::numeratorT, FracNatives::numBig)
+        TypedNativeHandlers.registerGrowOL("__native_frac_denominator", FracNatives::denominatorT, FracNatives::denBig)
+        TypedNativeHandlers.registerOOO("__native_frac_add", FracNatives::addT)
+        TypedNativeHandlers.registerOOO("__native_frac_subtract", FracNatives::subtractT)
+        TypedNativeHandlers.registerOOO("__native_frac_multiply", FracNatives::multiplyT)
+        TypedNativeHandlers.registerOOO("__native_frac_divide", FracNatives::divideT)
+        TypedNativeHandlers.registerOO("__native_negate_frac", FracNatives::negateT)
+        TypedNativeHandlers.registerOO("__native_abs_frac", FracNatives::absT)
+        TypedNativeHandlers.registerOO("__native_reduce_frac", FracNatives::reduceT)
+        TypedNativeHandlers.registerOO("__native_frac_to_str", FracNatives::toStrT)
+        TypedNativeHandlers.registerOOB("__native_frac_equals", FracNatives::equalsT)
+        TypedNativeHandlers.registerOOB("__native_frac_less_than", FracNatives::lessThanT)
+        TypedNativeHandlers.registerOOB("__native_frac_greater_than", FracNatives::greaterThanT)
+        TypedNativeHandlers.registerOD("__native_frac_to_float", FracNatives::toFloatT)
+      }
+    }
 }

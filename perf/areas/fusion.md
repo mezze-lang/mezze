@@ -348,6 +348,13 @@ map-if 888 → 685, cond sum 965 → 926. (Narrowing first also accepted an inde
 `data` field of `LongSeqStorage`, `data[offset + index]`), and how `%` is emitted in a
 tree. The count-with-`if` predicate is still called per element.
 
+*Priced 2026-12-22 and NOT the cost:* reading the storage directly (the guard already proved
+long storage) instead of through `MezzeSeq.getLong`'s second type test — `collfold` k10 / k25 /
+k18 / k23 / k2, two runs each, A/B within noise in both directions (k10 636/639, 633/638; the
+range control k24 moved as much). The compiler already folds the second test. And the gap to
+Java is smaller than "range vs seq" says: Java's 411 includes the load the range kernel never
+does, so the read's real overhead is ~150 ps of the 233.
+
 **Two mechanisms priced and NOT built (2026-12-18):**
 
 - *"Inline the predicate instead of calling it."* The count with an `if` in its
@@ -438,4 +445,53 @@ be rewritten, takes the generic path, reaches the long pipeline and vectorises:
 it was compared with was fused with the RANGE through its `let` and computed its elements
 without touching memory. The real comparand is a sum over a `long[]` that is not in cache.
 What changed: `seq::sum` reads a slice in place instead of copying it first (`SeqSumTest`).
-Found on the way: `seq::sum` wraps on overflow where `+` traps — known-bugs B-22, open.
+Found on the way: `seq::sum` wraps on overflow where `+` traps — known-bugs B-22, superseded 2026-12-21 by the growing Int (every sum is exact; the SIMD kernels run only when `FlpSimd.provablyExact`, and a range sum is closed form).
+
+**`seq::ends_with` joins the zipped scan (2026-12-20).** The suffix is compared against
+`drop(xs, size xs - size suffix)` — an O(1) view that the fused loop reads in place — zipped,
+under an `all` sink, after the same size guard: 21 509 -> 1 412 ps an element at 20 000
+(`seqops` k23). A built probe checks the route and six answers (tail, off by one, longer,
+empty, itself, first-of-tail differs); `SeqPairScanTest` checks the values on the native path.
+
+## A seq filter or map whose result is KEPT was never a chain (2026-12-22)
+
+The walk finds a chain only by starting from a sink. `let lo = seq::filter { xs = rest, p = { x } -> x < pivot }`,
+bound and recursed on, has none, so it ran the record-ABI native filter: a non-inlined indirect call of the
+predicate per element behind a boundary. Found by a `MEZZE_LOG_SCALAR_NATIVE` census of the realistic cases —
+`qsort_pure` made ~1M `rec:__native_seq_filter` calls. `bench/cases/filtercap`, ps/elem:
+
+| kernel | before | after |
+|---|---|---|
+| k1 filter ending in `seq::size` (already a count) | 750 | 711 |
+| k4 kept, predicate captures nothing | 6 558 | 1 084 |
+| k5 kept, predicate captures (qsort's shape) | 9 815 | 807 |
+| k7 kept `seq::map` | 6 394 | 741 |
+| k6 the same spelled `iter::to_seq(iter::filter(iter::from_seq xs))` | 10 911 | 11 462 — then **836** (next section) |
+
+`qsort_pure` 49.8 -> **17 ms** (best of 2-3). Capturing was never the cause (k4 ~ k5).
+
+`ChainCanonicalizer.materializeBareStages`: a second pass after the walk, top-down, so a stage a sink already
+absorbed is gone and what is left is exactly the stages nothing consumes; a SEQ filter/map (native, or the stdlib
+wrapper whose body is that native) becomes `FusedChainIR(source, stages, ToSeq)` with the call as its fallback.
+`MEZZE_NO_BARE_STAGE_FUSE=1` turns it off. `BareSeqStageFusionTest`.
+
+Building the test for an effectful predicate found an older ORDERING bug in `ChainLetInliner` (fixed in the
+commit before this one): it moved a single-use strict stage with an effectful callback past the use expression's
+earlier effects. Its comment relied on `ChainCanonicalizer.isEffectSafe`, which is a stub returning true.
+
+## `iter::from_seq` of an opaque seq is a seq source — when there is a stage (2026-12-22)
+
+`peelSource` classified the inner of `from_seq` with `classifyTerminalSource`, which returns Opaque for anything
+that is not a range or a seq native — a parameter, a local — and every ITER sink rejects an Opaque source. But
+`from_seq` takes `['a]` and its native accepts only a MezzeSeq, so the source is a RawSeq whatever it is.
+filtercap k6 (`iter::to_seq(iter::filter(iter::from_seq xs))`) **11 462 -> 836 ps/elem**, size unchanged.
+
+ONLY WITH A STAGE, like the list and set promotions: without the guard, a bare `iter::count(iter::from_seq base)`
+(iterops k14) went 285-357 -> 688-784 — the native counts faster than a fused generic walk with nothing to fuse.
+With it, k14 is A's level again (356-446 / 318-438).
+
+A MEASUREMENT NOTE: at iterops' default `reps=50` the first A/B showed k5 drop 7 662 -> 1 753, k22 take
+6 302 -> 1 235 and k13/k16/k19 swings of 40-200% in BOTH directions — k19 does not even use `from_seq`. At
+reps=500, three runs each, every one of them is flat. Those kernels build the iter OUTSIDE the timed function, so
+this change cannot reach them. Do not read iterops at reps=50.
+

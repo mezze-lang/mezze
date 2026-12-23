@@ -42,9 +42,16 @@ import com.mezze.language.typedast.Hash
  *    statements in between.
  *  - **`iter` stages are LAZY.** `iter::map` builds a descriptor and runs
  *    nothing; the work happens at the sink, which is where the value is going.
- *  - **The callbacks are checked elsewhere.** `ChainCanonicalizer.isEffectSafe`
- *    refuses to fuse a chain whose lambda performs, so an effectful stage never
- *    reaches the fused path regardless of what this pass does.
+ *  - **A STRICT stage with a callback that may perform is NOT moved** (2026-12-22).
+ *    This bullet used to say the callbacks "are checked elsewhere" by
+ *    `ChainCanonicalizer.isEffectSafe` — a stub that returns true. A `seq` stage
+ *    runs its callback where it is BUILT, so moving it moves the callback's
+ *    effects, and the rule below about statements in between does not see the
+ *    use expression's OWN earlier effects: `let ys = seq::map { xs, f = { x } ->
+ *    do incr {..}; x }` then `read_int {..} * 100 + seq::size { xs = ys }` read
+ *    the counter BEFORE the map ran (3, not 303). An `iter` stage is lazy and
+ *    stays movable; a strict one moves only when every callback's function is
+ *    known and cannot suspend (`FunctionIR.maySuspend`).
  *  - **And it may not move past anything that is not itself inert**, the same
  *    rule and for the same reason as [LetCopyPropagation]: substitution reorders
  *    this value after every statement between the binding and its use.
@@ -160,6 +167,27 @@ object ChainLetInliner {
      * can only convert a refusal into a fusion.
      */
     private fun isMovableChainExpr(node: NodeIR, fns: Map<Hash, FunctionIR>): Boolean =
+        isChainShaped(node, fns) && (stageOwner(node, fns) == CollectionKind.ITER || callbacksCannotSuspend(node, fns))
+
+    /** The collection the stage belongs to — read off the native, or off the native a wrapper forwards to. */
+    private fun stageOwner(node: NodeIR, fns: Map<Hash, FunctionIR>): CollectionKind? {
+        var cur: NodeIR? = node
+        var hops = 0
+        while (cur is CallDirectIR && hops++ <= 2) cur = fns[cur.targetHash]?.body
+        return (cur as? CallNativeIR)?.ownerKind
+    }
+
+    /** Every lambda passed to the stage is a known function that cannot suspend. */
+    private fun callbacksCannotSuspend(node: NodeIR, fns: Map<Hash, FunctionIR>): Boolean {
+        val args: List<NodeIR> = when (node) {
+            is CallNativeIR -> (node.arg as? MakeRecordIR)?.fields?.map { it.value } ?: listOf(node.arg)
+            is CallDirectIR -> node.args
+            else -> return false
+        }
+        return args.all { a -> a !is MakeLambdaIR || fns[a.functionHash]?.maySuspend == false }
+    }
+
+    private fun isChainShaped(node: NodeIR, fns: Map<Hash, FunctionIR>): Boolean =
         when (node) {
             is CallNativeIR ->
                 node.isElementOpIn(MOVABLE_OPS)

@@ -4,17 +4,17 @@
 
 # os
 
-`std::effects::os` · 3 operations · 0 with a bench row · 0 with a number
+`std::effects::os` · 3 operations · 3 with a bench row · 3 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `arch` | **UNMEASURED** | | | | |
-| `name` | **UNMEASURED** | | | | |
-| `version` | **UNMEASURED** | | | | |
+| `arch` | 9 630 | 20000 | 0 | — | osops:1 |
+| `name` | 10 433 | 20000 | 0 | — | osops:2 |
+| `version` | 9 264 | 20000 | 0 | — | osops:3 |
 
-## Unmeasured (3 of 3)
+## Unmeasured (0 of 3)
 
-`arch`, `name`, `version`
+none
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `os::set`) are NOT counted here — the scan looks for

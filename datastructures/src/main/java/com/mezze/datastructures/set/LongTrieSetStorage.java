@@ -99,8 +99,9 @@ public final class LongTrieSetStorage implements SetStorage {
 
     private static long sum(Node n) {
         long total = 0;
-        for (long e : n.elems) total += e;
-        for (Node child : n.nodes) total += sum(child);
+        // EXACT (the growing Int): overflow throws ArithmeticException, the caller sums again in Int form.
+        for (long e : n.elems) total = Math.addExact(total, e);
+        for (Node child : n.nodes) total = Math.addExact(total, sum(child));
         return total;
     }
 

@@ -1,0 +1,12 @@
+[package]
+name = "queryops"
+version = "0.1.0"
+
+[[app]]
+name = "queryops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

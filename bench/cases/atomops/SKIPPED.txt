@@ -1,0 +1,3 @@
+add_watch	callback parameter type Str, 'a, 'a
+add_watch_validated	callback parameter type Str, 'a, 'a
+get_and_swap	result { old: 'a, new: 'a }

@@ -1,0 +1,4 @@
+flat_map	callback {val} -> Result 'b 'e
+if_err	callback {error} -> {}
+if_ok	callback {val} -> {}
+or_else	callback {error} -> Result 'a 'f

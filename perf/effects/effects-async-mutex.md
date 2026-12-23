@@ -4,21 +4,34 @@
 
 # mutex
 
-`std::effects::async::mutex` · 7 operations · 0 with a bench row · 0 with a number
+`std::effects::async::mutex` · 7 operations · 5 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `is_held_by_current_thread` | **UNMEASURED** | | | | |
-| `lock` | **UNMEASURED** | | | | |
+| `is_held_by_current_thread` | 8 553 | 20000 | 0 | — | mutexops:1 |
+| `lock` | 14 859 | 20000 | 0 | — | mutexops:2 |
 | `lock_async` | **UNMEASURED** | | | | |
-| `mutex` | **UNMEASURED** | | | | |
-| `try_lock` | **UNMEASURED** | | | | |
+| `mutex` | 10 747 | 20000 | 0 | — | mutexops:3 |
+| `try_lock` | 10 504 | 20000 | 0 | — | mutexops:4 |
 | `unlock` | **UNMEASURED** | | | | |
-| `with_lock` | **UNMEASURED** | | | | |
+| `with_lock` | 25 050 | 20000 | 1 | — | mutexops:5 |
 
-## Unmeasured (7 of 7)
+## Unmeasured (2 of 7)
 
-`is_held_by_current_thread`, `lock`, `lock_async`, `mutex`, `try_lock`, `unlock`, `with_lock`
+`lock_async`, `unlock`
+
+## Rows that bind to no declared op (4)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `mutex::is_held_by_current_thread_typed` | 2 694 | mutexops:1 |
+| `mutex::lock_typed` | 5 780 | mutexops:2 |
+| `mutex::mutex_typed` | 8 478 | mutexops:3 |
+| `mutex::try_lock_typed` | 3 621 | mutexops:4 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `mutex::set`) are NOT counted here — the scan looks for

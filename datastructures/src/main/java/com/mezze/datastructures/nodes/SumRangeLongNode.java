@@ -1,19 +1,16 @@
 package com.mezze.datastructures.nodes;
 
+import com.mezze.datastructures.util.ExactLong;
 import com.oracle.truffle.api.bytecode.OperationProxy;
-import com.oracle.truffle.api.dsl.Bind;
-import com.oracle.truffle.api.dsl.Cached;
 import com.oracle.truffle.api.dsl.GenerateUncached;
 import com.oracle.truffle.api.dsl.Specialization;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.nodes.NodeInfo;
-import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 
 /**
- * Sum {@code start + (start+1) + … + (end-1) + init} via a scalar counted
- * loop over primitive longs — no seq materialization, no BDSL slot
- * traffic, no per-iter dispatch. Mirrors {@link SeqSumLongScalarNode}'s
- * shape for the range-fused fold-add case.
+ * Sum {@code start + (start+1) + … + (end-1) + init} in closed form — no seq
+ * materialization, no loop. Mirrors {@link SeqSumLongScalarNode}'s shape for the
+ * range-fused fold-add case.
  *
  * This is the ADD-op specialization of the range-fused fold. Emitted by
  * {@code BytecodeCompiler.tryEmitFusedFold}'s range branch when the
@@ -25,20 +22,25 @@ import com.oracle.truffle.api.profiles.InlinedLoopConditionProfile;
 @GenerateUncached
 public abstract class SumRangeLongNode extends Node {
 
-    public abstract long execute(long start, long end, long init);
+    public abstract Object execute(long start, long end, Object init);
 
-    @Specialization
-    public static long doSum(
-            long start, long end, long init,
-            @Bind Node node,
-            @Cached InlinedLoopConditionProfile loopProfile) {
-        long acc = init;
-        long n = end - start;
-        if (n < 0) n = 0;
-        loopProfile.profileCounted(node, n);
-        for (long i = start; loopProfile.inject(node, i < end); i++) {
-            acc += i;
-        }
-        return acc;
+    /**
+     * CLOSED FORM, exact: {@code init + n * (start + end - 1) / 2}. It was a counted loop (66 ps an element)
+     * that WRAPPED past 64 bits; for the growing Int (2026-12-21) any overflow throws and the site moves to
+     * {@link #doGrow}. One of {@code n} and {@code start + end - 1} is even, so halving first is exact.
+     */
+    @Specialization(rewriteOn = ArithmeticException.class)
+    public static long doSum(long start, long end, long init) {
+        if (end <= start) return init;
+        long n = Math.subtractExact(end, start);
+        long t = Math.subtractExact(Math.addExact(start, end), 1);
+        long s = (n & 1) == 0 ? Math.multiplyExact(n >> 1, t) : Math.multiplyExact(n, t >> 1);
+        return Math.addExact(init, s);
+    }
+
+    /** Past 64 bits, or an {@code init} that already grew. */
+    @Specialization(replaces = "doSum")
+    public static Object doGrow(long start, long end, Object init) {
+        return ExactLong.sumRange(start, end, init);
     }
 }

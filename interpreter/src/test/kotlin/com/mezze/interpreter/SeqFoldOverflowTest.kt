@@ -34,26 +34,23 @@ import org.junit.jupiter.api.Test
  */
 class SeqFoldOverflowTest {
 
+    /**
+     * The GROWING Int (2026-12-21): the accumulator leaves Long range and GROWS — it used to fail as an
+     * overflow (S-6), and before that widened to a Double that blew up in a `(Long)` cast. The exact value,
+     * digit for digit: a wrapping fused path would return a different number, a widening one a Double.
+     */
     @Test
-    fun `a fold body that overflows fails as an overflow, not as a cast`() {
+    fun `a fold body past 64 bits grows to the exact value, not a wrap or a cast`() {
         // n=5M with `x * x - x / 2` guarantees the accumulator leaves Long range.
         val source = """
             use std::collections::seq
             let xs = seq::range { start = 0, end = 5000000 }
             seq::fold { xs = xs, init = 0, f = { acc, x } -> acc + x * x - x / 2 }
         """.trimIndent()
-
-        val e = runCatching { MezzeTestHelper.run(source) }.exceptionOrNull()
-        val message = e?.message ?: ""
-        assertTrue(
-            "overflowed Int" in message,
-            "expected an arithmetic-overflow guest error, got: $message",
-        )
-        // The point of the guest-error channel: NOT a host failure leaking through.
-        assertTrue(
-            "ClassCastException" !in message,
-            "the Double-widening path is back — this is the S-6 regression: $message",
-        )
+        val r = runCatching { MezzeTestHelper.run(source) }
+        assertTrue(r.isSuccess, "expected the exact value, got a failure: ${r.exceptionOrNull()?.message}")
+        assertTrue(r.getOrNull() !is Double, "the Double-widening path is back — S-6: ${r.getOrNull()}")
+        assertEquals("41666647916670000000", r.getOrNull().toString())
     }
 
     @Test

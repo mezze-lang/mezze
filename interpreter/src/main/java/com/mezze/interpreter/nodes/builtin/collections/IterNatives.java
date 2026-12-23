@@ -132,9 +132,9 @@ public final class IterNatives {
     }
 
     @TruffleBoundary
-    public static long sum(MezzeIter it) {
-        long[] acc = {0L};
-        walkElements(it.getDescriptor(), x -> { acc[0] += (Long) x; return true; },
+    public static Object sum(MezzeIter it) {
+        Object[] acc = {0L};   // exact: the growing Int
+        walkElements(it.getDescriptor(), x -> { acc[0] = com.mezze.datastructures.util.ExactLong.add(acc[0], x); return true; },
                      IndirectCallNode.getUncached());
         return acc[0];
     }

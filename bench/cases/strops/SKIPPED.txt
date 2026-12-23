@@ -1,0 +1,2 @@
+pad_left	argument c: Char
+pad_right	argument c: Char

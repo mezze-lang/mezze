@@ -17,79 +17,79 @@ was reverted.
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | [seq](datastructures/collections-seq.md) | 124 | 123 | 122 | 99% |
-| [list](datastructures/collections-list.md) | 104 | 98 | 85 | 94% |
-| [deque](datastructures/collections-deque.md) | 73 | 11 | 8 | 15% |
-| [map](datastructures/collections-map.md) | 53 | 50 | 43 | 94% |
-| [set](datastructures/collections-set.md) | 52 | 18 | 16 | 35% |
-| [sorted_set](datastructures/collections-sorted_set.md) | 46 | 10 | 7 | 22% |
-| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 37 | 25 | 97% |
-| [str](datastructures/str.md) | 32 | 10 | 6 | 31% |
-| [iter](datastructures/collections-iter.md) | 31 | 16 | 14 | 52% |
-| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 3 | 4 | 10% |
-| [bytes](datastructures/collections-bytes.md) | 26 | 16 | 13 | 62% |
-| [char](datastructures/char.md) | 14 | 3 | 1 | 21% |
+| [list](datastructures/collections-list.md) | 104 | 102 | 89 | 98% |
+| [deque](datastructures/collections-deque.md) | 73 | 72 | 59 | 99% |
+| [map](datastructures/collections-map.md) | 53 | 51 | 46 | 96% |
+| [set](datastructures/collections-set.md) | 52 | 51 | 43 | 98% |
+| [sorted_set](datastructures/collections-sorted_set.md) | 46 | 46 | 35 | 100% |
+| [sorted_map](datastructures/collections-sorted_map.md) | 38 | 38 | 28 | 100% |
+| [str](datastructures/str.md) | 32 | 31 | 18 | 97% |
+| [iter](datastructures/collections-iter.md) | 31 | 29 | 22 | 94% |
+| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 28 | 18 | 97% |
+| [bytes](datastructures/collections-bytes.md) | 26 | 25 | 19 | 96% |
+| [char](datastructures/char.md) | 14 | 14 | 14 | 100% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **403** | **351** | **64%** |
+| **subtotal** | **631** | **618** | **520** | **98%** |
 
 ## Core types
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [datetime](core/datetime.md) | 66 | 18 | 13 | 27% |
-| [option](core/option.md) | 16 | 2 | 0 | 12% |
-| [result](core/result.md) | 16 | 1 | 0 | 6% |
-| **subtotal** | **98** | **21** | **13** | **21%** |
+| [datetime](core/datetime.md) | 66 | 66 | 59 | 100% |
+| [option](core/option.md) | 16 | 16 | 16 | 100% |
+| [result](core/result.md) | 16 | 15 | 15 | 94% |
+| **subtotal** | **98** | **97** | **90** | **99%** |
 
 ## Numbers and math
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [int](numbers/int.md) | 19 | 3 | 2 | 16% |
-| [core](numbers/math-core.md) | 19 | 0 | 0 | 0% |
-| [frac](numbers/frac.md) | 18 | 3 | 2 | 17% |
-| [trig](numbers/math-trig.md) | 14 | 0 | 0 | 0% |
-| [float](numbers/float.md) | 13 | 2 | 0 | 15% |
-| [nat](numbers/nat.md) | 12 | 1 | 1 | 8% |
-| [bool](numbers/bool.md) | 7 | 0 | 0 | 0% |
-| **subtotal** | **102** | **9** | **5** | **9%** |
+| [int](numbers/int.md) | 19 | 18 | 17 | 95% |
+| [core](numbers/math-core.md) | 19 | 17 | 15 | 89% |
+| [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
+| [trig](numbers/math-trig.md) | 14 | 12 | 12 | 86% |
+| [float](numbers/float.md) | 13 | 12 | 12 | 92% |
+| [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
+| [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
+| **subtotal** | **102** | **95** | **92** | **93%** |
 
 ## Effects
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [mutation](effects/effects-mutation.md) | 123 | 0 | 6 | 0% |
-| [http](effects/effects-http.md) | 115 | 0 | 0 | 0% |
-| [async](effects/effects-async.md) | 78 | 0 | 0 | 0% |
-| [stm](effects/effects-stm.md) | 34 | 0 | 0 | 0% |
-| [filesystem](effects/effects-filesystem.md) | 19 | 0 | 0 | 0% |
+| [mutation](effects/effects-mutation.md) | 123 | 117 | 93 | 95% |
+| [http](effects/effects-http.md) | 115 | 47 | 46 | 41% |
+| [async](effects/effects-async.md) | 78 | 32 | 12 | 41% |
+| [stm](effects/effects-stm.md) | 34 | 24 | 23 | 71% |
+| [filesystem](effects/effects-filesystem.md) | 19 | 14 | 14 | 74% |
 | [parallel](effects/effects-parallel.md) | 19 | 9 | 0 | 47% |
-| [atom](effects/effects-async-atom.md) | 18 | 0 | 0 | 0% |
-| [random](effects/effects-random.md) | 18 | 0 | 2 | 0% |
+| [atom](effects/effects-async-atom.md) | 18 | 15 | 15 | 83% |
+| [random](effects/effects-random.md) | 18 | 18 | 18 | 100% |
 | [net](effects/effects-net.md) | 15 | 0 | 0 | 0% |
-| [time](effects/effects-time.md) | 12 | 0 | 0 | 0% |
-| [semaphore](effects/effects-async-semaphore.md) | 11 | 0 | 0 | 0% |
-| [agent](effects/effects-async-agent.md) | 10 | 0 | 0 | 0% |
-| [channel](effects/effects-async-channel.md) | 10 | 0 | 0 | 0% |
+| [time](effects/effects-time.md) | 12 | 10 | 7 | 83% |
+| [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 6 | 82% |
+| [agent](effects/effects-async-agent.md) | 10 | 8 | 7 | 80% |
+| [channel](effects/effects-async-channel.md) | 10 | 6 | 6 | 60% |
 | [db](effects/effects-db.md) | 10 | 0 | 0 | 0% |
-| [log](effects/effects-log.md) | 10 | 0 | 0 | 0% |
-| [sample](effects/effects-sample.md) | 10 | 0 | 0 | 0% |
+| [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
+| [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
 | [stdin](effects/effects-stdin.md) | 8 | 0 | 0 | 0% |
-| [mutex](effects/effects-async-mutex.md) | 7 | 0 | 0 | 0% |
-| [waitgroup](effects/effects-async-waitgroup.md) | 7 | 0 | 0 | 0% |
-| [latch](effects/effects-async-latch.md) | 6 | 0 | 0 | 0% |
+| [mutex](effects/effects-async-mutex.md) | 7 | 5 | 5 | 71% |
+| [waitgroup](effects/effects-async-waitgroup.md) | 7 | 5 | 5 | 71% |
+| [latch](effects/effects-async-latch.md) | 6 | 3 | 3 | 50% |
 | [early_return](effects/effects-early_return.md) | 5 | 0 | 0 | 0% |
 | [workflow](effects/effects-workflow.md) | 4 | 0 | 0 | 0% |
-| [os](effects/effects-os.md) | 3 | 0 | 0 | 0% |
-| [env](effects/effects-env.md) | 2 | 0 | 0 | 0% |
+| [os](effects/effects-os.md) | 3 | 3 | 3 | 100% |
+| [env](effects/effects-env.md) | 2 | 2 | 2 | 100% |
 | [exception](effects/effects-exception.md) | 2 | 0 | 0 | 0% |
-| [process](effects/effects-process.md) | 2 | 0 | 0 | 0% |
-| [reader](effects/effects-reader.md) | 2 | 0 | 0 | 0% |
+| [process](effects/effects-process.md) | 2 | 1 | 1 | 50% |
+| [reader](effects/effects-reader.md) | 2 | 1 | 1 | 50% |
 | [signal](effects/effects-signal.md) | 2 | 0 | 0 | 0% |
-| [args](effects/effects-args.md) | 1 | 0 | 0 | 0% |
+| [args](effects/effects-args.md) | 1 | 1 | 1 | 100% |
 | [condition](effects/effects-condition.md) | 1 | 0 | 0 | 0% |
-| [cwd](effects/effects-cwd.md) | 1 | 0 | 0 | 0% |
-| [noop](effects/effects-noop.md) | 1 | 0 | 0 | 0% |
-| **subtotal** | **566** | **9** | **8** | **2%** |
+| [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
+| [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
+| **subtotal** | **566** | **344** | **281** | **61%** |
 
 ## Codecs
 
@@ -97,9 +97,9 @@ was reverted.
 |---|---|---|---|---|
 | [json](codecs/codec-json.md) | 10 | 4 | 4 | 40% |
 | [core](codecs/codec-core.md) | 9 | 0 | 0 | 0% |
-| [url](codecs/codec-url.md) | 5 | 0 | 0 | 0% |
-| [query](codecs/codec-query.md) | 3 | 0 | 0 | 0% |
-| **subtotal** | **27** | **4** | **4** | **15%** |
+| [url](codecs/codec-url.md) | 5 | 3 | 3 | 60% |
+| [query](codecs/codec-query.md) | 3 | 1 | 1 | 33% |
+| **subtotal** | **27** | **8** | **8** | **30%** |
 
 ## Abilities, meta and tooling
 
@@ -145,13 +145,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 403 | 351 | 64% |
-| Effects | 566 | 9 | 8 | 2% |
-| Numbers and math | 102 | 9 | 5 | 9% |
-| Core types | 98 | 21 | 13 | 21% |
+| Data structures | 631 | 618 | 520 | 98% |
+| Effects | 566 | 344 | 281 | 61% |
+| Numbers and math | 102 | 95 | 92 | 93% |
+| Core types | 98 | 97 | 90 | 99% |
 | Abilities, meta and tooling | 50 | 0 | 0 | 0% |
-| Codecs | 27 | 4 | 4 | 15% |
-| **TOTAL** | **1474** | **446** | **381** | **30%** |
+| Codecs | 27 | 8 | 8 | 30% |
+| **TOTAL** | **1474** | **1162** | **991** | **79%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

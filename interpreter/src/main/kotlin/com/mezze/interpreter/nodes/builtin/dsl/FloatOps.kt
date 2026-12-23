@@ -190,11 +190,11 @@ object FloatOps {
     // ==================== conversions ====================
     private val FROM_INT = NativeOp("__native_float_from_int",
         listOf(Param("n", SlotKind.LONG)), SlotKind.DOUBLE, pure = true,
-    ) { args -> args.long(0).toDouble() }
+    ) { args -> com.mezze.interpreter.values.BigInts.toFloat(args.obj(0)) }   // a growing Int past 64 bits: its value, or Infinity
 
     private val FROM_NAT = NativeOp("__native_float_from_nat",
         listOf(Param("n", SlotKind.LONG)), SlotKind.DOUBLE, pure = true,
-    ) { args -> args.long(0).toDouble() }
+    ) { args -> com.mezze.interpreter.values.BigInts.toFloat(args.obj(0)) }
 
     // to_int returns Option<Int> — None for NaN/Infinity. Result is an
     // Object (MezzeVariant), so declared return kind is OBJECT.
@@ -265,7 +265,36 @@ object FloatOps {
         TypedNativeHandlers.registerDB("__native_float_is_finite") { n -> java.lang.Double.isFinite(n) }
 
         // (long) -> double: conversions from int/nat to float
-        TypedNativeHandlers.registerLD("__native_float_from_int") { n -> n.toDouble() }
-        TypedNativeHandlers.registerLD("__native_float_from_nat") { n -> n.toDouble() }
+        TypedNativeHandlers.registerGrowLD("__native_float_from_int", { n -> n.toDouble() }, com.mezze.interpreter.values.BigInts::toFloat)
+        TypedNativeHandlers.registerGrowLD("__native_float_from_nat", { n -> n.toDouble() }, com.mezze.interpreter.values.BigInts::toFloat)
+    }
+
+    // ==================== Typed handlers for the per-element generic calls ====================
+    // Found by the MEZZE_LOG_SCALAR_NATIVE census (2026-12-20): the only Float natives a swept
+    // kernel still called per element through CallNativeScalar. clamp is plain Math and compiles
+    // inline; to_int builds an Option, behind a boundary. MEZZE_NO_TYPED_HOT=1 = the A side.
+    private fun clampT(n: Double, mn: Double, mx: Double): Double = Math.max(mn, Math.min(mx, n))
+
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun toIntT(n: Double): Any =
+        if (java.lang.Double.isNaN(n) || java.lang.Double.isInfinite(n)) MezzeVariant.none() else MezzeVariant.some(n.toLong())
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerDDDD("__native_float_clamp", ::clampT)
+        TypedNativeHandlers.registerDO("__native_float_to_int", ::toIntT)
+        TypedNativeHandlers.registerDO("__native_float_to_frac", com.mezze.interpreter.nodes.builtin.primitives.FracNatives::fromFloat)
+      }
+    }
+
+    // Batch 4 of the record-ABI census (2026-12-20): float from_string was record-ABI only.
+    private val FROM_STRING = NativeOp("__native_float_from_string", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> com.mezze.interpreter.nodes.builtin.NativeDispatch.floatFromString(a.string(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStringT(s: Any): Any = com.mezze.interpreter.nodes.builtin.NativeDispatch.floatFromString(s as String)
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerOO("__native_float_from_string", ::fromStringT)
+      }
     }
 }

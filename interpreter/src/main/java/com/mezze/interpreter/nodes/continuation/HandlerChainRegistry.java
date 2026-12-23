@@ -398,7 +398,7 @@ public final class HandlerChainRegistry {
      */
     @TruffleBoundary
     public static Assumption getEffectStableAssumption(com.mezze.language.typedast.Hash effectHash) {
-        return getOrCreateEffectAssumption(effectHash).get();
+        return getOrCreateEffectAssumption(effectHash).get(peekHandlerForEffect(effectHash));
     }
 
     /**
@@ -431,7 +431,7 @@ public final class HandlerChainRegistry {
     @TruffleBoundary
     private static void noteStableRun(com.mezze.language.typedast.Hash effectHash) {
         StabilityAssumption ea = EFFECT_ASSUMPTIONS.get(effectHash);
-        if (ea != null && ea.hasGivenUp()) ea.reset();
+        if (ea != null && ea.hasGivenUp()) ea.recover();
     }
 
     /** Whether this effect has churned past its limit. Tests only. */
@@ -587,6 +587,36 @@ public final class HandlerChainRegistry {
 
     private static void invalidateAssumptions(
             EffectState s, com.mezze.language.typedast.Hash effectHash) {
+        invalidateAssumptions(s, effectHash, NOT_CHECKED);
+    }
+
+    /** {@link #invalidateAssumptions(EffectState, com.mezze.language.typedast.Hash, Object)}: no resolution given. */
+    private static final Object NOT_CHECKED = new Object();
+    /** The pop's resolution is computed lazily, only when the assumption could be kept. */
+    private static final Object AFTER_POP = new Object();
+
+    /**
+     * The handler {@code effectHash} resolves to on this thread's pushed stack, for the push / pop check —
+     * NOT {@link #peekHandlerForEffect}: no memo write, and the Hash compared by IDENTITY first (one push site
+     * hands the same Hash object every time; `equals` on a match is a 128-char String compare). A task chain
+     * below the stack is not consulted: then the answer is CONFLICT-like, and the caller invalidates.
+     */
+    private static Object resolveOnStack(EffectState s, com.mezze.language.typedast.Hash effectHash) {
+        for (int i = s.depth - 1; i >= 0; i--) {
+            com.mezze.language.typedast.Hash eh = s.effectHashes[i];
+            if (eh == effectHash || (eh != null && eh.equals(effectHash))) return s.handlers[i];
+        }
+        return s.taskChain != null ? NOT_CHECKED : null;
+    }
+
+    /**
+     * {@code resolution}: the hot push / pop, called AFTER the chain changed — the push passes the handler it
+     * pushed (now the innermost, so the effect resolves to it), the pop {@link #AFTER_POP}. The per-effect assumption
+     * is kept when the effect still resolves to the handler it was handed out for, or to none — see
+     * StabilityAssumption#bound. Every other caller invalidates unconditionally, as before.
+     */
+    private static void invalidateAssumptions(
+            EffectState s, com.mezze.language.typedast.Hash effectHash, Object resolution) {
         if (SKIP_INVALIDATE) return;
         // Thread detection runs ONCE per thread, not once per push: a second
         // thread touching effect state must invalidate SINGLE_THREADED_EFFECTS,
@@ -624,7 +654,13 @@ public final class HandlerChainRegistry {
                 s.lastAssumption = ea;
             }
         }
-        if (ea != null && !SKIP_EFFECT_CALL) ea.invalidate();
+        if (ea != null && !SKIP_EFFECT_CALL) {
+            if (resolution != NOT_CHECKED && ea.mayBeBound()) {
+                Object r = resolution == AFTER_POP ? resolveOnStack(s, effectHash) : resolution;
+                if (r != NOT_CHECKED && ea.unchangedBy(r)) return;
+            }
+            ea.invalidate();
+        }
     }
 
     // ----------------------------------------------------------------
@@ -654,7 +690,7 @@ public final class HandlerChainRegistry {
         s.depth = d + 1;
         s.generation++;
         s.bdslHandleDepth++;
-        invalidateAssumptions(s, effectHash);
+        invalidateAssumptions(s, effectHash, handler);
     }
 
     /**
@@ -709,7 +745,7 @@ public final class HandlerChainRegistry {
         s.depth = d;
         s.generation++;
         s.bdslHandleDepth--;
-        invalidateAssumptions(s, effectHash);
+        invalidateAssumptions(s, effectHash, AFTER_POP);
     }
 
     /**
@@ -733,7 +769,11 @@ public final class HandlerChainRegistry {
         s.depth = d + 1;
         s.generation++;
         s.bdslHandleDepth++;
-        invalidateAssumptions(effectHash);
+        // As pushSimple (2026-12-22): a scoped handler re-installed per use — `OptimisticSTM` per `atomically`,
+        // the same constant record each time — invalidated unconditionally and churned every perform site
+        // of its effect. Its SCOPE value differs per install, but dispatch caches the handler record, never the
+        // scope (operations read it through lookupScopeVar at run time), so the same rule holds.
+        invalidateAssumptions(s, effectHash, handler);
     }
 
     /**
@@ -779,7 +819,7 @@ public final class HandlerChainRegistry {
         s.depth = d;
         s.generation++;
         s.bdslHandleDepth--;
-        invalidateAssumptions(effectHash);
+        invalidateAssumptions(s, effectHash, AFTER_POP);
         return result;
     }
 

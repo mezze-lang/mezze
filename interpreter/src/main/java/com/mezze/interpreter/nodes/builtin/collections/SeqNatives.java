@@ -63,11 +63,12 @@ public final class SeqNatives {
     }
 
     public static MezzeVariant get(MezzeSeq seq, long index) {
-        int idx = (int) index;
-        if (idx < 0 || idx >= seq.size()) {
+        // Bounds on the LONG first: `(int) index` wrapped an index past 2^31, so element 4 294 967 297 of a
+        // 2-element seq answered element 1 (and a grown Int index saturates to Long.MAX_VALUE: None).
+        if (index < 0 || index >= seq.size()) {
             return MezzeVariant.none();
         }
-        return MezzeVariant.some(seq.get(idx));
+        return MezzeVariant.some(seq.get((int) index));
     }
 
     /**
@@ -447,8 +448,15 @@ public final class SeqNatives {
      * and this runs the exact same vectorized code as `xs.sum {}`.
      */
     @TruffleBoundary
-    public static long foldReduceLong(MezzeSeq seq, int opOrdinal, long init) {
+    public static Object foldReduceLong(MezzeSeq seq, int opOrdinal, long init) {
         SeqStorage storage = seq.getStorage();
+        // EXACT for the two ops that can leave 64 bits (the growing Int); the others cannot.
+        if (opOrdinal == SeqReduceLongSIMDNode.OP_ADD) {
+            return com.mezze.datastructures.util.ExactLong.add(init, sum(seq));
+        }
+        if (opOrdinal == SeqReduceLongSIMDNode.OP_MUL) {
+            return com.mezze.datastructures.util.ExactLong.multiply(init, product(seq));
+        }
         if (storage instanceof LongSeqStorage longStorage) {
             // GATED: the node names `jdk.incubator.vector` types with no guard of
             // its own, so reaching it on a runtime without the module is the BUG 43
@@ -784,7 +792,8 @@ public final class SeqNatives {
         // ClassCastException from inside TimSort.
         Object[] arr = seq.toArray();
         for (Object elem : arr) {
-            if (!(elem instanceof String)) {
+            // A seq of Ints that holds a GROWN Int is object-tier too: Longs and BigIntegers.
+            if (!(elem instanceof String || elem instanceof Long || elem instanceof java.math.BigInteger)) {
                 throw new IllegalStateException(
                     "__native_seq_sort reached a " + (elem == null ? "null" : elem.getClass().getName())
                     + " element: this native sorts only the directly comparable elements"
@@ -793,7 +802,7 @@ public final class SeqNatives {
                     + " compiler bug, not a program error.");
             }
         }
-        Arrays.sort(arr);
+        com.mezze.interpreter.values.BigInts.sortDirect(arr);
         return MezzeSeq.fromArray(arr);
     }
 
@@ -1092,7 +1101,7 @@ public final class SeqNatives {
     }
 
     @TruffleBoundary
-    public static long sum(MezzeSeq seq) {
+    public static Object sum(MezzeSeq seq) {
         SeqStorage storage = seq.getStorage();
         if (storage instanceof LongSeqStorage longStorage) {
             // Scalar array-loop over unboxed longs.
@@ -1109,18 +1118,11 @@ public final class SeqNatives {
             long[] data = longStorage.rawData();
             int off = longStorage.rawOffset();
             if (data == null) { data = longStorage.getArray(); off = 0; }
-            long total = 0;
-            for (int i = 0; i < n; i++) total += data[off + i];
-            return total;
+            // EXACT (the growing Int; B-22: this wrapped while `+` trapped). Branch-free split sum.
+            return com.mezze.datastructures.util.ExactLong.sum(data, off, n);
         }
-        // Fallback for boxed storage
-        long total = 0;
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof Long l) total += l;
-            else if (elem instanceof Integer n) total += n;
-        }
-        return total;
+        // Boxed storage: Longs and BigIntegers alike (a seq holding a grown Int is never long-backed).
+        return com.mezze.datastructures.util.ExactLong.sumObjects(seq);
     }
 
     @TruffleBoundary
@@ -1147,21 +1149,17 @@ public final class SeqNatives {
     }
 
     @TruffleBoundary
-    public static long product(MezzeSeq seq) {
+    public static Object product(MezzeSeq seq) {
         if (seq.isEmpty()) return 1L;
-        // OPTIMIZED: Use specialized node for unboxed long storage
         SeqStorage storage = seq.getStorage();
-        if (storage instanceof LongSeqStorage longStorage) {
-            return SeqProductLongNode.getUncached().execute(longStorage);
+        if (storage instanceof LongSeqStorage ls) {
+            // EXACT (the growing Int): SeqProductLongNode wrapped.
+            long[] data = ls.rawData();
+            int off = ls.rawOffset();
+            if (data == null) { data = ls.getArray(); off = 0; }
+            return com.mezze.datastructures.util.ExactLong.product(data, off, ls.size());
         }
-        // Fallback for boxed storage
-        long result = 1;
-        for (int i = 0; i < seq.size(); i++) {
-            Object elem = seq.get(i);
-            if (elem instanceof Long l) result *= l;
-            else if (elem instanceof Integer n) result *= n;
-        }
-        return result;
+        return com.mezze.datastructures.util.ExactLong.productObjects(seq);
     }
 
     @TruffleBoundary
@@ -1343,13 +1341,14 @@ public final class SeqNatives {
                                    com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         if (seq.isEmpty()) return seq;
         var eq = ScalarCall.prepare2(eqFn, "a", "b");
+        var keyOf = ScalarCall.prepare1(keyFn, "x");   // no {x} record per element
         java.util.ArrayList<Object> result = new java.util.ArrayList<>();
         Object lastElem = seq.get(0);
-        Object lastKey = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, lastElem));
+        Object lastKey = keyOf.call1(callNode, lastElem);
         result.add(lastElem);
         for (int i = 1; i < seq.size(); i++) {
             Object elem = seq.get(i);
-            Object key = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, elem));
+            Object key = keyOf.call1(callNode, elem);
             if (!eq.callEq(callNode, key, lastKey)) {
                 result.add(elem);
                 lastElem = elem;
@@ -1379,9 +1378,9 @@ public final class SeqNatives {
     public static MezzeSeq fillWith(long count, MezzeFunction fn,
                                     com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object[] arr = new Object[(int) count];
+        var at = ScalarCall.prepare1(fn, "i");   // no {i} record per element
         for (int i = 0; i < count; i++) {
-            arr[i] = callNode.call(fn.getCallTarget(),
-                prepareArgsIndex(fn, (long) i));
+            arr[i] = at.call1(callNode, (long) i);
         }
         return MezzeSeq.fromArray(arr);
     }
@@ -1419,12 +1418,13 @@ public final class SeqNatives {
         java.util.ArrayList<Object> currentGroup = new java.util.ArrayList<>();
         Object firstElem = seq.get(0);
         var eq = ScalarCall.prepare2(eqFn, "a", "b");
-        Object currentKey = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, firstElem));
+        var keyOf = ScalarCall.prepare1(keyFn, "x");   // no {x} record per element
+        Object currentKey = keyOf.call1(callNode, firstElem);
         currentGroup.add(firstElem);
 
         for (int i = 1; i < seq.size(); i++) {
             Object elem = seq.get(i);
-            Object key = callNode.call(keyFn.getCallTarget(), prepareArgs(keyFn, elem));
+            Object key = keyOf.call1(callNode, elem);
             if (eq.callEq(callNode, key, currentKey)) {
                 currentGroup.add(elem);
             } else {
@@ -1476,10 +1476,10 @@ public final class SeqNatives {
     public static MezzeVariant binarySearchBy(MezzeSeq seq, Object target, MezzeFunction cmpFn,
                                               com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         int lo = 0, hi = seq.size() - 1;
+        var ctx = com.mezze.interpreter.nodes.builtin.collections.ScalarCall.prepare2(cmpFn, "a", "b");
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
-            Object cmpResult = callNode.call(cmpFn.getCallTarget(),
-                prepareArgsComparator(cmpFn, seq.get(mid), target));
+            Object cmpResult = ctx.call2(callNode, seq.get(mid), target);
             int cmp = cmpResult instanceof Long ? ((Long) cmpResult).intValue() : 0;
             if (cmp == 0) return MezzeVariant.some((long) mid);
             if (cmp < 0) lo = mid + 1;
@@ -1743,12 +1743,13 @@ public final class SeqNatives {
 
     // ==================== Advanced Zip Operations ====================
 
-    public static MezzeSeq zipWith(MezzeSeq seq1, MezzeSeq seq2, MezzeFunction fn) {
+    public static MezzeSeq zipWith(MezzeSeq seq1, MezzeSeq seq2, MezzeFunction fn,
+                                   com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         int minLen = Math.min(seq1.size(), seq2.size());
         Object[] result = new Object[minLen];
+        var f = ScalarCall.prepare2(fn, "a", "b");   // no {a, b} record per element
         for (int i = 0; i < minLen; i++) {
-            Object[] args = prepareArgsComparator(fn, seq1.get(i), seq2.get(i));
-            result[i] = fn.getCallTarget().call(args);
+            result[i] = f.call2(callNode, seq1.get(i), seq2.get(i));
         }
         return MezzeSeq.fromArray(result);
     }
@@ -2111,11 +2112,8 @@ public final class SeqNatives {
 
     @TruffleBoundary
     public static MezzeSet toSet(MezzeSeq seq) {
-        MezzeSet result = MezzeSet.empty();
-        for (int i = 0; i < seq.size(); i++) {
-            result = result.add(seq.get(i));
-        }
-        return result;
+        // One bulk build, not a persistent add per element (MezzeSet.fromElements).
+        return MezzeSet.fromElements(seq.toArray(), seq.size());
     }
 
     @TruffleBoundary
@@ -2144,11 +2142,9 @@ public final class SeqNatives {
      */
     @TruffleBoundary
     public static MezzeSortedSet toSortedSet(MezzeSeq seq, MezzeFunction cmpFn) {
-        MezzeSortedSet result = MezzeSortedSet.empty(ElementComparator.of(cmpFn));
-        for (int i = 0; i < seq.size(); i++) {
-            result = result.addObject(seq.get(i));
-        }
-        return result;
+        // One sort, not an insert per element into a flat sorted array (fromUnsorted).
+        Object[] es = seq.toArray();
+        return MezzeSortedSet.fromUnsorted(es, es.length, ElementComparator.of(cmpFn));
     }
 
     @TruffleBoundary
@@ -2234,9 +2230,11 @@ public final class SeqNatives {
     public static long compareSeqs(MezzeSeq seq1, MezzeSeq seq2, MezzeFunction cmpFn,
                                    com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         int minLen = Math.min(seq1.size(), seq2.size());
+        // Through ScalarCall like the other comparator-taking natives: the scalar-ABI entry when
+        // the callback has one, and no {a, b} record per element (16.4 ns an element before).
+        var ctx = com.mezze.interpreter.nodes.builtin.collections.ScalarCall.prepare2(cmpFn, "a", "b");
         for (int i = 0; i < minLen; i++) {
-            Object r = callNode.call(cmpFn.getCallTarget(),
-                prepareArgsComparator(cmpFn, seq1.get(i), seq2.get(i)));
+            Object r = ctx.call2(callNode, seq1.get(i), seq2.get(i));
             long c = (r instanceof Long) ? (Long) r : 0L;
             if (c != 0) {
                 return c < 0 ? -1L : 1L;

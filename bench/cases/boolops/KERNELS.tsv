@@ -1,0 +1,7 @@
+1	and	{ l: Bool, r: Bool } -> Bool
+2	iff	{ l: Bool, r: Bool } -> Bool
+3	implies	{ l: Bool, r: Bool } -> Bool
+4	not	{ b: Bool } -> Bool
+5	or	{ l: Bool, r: Bool } -> Bool
+6	to_str	{ b: Bool } -> Str
+7	xor	{ l: Bool, r: Bool } -> Bool

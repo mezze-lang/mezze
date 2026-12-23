@@ -4,21 +4,35 @@
 
 # waitgroup
 
-`std::effects::async::waitgroup` · 7 operations · 0 with a bench row · 0 with a number
+`std::effects::async::waitgroup` · 7 operations · 5 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add` | **UNMEASURED** | | | | |
+| `add` | 16 396 | 20000 | 0 | — | waitgroupops:1 |
 | `done` | **UNMEASURED** | | | | |
-| `get_count_wg` | **UNMEASURED** | | | | |
-| `wait` | **UNMEASURED** | | | | |
+| `get_count_wg` | 8 591 | 20000 | 0 | — | waitgroupops:2 |
+| `wait` | 14 641 | 20000 | 0 | — | waitgroupops:3 |
 | `wait_async` | **UNMEASURED** | | | | |
-| `wait_group` | **UNMEASURED** | | | | |
-| `wait_timeout` | **UNMEASURED** | | | | |
+| `wait_group` | 10 381 | 20000 | 0 | — | waitgroupops:4 |
+| `wait_timeout` | 16 754 | 20000 | 0 | — | waitgroupops:5 |
 
-## Unmeasured (7 of 7)
+## Unmeasured (2 of 7)
 
-`add`, `done`, `get_count_wg`, `wait`, `wait_async`, `wait_group`, `wait_timeout`
+`done`, `wait_async`
+
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `waitgroup::add_typed` | 3 257 | waitgroupops:1 |
+| `waitgroup::get_count_wg_typed` | 2 651 | waitgroupops:2 |
+| `waitgroup::wait_group_typed` | 8 770 | waitgroupops:4 |
+| `waitgroup::wait_timeout_typed` | 3 904 | waitgroupops:5 |
+| `waitgroup::wait_typed` | 6 180 | waitgroupops:3 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `waitgroup::set`) are NOT counted here — the scan looks for

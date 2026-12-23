@@ -1,6 +1,7 @@
 package com.mezze.interpreter.nodes.builtin.dsl
 
 import com.mezze.interpreter.nodes.builtin.effects.RandomNatives
+import com.mezze.interpreter.nodes.builtin.effects.ScriptNatives
 import com.mezze.language.truffleir.SlotKind
 
 /**
@@ -51,7 +52,15 @@ object RandomOps {
         listOf(Param("seed", SlotKind.LONG), Param("max", SlotKind.LONG)), SlotKind.LONG,
     ) { args -> RandomNatives.seededNat(args.long(0), args.long(1)) }
 
+    // SAMPLE-5's scripted performer: 52 ns a call on the record ABI (agentops census, 2026-12-21).
+    private val SCRIPTED_NEXT = NativeOp("__native_scripted_next",
+        listOf(Param("values", SlotKind.OBJECT), Param("key", SlotKind.LONG), Param("op", SlotKind.LONG)),
+        SlotKind.OBJECT,
+    ) { args -> ScriptNatives.nextT(args.obj(0), args.long(1), args.long(2)) }
+
     init {
+        if (System.getenv("MEZZE_NO_TYPED_SCRIPTED") == null)
+            TypedNativeHandlers.registerOLLO("__native_scripted_next", ScriptNatives::nextT)
         TypedNativeHandlers.registerLD("__native_seeded_random_float", RandomNatives::seededFloat)
         TypedNativeHandlers.registerLLLL("__native_seeded_random_int", RandomNatives::seededInt)
         TypedNativeHandlers.registerLLL("__native_seeded_random_nat", RandomNatives::seededNat)

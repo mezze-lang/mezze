@@ -11,7 +11,92 @@ works in the LSP, `mez dev`, and `mez check`). The website em-dash/
 semicolon cleanup + concepts `Medium` arm shipped in 1461b6b1f. Verify any
 playground-reported item against current `main` before fixing.
 
-### B-22 — `seq::sum` wraps on Int overflow while `+` traps (OPEN — a semantics decision)
+### B-28 — a call-mismatch diagnostic blamed a field that does not differ, with identical types (FIXED 2026-12-21)
+
+`otherwise { routes = route { … }, fallback = { req } -> not_found {} }` — `not_found` takes `{ body }`, so
+`not_found {}` is a curried function and the fallback answers the wrong type — was reported as
+"in this call to `otherwise`, `routes.sockets` must be [{ path: Str, handler: … }], but it is [{ path: Str,
+handler: … }]": two IDENTICAL printed types, on a field that was not wrong. Any wrong fallback type said the
+same. `findFieldTypeMismatch` stopped at the first leaf unequal AS DATA (a row variable inside a type
+application the printer does not show) and never reached `fallback`; and a function where a value was
+wanted was never a leaf, so it could not be blamed at all. Fixed: a leaf that PRINTS the same is walked
+past, and a function-vs-value field is reported. `FieldMismatchBlameTest` fails without the fix (both
+cases) and passes with it; the typechecker suite is unchanged otherwise. Found writing `bench/cases/httpio`.
+
+### B-27 — a JVM fatal error (libgraal stack overflow) under `async::par_map`, seen ONCE (OPEN, 2026-12-21)
+
+`bench/cases/asyncops` kernel 12 (`par_map` over 20 000 Ints under LoomAsync, `asyncops 12 20000 200`,
+capped: -Xmx4g, ActiveProcessorCount=4, SerialGC, -Xss64m) died 0.66 s in with
+`Internal Error (jvmciRuntime.cpp:994) … Fatal error in JVMCI shared library`; the libjvmci log reads
+`StackOverflowError: Enabling the yellow zone of the stack did not make any stack space available`, on
+thread `ForkJoinPool-1-worker-4` (_thread_in_native, 64 MB stack). Not reproduced in 3 reruns at 5 reps
+(all fine, ~9 µs a spawned element). Early in the run, so probably a compilation entered on a worker
+thread while it was deep. parallel is PAUSED by the user, so it is recorded, not chased: rerun
+`asyncops 12 20000 200` several times when parallel resumes; a second sighting makes it a repro.
+
+### B-26 — a stdlib function called with a literal record crashed every built app (FIXED 2026-12-21)
+
+`http::is_success { resp = { status = 200, … } }` (and `get_header`, `with_header`, `is_*_error`,
+`request_header`, `with_*` — 13 of the 47 generated http kernels) died in a built or `mez dev` app with
+"Expected record for field 'status', got: Long". The closed-world `ParamScalarizer` (top-level split,
+step 1 of the records plan, 2026-12-19 — roots are known in build and dev) treated the stdlib function
+as a candidate: its record parameter is only field-read, and every call site in THIS program passed a
+literal record, so it split the parameter and rewrote the call sites to pass fields. But the runtime
+runs the PRECOMPILED stdlib body for that hash, which still reads a record. A user-written twin was
+fine. Fixed: `ParamScalarizer.frozenSource` (wired by `LoweringFlags` to
+`PrecompiledStdlib.preloweredFunctions`) refuses a function the runtime takes from the stdlib snapshot.
+`BuiltAppStdlibRecordParamTest` (mez build, run the jar) fails without the fix with the exact error
+and passes with it; StartupWorkGuard / StdlibSnapshotLazy stay green; `recsplit` row 5 (the step-1
+case) unchanged at 413 ps. Found by `bench/cases/httpops` once the generator could build Requests.
+
+### B-25 — `http::segments` in a caller's chain crashed every built app (FIXED 2026-12-21)
+
+`seq::size { xs = http::segments { path = "/users/7/posts" } }` died in a built or `mez dev` app
+with `UnsupportedSpecializationException: FusedLongPipeline … [String …]`. The PRECOMPILED stdlib
+lowers `segments`' `{ x } -> x != ""` to an `InlineBinaryOp(NEQ, StringLit)`, and
+`classifyUnaryPredicateLambda`'s Shape A′ (any parameter-free right-hand side) took it as an Int
+comparison; the chain went to FusedLongPipeline with `""` in its long `filterCmpRhs`. Any filter /
+take_while / drop_while predicate comparing a non-Int element the same way was exposed. Fixed: a
+comparison shape is accepted only when the predicate's parameter slot is LONG; any other element
+calls the predicate (Shape F). The interpreter harness CANNOT reproduce it — it compiles the
+stdlib from source, where the same predicate is a native call — so `NonLongPredicateFusionTest`
+passes either way and documents that; `BuiltAppStrFilterFusionTest` (mez build, run the jar) fails
+without the fix with the exact exception and passes with it. Found by the generated
+`bench/cases/httpops`.
+
+### B-24 — every zero-parameter native ran on the record ABI (FIXED 2026-12-20)
+
+`CallNativeIR.isScalarABI` was DERIVED — `argKinds.isNotEmpty()` — and a native with no
+parameters has no arg kinds, so `datetime::utc {}` (`__native_zone_utc`), declared scalar-ABI,
+ran through `CallNativeRecord` (a MezzeRecord per call behind a boundary) like every other
+zero-parameter native. Found by the record-ABI census: `__native_zone_utc` per element in 16
+datetime kernels. Fixed by an explicit `CallNativeIR.scalarNoArgs`, set where the call is
+lowered (TypedASTCompiler also accepts `{}`, which is not a MakeRecordIR). HISTORY: the first fix
+changed only the lowering and was a NO-OP — its own test (`ZeroParamNativeScalarAbiTest`, which
+watches the record path through `NativeCallCensus.TEST_RECORD_HITS`) failed with the fix in, and
+a built-app census still showed 18 000 record calls; the derived flag was the cause. The test
+fails without the flag and passes with it.
+
+### B-23 — a boxed operand into a force-quickened typed native was a deopt cycle (FIXED 2026-12-20)
+
+`int::abs { n = option::get_or { opt = Some { val = x }, def = 0 } }` cost 249 ns a call in a
+built app; `get_or` alone is 1.1 ns. A boxed value — a variant payload, a generic function's
+result — reached `CallNativeLL`'s quickened unboxed form, `expectLong` failed,
+`transferToInterpreterAndInvalidate`, and BDSL quickened straight back into the same form:
+Truffle reported "Deopt taken too many times … a deopt cycle". Every typed op with only primitive
+operands (LL LLL LLLL LLB DD DDD DDB DB LD DL BB BBB DDDD LO LLO DO) had nowhere else to settle.
+Each now has `@Specialization(replaces = "doInvoke") doBoxed(Object…)`. After: 1.2 ns; a `match`
+payload into `nat::to_int` 422 -> 15 ns; every `nat` op taking a `Nat` 160-250 -> ~30 ns;
+pure long chains unchanged. Guard: `ForceQuickenedNativeOpsSettleTest` (structural — the
+interpreter harness never compiles, so no value test can see a deopt cycle). Found by the `nat`
+sweep of the per-op generator.
+
+### B-22 — `seq::sum` wraps on Int overflow while `+` traps (SUPERSEDED 2026-12-21 — the growing Int)
+
+The user's decision (2026-12-21): `Int` grows past 64 bits, like Haskell's `Integer`, so neither wraps
+nor traps — every sum, product and fused loop answers the exact value (`GrowingIntCollectionSumTest`,
+`GrowingIntFusionTest`, `bench/cases/intgrow` for the compiled paths). The original note:
+
 
 Found 2026-12-19 writing SeqSumTest: an explicit loop of `+` over a range near 2^62 raises
 "Addition overflowed Int", while `seq::sum` over the same range returns the wrapped value

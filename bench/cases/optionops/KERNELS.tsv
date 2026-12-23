@@ -1,0 +1,12 @@
+1	filter	{ opt: Option 'a, p: { val: 'a } -> Bool <...> } -> Option 'a <...>
+2	flatten	{ opt: Option (Option 'a) } -> Option 'a
+3	get_or	{ opt: Option 'a, def: 'a } -> 'a
+4	is_none	{ opt: Option 'a } -> Bool
+5	is_some	{ opt: Option 'a } -> Bool
+6	map	{ opt: Option 'a, f: { val: 'a } -> 'b <...> } -> Option 'b <...>
+7	map2	{ opt_a: Option 'a, opt_b: Option 'b, f: { a: 'a, b: 'b } -> 'c <...> } -> Option 'c <...>
+8	or_else	{ opt1: Option 'a, opt2: Option 'a } -> Option 'a
+9	to_list	{ opt: Option 'a } -> ['a]
+10	to_result	{ opt: Option 'a, error: 'e } -> Result 'a 'e
+11	zip	{ a: Option 'a, b: Option 'b } -> Option { fst: 'a, snd: 'b }
+12	zip_with	{ a: Option 'a, b: Option 'b, f: { x: 'a, y: 'b } -> 'c <...> } -> Option 'c <...>

@@ -177,17 +177,18 @@ class AssociativeRecursionLoopTest {
     }
 
     @Test
-    fun `a sum that overflows Int is still an error`() {
-        // Int overflow is an ERROR in Mezze, not a wrap. 2^62 + 2^62 has no Int value, as
-        // recursion or as a loop; a loop that wrapped would return a negative number.
-        kotlin.test.assertFails {
+    fun `a sum past Int's 64 bits grows, as recursion or as a loop`() {
+        // The GROWING Int (2026-12-21): 2^62 + 2^62 is 2^63, exactly — it used to be an error. A loop
+        // rewrite that WRAPPED would return a negative number, which is what this still guards.
+        assertEquals(
+            "9223372036854775808",
             MezzeTestHelper.run(
                 """
                 let rbig = { n } -> if n <= 0 then 0 else 4611686018427387904 + rbig { n = n - 1 }
                 rbig { n = 2 }
                 """.trimIndent()
-            )
-        }
+            ).toString()
+        )
     }
 
     @Test
@@ -204,15 +205,18 @@ class AssociativeRecursionLoopTest {
     }
 
     @Test
-    fun `a term that overflows by itself is still an error`() {
-        kotlin.test.assertFails {
+    fun `a term that leaves 64 bits by itself grows, as recursion or as a loop`() {
+        // The GROWING Int (2026-12-21): 2*2^62 + 1*2^62 + 0 = 13835058055282163712 exactly (it used to be
+        // an error). A loop rewrite that wrapped any term would answer something else.
+        assertEquals(
+            "13835058055282163712",
             MezzeTestHelper.run(
                 """
                 let rterm = { n } -> if n <= 0 then 0 else (n * 4611686018427387904) + rterm { n = n - 1 }
                 rterm { n = 2 }
                 """.trimIndent()
-            )
-        }
+            ).toString()
+        )
     }
 
     @Test
@@ -243,4 +247,23 @@ class AssociativeRecursionLoopTest {
             )
         )
     }
+
+    /**
+     * THE GROWING Int, DEEP (2026-12-21): the sum leaves 64 bits on the second term and the recursion is a
+     * million deep. The loop must carry the growing sum itself — if overflow still sent the call back to the
+     * original recursive body, this would be a million real frames and a stack overflow.
+     */
+    @Test
+    fun `a million-deep sum past 64 bits stays a loop`() {
+        assertEquals(
+            "4611686018427387904000000",
+            MezzeTestHelper.run(
+                """
+                let rdeep = { n } -> if n <= 0 then 0 else 4611686018427387904 + rdeep { n = n - 1 }
+                rdeep { n = 1000000 }
+                """.trimIndent()
+            ).toString()
+        )
+    }
 }
+

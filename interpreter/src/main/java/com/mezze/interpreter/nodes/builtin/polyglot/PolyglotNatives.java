@@ -187,7 +187,7 @@ public final class PolyglotNatives {
             long cid = threadContextId(lang, currentNode);
             com.oracle.truffle.api.TruffleContext ctx = innerContexts().byId.get(cid);
             Object result = support.evalRawIn(ctx, lang, source, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -552,7 +552,7 @@ public final class PolyglotNatives {
             // so later value ops re-enter it (inInnerContext).
             MezzePolyglotSupport support = MezzeContext.get(currentNode).getPolyglotSupport();
             Object result = support.evalRawIn(ctx, lang, source, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -665,7 +665,7 @@ public final class PolyglotNatives {
         try {
             MezzePolyglotSupport support = MezzeContext.get(currentNode).getPolyglotSupport();
             Object result = support.evalRawBytesIn(ctx, lang, data, name, currentNode);
-            return new MezzeForeign(result, lang, null, cid);
+            return new MezzeForeign(result, lang, null, cid, ctx);
         } catch (Throwable t) {
             return MezzeForeign.errored(translateException(t), lang);
         }
@@ -702,7 +702,7 @@ public final class PolyglotNatives {
         Object prev = ctx.enter(node);
         try {
             Object result = op.run();
-            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid) : result;
+            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid, ctx) : result;
         } finally {
             ctx.leave(node, prev);
         }
@@ -906,6 +906,9 @@ public final class PolyglotNatives {
     /** Slow path of {@code InlineForeignReadArray} — see {@link #readMemberGeneric}. */
     @TruffleBoundary
     public static Object readArrayGeneric(Object fObj, Object idxObj) {
+        if (fObj instanceof MezzeForeign f && idxObj instanceof Long index) {
+            return onForeign(f, g -> readArrayOn(g, index));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(
                 new String[]{"val", "index"}, new Object[]{fObj, idxObj});
         return inInnerContext(rec, null, () -> readArray(rec));
@@ -914,6 +917,9 @@ public final class PolyglotNatives {
     /** Slow path of {@code InlineForeignAsLong} — see {@link #readMemberGeneric}. */
     @TruffleBoundary
     public static Object asLongGeneric(Object fObj) {
+        if (fObj instanceof MezzeForeign f) {
+            return onForeign(f, g -> coerceScalar(g, (lib, v) -> lib.asLong(v)));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(new String[]{"val"}, new Object[]{fObj});
         return inInnerContext(rec, null, () -> asLong(rec));
     }
@@ -1194,9 +1200,38 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object readMemberGeneric(Object fObj, Object nameObj) {
+        if (fObj instanceof MezzeForeign f && nameObj instanceof String name) {
+            return onForeign(f, g -> readMemberOn(g, name));
+        }
         MezzeRecord args = MezzeRecord.fromFields(
                 new String[]{"val", "name"}, new Object[]{fObj, nameObj});
         return inInnerContext(args, null, () -> readMember(args));
+    }
+
+    /**
+     * {@link #inInnerContext} for a caller that already holds the foreign — no argument record (2026-12-22).
+     * Every member read / invoke on an INNER-context foreign (js: one context per Mezze thread) takes the
+     * generic path by design (see InlineForeignReadMember), and that path built a MezzeRecord per call just to
+     * hand two values to {@code inInnerContext}, then looked them up again by name: JFR on
+     * `bench/cases/polyglot_js` row 3 put `MezzeRecord.fromFields`' shape lookup and the field reads beside the
+     * interop dispatch itself. Same semantics: an errored foreign answers itself; a tagged one is messaged
+     * with its context entered and its result re-tagged.
+     */
+    private static Object onForeign(MezzeForeign f, java.util.function.Function<MezzeForeign, Object> op) {
+        // An errored foreign goes to the op, as in inInnerContext: each op answers it its own way (a read
+        // returns it, a coercion answers Err).
+        Long cid = f.getInnerContextId();
+        if (cid == null) return op.apply(f);
+        com.oracle.truffle.api.TruffleContext ctx = f.getInnerContext();
+        if (ctx == null || ctx.isClosed()) ctx = innerContexts().byId.get(cid);
+        if (ctx == null) return op.apply(f);
+        Object prev = ctx.enter(null);
+        try {
+            Object result = op.apply(f);
+            return result instanceof MezzeForeign mf ? mf.withInnerContext(cid, ctx) : result;
+        } finally {
+            ctx.leave(null, prev);
+        }
     }
 
     /**
@@ -1380,6 +1415,9 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object invokeMemberGeneric(Object fObj, Object nameObj, Object argsObj) {
+        if (fObj instanceof MezzeForeign f && nameObj instanceof String name) {
+            return onForeign(f, g -> invokeMemberOn(g, name, argsObj));
+        }
         MezzeRecord rec = MezzeRecord.fromFields(
                 new String[]{"val", "name", "args"}, new Object[]{fObj, nameObj, argsObj});
         return inInnerContext(rec, null, () -> invokeMember(rec));
@@ -1405,9 +1443,13 @@ public final class PolyglotNatives {
 
     @TruffleBoundary
     public static MezzeForeign readArray(MezzeRecord args) {
-        MezzeForeign f = asForeign(args);
+        return readArrayOn(asForeign(args), getLong(args, "index"));
+    }
+
+    /** The body of {@link #readArray}, for a caller that holds the foreign and the index. */
+    @TruffleBoundary
+    public static MezzeForeign readArrayOn(MezzeForeign f, long index) {
         if (f.isErrored()) return f;
-        long index = getLong(args, "index");
         try {
             Object result = InteropLibrary.getUncached().readArrayElement(
                 f.getDelegate(), index);
@@ -1754,6 +1796,9 @@ public final class PolyglotNatives {
      */
     @TruffleBoundary
     public static Object executeGeneric(Object fObj, Object argsVal) {
+        if (fObj instanceof MezzeForeign f) {
+            return onForeign(f, g -> executeOn(g, argsVal));
+        }
         MezzeRecord args = MezzeRecord.fromFields(
                 new String[]{"val", "args"}, new Object[]{fObj, argsVal});
         return inInnerContext(args, null, () -> execute(args));
@@ -1778,11 +1823,20 @@ public final class PolyglotNatives {
 
     @TruffleBoundary
     public static MezzeForeign execute(MezzeRecord args) {
-        MezzeForeign f = asForeign(args);
+        return executeOn(asForeign(args), getField(args, "args"));
+    }
+
+    /**
+     * The body of {@link #execute}, for a caller that holds the foreign and the arguments (2026-12-22, as
+     * readMemberOn / invokeMemberOn). marshalArgsOrErrored is the same unwrap, the same first-errored-argument
+     * answer and the same not-a-seq failure that firstErroredArg + getArgArray gave.
+     */
+    @TruffleBoundary
+    public static MezzeForeign executeOn(MezzeForeign f, Object argsVal) {
         if (f.isErrored()) return f;
-        MezzeForeign badArg = firstErroredArg(args, "args");
-        if (badArg != null) return badArg;
-        Object[] rawArgs = getArgArray(args, "args");
+        Object marshalled = marshalArgsOrErrored(argsVal, "args");
+        if (marshalled instanceof MezzeForeign badArg) return badArg;
+        Object[] rawArgs = (Object[]) marshalled;
         try {
             Object result = InteropLibrary.getUncached().execute(f.getDelegate(), rawArgs);
             return new MezzeForeign(result, f.getSourceLanguage());

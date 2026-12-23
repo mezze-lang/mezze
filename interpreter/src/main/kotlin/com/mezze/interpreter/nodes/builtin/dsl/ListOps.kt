@@ -135,4 +135,22 @@ object ListOps {
     private val SORT = NativeOp("__native_list_sort",
         listOf(Param("xs", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
     ) { a -> ListNatives.sort(list(a, 0)) }
+
+    // ==================== Typed handler for list_cons ====================
+    // MEZZE_LOG_SCALAR_NATIVE census (2026-12-20): the one collection native a swept kernel still
+    // called per element through CallNativeScalar (list::append, list::repeat).
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun consT(h: Any, t: Any): Any = ListNatives.cons(h, t as MezzeList<*>)
+
+    // list_uncons: per element in stm's try_read_tqueue (the queue is a pair of Lists), found by
+    // the record-ABI census pass 2026-12-20.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun unconsT(xs: Any): Any = ListNatives.uncons(xs as MezzeList<*>)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_HOT") == null) {
+        TypedNativeHandlers.registerOOO("__native_list_cons", ::consT)
+        TypedNativeHandlers.registerOO("__native_list_uncons", ::unconsT)
+      }
+    }
 }

@@ -28,6 +28,26 @@ final class StabilityAssumption {
     /** Hand-out-then-invalidate cycles tolerated before giving up for good. */
     static final int CHURN_LIMIT = 8;
 
+    /**
+     * How many times a given-up effect may be FORGIVEN ({@link #recover}) before it stays on
+     * the churned tier for good.
+     *
+     * <p>WHY A CAP. Forgiveness after a quiet run assumes the churn is over. An effect whose
+     * handler is installed once per BATCH of operations — `perform SeededRandom in` around
+     * 20 000 draws, a handler per request in a server — runs quiet long enough to be forgiven
+     * (`RECOVERY_HITS`), then the next install churns it straight back: invalidate, deopt,
+     * recompile, every few batches, forever. MEASURED 2026-12-20 on a draw loop under a
+     * per-pass perform: 98 ns a draw, against 5.2 under one outer perform — 30 invalidations
+     * of `effect-stable-…` in 300 passes. An effect that re-churned after being forgiven this
+     * many times has shown it oscillates; it keeps the churned tier, which has no deopts.
+     *
+     * <p>Read from {@code -Dmezze.effectRecoveries} (default 3) so an A/B needs no rebuild.
+     */
+    static final int MAX_RECOVERIES = Integer.getInteger("mezze.effectRecoveries", 3);
+
+    /** Times this effect has been forgiven; survives {@link #recover}, cleared by {@link #reset}. */
+    private int recoveries;
+
     private final CyclicAssumption cyclic;
 
     /**
@@ -90,6 +110,25 @@ final class StabilityAssumption {
      */
     private volatile boolean handedOutFast;
 
+    /**
+     * WHAT THE CURRENT ASSUMPTION WAS HANDED OUT FOR: the handler this effect resolved to at that moment
+     * (2026-12-21). While the assumption is valid, every holder cached that same handler — any change of
+     * resolution invalidated it first — so a push or pop after which the effect STILL resolves to it, or to
+     * no handler at all, changes nothing a holder can observe, and {@link #unchangedBy} lets the hot push / pop
+     * skip the invalidation. "No handler" is safe because a well-typed program cannot perform an effect with no
+     * handler installed on its thread, and the tier that caches without checking is single-threaded only.
+     *
+     * <p>WHY: a function that installs a handler and then loops, called repeatedly, re-installed the SAME
+     * handler record each call, churned past {@link #CHURN_LIMIT}, and every later perform paid the churned
+     * tier: bench/cases/itereffect k2 3 044 ps a perform against 533 with the handler installed once; the
+     * MEZZE_SKIP_EFFECT_ASSUMPTION ceiling probe gave 558. {@link #UNBOUND} while nothing is handed out;
+     * {@link #CONFLICT} if two hand-outs of one assumption ever saw different handlers (then never skip).
+     */
+    private Object bound = UNBOUND;
+    private volatile Object boundFast = UNBOUND;
+    private static final Object UNBOUND = new Object();
+    private static final Object CONFLICT = new Object();
+
     StabilityAssumption(String name) {
         this.cyclic = new CyclicAssumption(name);
         this.recoveryGate = new CyclicAssumption(name + "-tier");
@@ -107,6 +146,31 @@ final class StabilityAssumption {
      */
     synchronized boolean hasGivenUp() {
         return unstable;
+    }
+
+    /** {@link #get()}, recording the handler the effect resolves to now — see {@link #bound}. */
+    synchronized Assumption get(Object resolution) {
+        if (unstable) return Assumption.NEVER_VALID;
+        if (!handedOut) bound = resolution;
+        else if (bound != resolution) bound = CONFLICT;
+        boundFast = bound;
+        return get();
+    }
+
+    /**
+     * True when a push or pop that leaves the effect resolving to {@code resolution} changes nothing a holder of
+     * the current assumption could observe — see {@link #bound}. Lock-free: a stale read sees UNBOUND or the
+     * previous binding, and the caller then invalidates, which is the old behaviour.
+     */
+    boolean unchangedBy(Object resolution) {
+        Object b = boundFast;
+        return b != UNBOUND && b != CONFLICT && (resolution == b || resolution == null);
+    }
+
+    /** Whether {@link #unchangedBy} could answer true — lets the caller skip resolving when it cannot. */
+    boolean mayBeBound() {
+        Object b = boundFast;
+        return b != UNBOUND && b != CONFLICT;
     }
 
     /** The assumption to cache against; never valid once this has given up. */
@@ -131,6 +195,8 @@ final class StabilityAssumption {
         if (!handedOut) return;
         handedOut = false;
         handedOutFast = false;
+        bound = UNBOUND;
+        boundFast = UNBOUND;
         cyclic.invalidate();
         if (++churns >= CHURN_LIMIT) {
             unstable = true;
@@ -138,14 +204,29 @@ final class StabilityAssumption {
         }
     }
 
+    /**
+     * Forgive a given-up effect after a quiet run — unless it has already been forgiven
+     * {@link #MAX_RECOVERIES} times and churned back each time, in which case it stays on the
+     * churned tier (see {@link #MAX_RECOVERIES}).
+     */
+    synchronized void recover() {
+        if (!unstable || recoveries >= MAX_RECOVERIES) return;
+        int forgiven = recoveries + 1;
+        reset();
+        recoveries = forgiven;
+    }
+
     /** Start over, as if never churned. Invalidates first, so nothing still
      *  holding the current assumption can keep using it. */
     synchronized void reset() {
+        recoveries = 0;
         cyclic.invalidate();
         // Drop the churned tier, so the DSL re-specializes and re-asks get().
         recoveryGate.invalidate();
         handedOut = false;
         handedOutFast = false;
+        bound = UNBOUND;
+        boundFast = UNBOUND;
         churns = 0;
         unstable = false;
         gaveUpFast = false;

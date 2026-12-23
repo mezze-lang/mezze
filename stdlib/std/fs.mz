@@ -1,12 +1,20 @@
 ## Pure "/"-separated path manipulation on Str; never touches the disk.
 ## Filesystem operations live in std::effects::filesystem.
-use std::str::{ split, join }
+use std::str::{ split, join, starts_with, ends_with, last_index_of, substring, size }
 use std::collections::seq
 use std::int
 
-## Join path components with "/".
+## Join path components with "/", as Rust's `PathBuf::join`: an absolute part ("/b") replaces everything
+## before it, and no "/" is added after a part that already ends in one.
 pub let path_join: { parts: [Str] } -> Str = { parts } ->
-  join { strings = parts, separator = "/" }
+  seq::fold {
+    xs = parts,
+    init = "",
+    f = { acc, x } -> if starts_with { s = x, prefix = "/" } then x
+      else if acc == "" then x
+      else if ends_with { s = acc, suffix = "/" } then "$(acc)$(x)"
+      else "$(acc)/$(x)",
+  }
 
 ## Get the file name (last component) from a path.
 pub let file_name: { path: Str } -> Str = { path } -> do
@@ -19,7 +27,8 @@ pub let file_name: { path: Str } -> Str = { path } -> do
     False -> ""
 
 
-## Get the parent directory of a path.
+## Get the parent directory of a path: "" for a bare relative name (it has none),
+## "/" for a top-level absolute one.
 pub let parent: { path: Str } -> Str = { path } -> do
   let parts = split { s = path, delimiter = "/" }
   let len = seq::size { xs = parts }
@@ -30,17 +39,18 @@ pub let parent: { path: Str } -> Str = { path } -> do
       match joined == "" is
         True -> "/"
         False -> joined
-    False -> "/"
+    False -> if starts_with { s = path, prefix = "/" } then "/" else ""
 
 
 ## Get the file extension, if any.
 pub let extension: { path: Str } -> Option Str = { path } -> do
+  # As Rust's `Path::extension`: the text after the file name's LAST dot, unless that dot is the first character
+  # (a dotfile: ".bashrc" has none, ".config.json" has "json") or the name is "..". "a." has the empty extension.
   let name = file_name { path = path }
-  let parts = split { s = name, delimiter = "." }
-  let len = seq::size { xs = parts }
-  match len > 1 is
-    True -> seq::get { xs = parts, i = len - 1 }
-    False -> None
+  match last_index_of { s = name, sub = "." } is
+    None -> None
+    Some { val = i } -> if i == 0 || name == ".." then None
+      else Some { val = substring { s = name, start = i + 1, end = size { s = name } } }
 
 
 ## Check if a path has the given file extension.
@@ -56,9 +66,5 @@ pub let components: { path: Str } -> [Str] = { path } ->
     p = { x } -> x != "",
   }
 
-## Return True iff path begins with "/".
-pub let is_absolute: { path: Str } -> Bool = { path } -> match seq::size { xs = split { s = path, delimiter = "/" } } is
-  0 -> False
-  _ -> match seq::get { xs = split { s = path, delimiter = "/" }, i = 0 } is
-    Some { val } -> val == ""
-    None -> False
+## Return True iff path begins with "/" ("" is not absolute).
+pub let is_absolute: { path: Str } -> Bool = { path } -> starts_with { s = path, prefix = "/" }

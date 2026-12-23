@@ -24,15 +24,8 @@ public final class NatNatives {
 
     @TruffleBoundary
     public static MezzeVariant fromString(String s) {
-        try {
-            long value = Long.parseLong(s.trim());
-            if (value >= 0) {
-                return MezzeVariant.some(value);
-            }
-            return MezzeVariant.none();
-        } catch (NumberFormatException e) {
-            return MezzeVariant.none();
-        }
+        Long value = PrimitiveNatives.parseLongOrNull(s);
+        return value != null && value >= 0 ? MezzeVariant.some(value) : MezzeVariant.none();
     }
 
     @TruffleBoundary
@@ -80,7 +73,7 @@ public final class NatNatives {
                 if (e > 0) b = Math.multiplyExact(b, b);
             }
         } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Power", base, exp);
+            throw overflow;   // the growing Int: the typed site moves to BigInts.pow
         }
         return result;
     }

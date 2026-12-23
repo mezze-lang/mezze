@@ -673,6 +673,29 @@ public final class LongTrieMapStorage implements MapStorage {
         for (Node child : n.nodes) collectKeysLong(child, out, at);
     }
 
+    /**
+     * KEYS AND VALUES IN ONE WALK, {keys, values}, in {@link #keysLong()} order — or null if any node holds
+     * a value that is not an Int. A fused map fold zips the two copies; walking the trie once for both
+     * replaces two walks (`collfold` k36, 2026-12-21).
+     */
+    public long[][] columnsLongOrNull() {
+        long[] ks = new long[size];
+        long[] vs = new long[size];
+        return collectColumns(root, ks, vs, new int[1]) ? new long[][] {ks, vs} : null;
+    }
+
+    private static boolean collectColumns(Node n, long[] ks, long[] vs, int[] at) {
+        int k = n.keys.length;
+        if (k != 0) {
+            if (n.lvals == null) return false;
+            System.arraycopy(n.keys, 0, ks, at[0], k);
+            System.arraycopy(n.lvals, 0, vs, at[0], k);
+            at[0] += k;
+        }
+        for (Node child : n.nodes) if (!collectColumns(child, ks, vs, at)) return false;
+        return true;
+    }
+
     private static void collectValues(Node n, Object[] out, int[] at) {
         for (int i = 0; i < n.keys.length; i++) out[at[0]++] = n.val(i);
         for (Node child : n.nodes) collectValues(child, out, at);
@@ -785,7 +808,7 @@ public final class LongTrieMapStorage implements MapStorage {
 
     private static long sumValues(Node n, long acc) {
         if (n.lvals != null) {
-            for (long v : n.lvals) acc += v;
+            for (long v : n.lvals) acc = Math.addExact(acc, v);   // exact: overflow -> caller grows
         } else {
             for (Object v : n.values) acc = MapStorage.addNumeric(acc, v);
         }

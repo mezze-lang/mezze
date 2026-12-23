@@ -48,7 +48,7 @@ final class FlpSimd {
      */
     static final int SIMD_THRESHOLD = AVAILABLE ? FlpSimdKernels.vectorLength() * 4 : Integer.MAX_VALUE;
 
-    private static final int OP_DIV = 3, OP_MOD = 4;
+    private static final int OP_ADD = 0, OP_SUB = 1, OP_MUL = 2, OP_DIV = 3, OP_MOD = 4;
 
     /**
      * Whether EVERY arithmetic step of the chain has a vector form worth taking.
@@ -89,6 +89,66 @@ final class FlpSimd {
         return true;
     }
 
+    /** Returned by the two entry points below when the vector loop could not be PROVEN exact. */
+    static final Object UNPROVEN = new Object();
+
+    /**
+     * THE GROWING Int (2026-12-21): the vector loop computes in wrapping 64-bit lanes, so it runs only when
+     * every value it can produce PROVABLY fits. Interval arithmetic over the stages, from the source's bounds
+     * (free for a range; an array's are gathered inside the vector loop itself), then a bound on the fold. Anything unproven goes to the
+     * scalar loop, which is exact and grows only when a value really leaves 64 bits.
+     *
+     * <p>WHY NOT A PER-LANE OVERFLOW CHECK INSIDE THE KERNEL. Tried first: the extra lanewise ops pushed the
+     * kernels past C2's inlining budget, the Vector API calls stopped being intrinsified, and every vector
+     * was boxed — 78 -> 13 220 ps an element on `iterstage` k2 (JFR: VectorSupport.binaryOp, Java fallback).
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    static boolean provablyExact(long lo, long hi, long n, int sinkKind,
+                                 int mapOp, long mapOperand, boolean selfMap,
+                                 int extraOps, long[] extraLits,
+                                 int filterPreOp, long filterPreRhs, boolean filterFirst,
+                                 int foldOp, long foldInit,
+                                 int sinkPredPreOp, long sinkPredPreRhs) {
+        try {
+            long[] raw = {lo, hi};
+            long[] v = raw;
+            if (filterFirst && filterPreOp >= 0) iv(filterPreOp, raw, filterPreRhs, false);
+            if (mapOp >= 0) v = iv(mapOp, v, mapOperand, selfMap);
+            for (int st = 0; st < MezzeBytecodeRootNode.FLP_MAX_EXTRA_MAPS; st++) {
+                int field = (extraOps >>> (st * 5)) & 0x1F;
+                if (field == 0) break;
+                v = iv((field & 0xF) - 1, v, extraLits[st], (field & 0x10) != 0);
+            }
+            if (!filterFirst && filterPreOp >= 0) iv(filterPreOp, v, filterPreRhs, false);
+            if (sinkPredPreOp >= 0) iv(sinkPredPreOp, v, sinkPredPreRhs, false);
+            if (sinkKind == MezzeBytecodeRootNode.FLP_SINK_SUM || sinkKind == MezzeBytecodeRootNode.FLP_SINK_REDUCE) {
+                if (foldOp != OP_ADD && foldOp != OP_SUB) return false;
+                long mag = Math.max(Math.abs(Math.max(v[0], -Long.MAX_VALUE)), Math.abs(Math.max(v[1], -Long.MAX_VALUE)));
+                Math.addExact(Math.abs(Math.max(foldInit, -Long.MAX_VALUE)), Math.multiplyExact(n, mag));
+            }
+            return true;
+        } catch (ArithmeticException mayGrow) {
+            return false;
+        }
+    }
+
+    /** The interval of {@code x op rhs} for x in {@code a}; throws ArithmeticException if any end overflows. */
+    private static long[] iv(int op, long[] a, long rhs, boolean self) {
+        long lo = a[0], hi = a[1];
+        long rlo = self ? lo : rhs, rhi = self ? hi : rhs;
+        return switch (op) {
+            case OP_ADD -> new long[] {Math.addExact(lo, rlo), Math.addExact(hi, rhi)};
+            case OP_SUB -> new long[] {Math.subtractExact(lo, rhi), Math.subtractExact(hi, rlo)};
+            case OP_MUL -> {
+                long p1 = Math.multiplyExact(lo, rlo), p2 = Math.multiplyExact(lo, rhi);
+                long p3 = Math.multiplyExact(hi, rlo), p4 = Math.multiplyExact(hi, rhi);
+                yield new long[] {Math.min(Math.min(p1, p2), Math.min(p3, p4)), Math.max(Math.max(p1, p2), Math.max(p3, p4))};
+            }
+            case OP_MOD -> new long[] {-(Math.abs(rhs) - 1), Math.abs(rhs) - 1};   // vectorised only by a power of 2
+            default -> throw new ArithmeticException("not vectorised");
+        };
+    }
+
     /** Delegates to the kernels. Callers gate on {@link #AVAILABLE} first. */
     static Object flpRangeSimd(long start, int n, int sinkKind,
                                int mapOp, long mapOperand, boolean selfMap,
@@ -98,6 +158,10 @@ final class FlpSimd {
                                int foldOp, long foldInit, boolean filterFirst,
                                int sinkPredPreOp, long sinkPredPreRhs,
                                int sinkPredCmpOp, long sinkPredCmpRhs) {
+        if (!provablyExact(start, start + n - 1, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits,
+                filterPreOp, filterPreRhs, filterFirst, foldOp, foldInit, sinkPredPreOp, sinkPredPreRhs)) {
+            return UNPROVEN;
+        }
         return FlpSimdKernels.flpRange(start, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits, filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs, foldOp, foldInit, filterFirst, sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
     }
 
@@ -110,6 +174,7 @@ final class FlpSimd {
                                int foldOp, long foldInit, boolean filterFirst,
                                int sinkPredPreOp, long sinkPredPreRhs,
                                int sinkPredCmpOp, long sinkPredCmpRhs) {
+        // The kernel proves its own result from the bounds it read on the way (and answers UNPROVEN if not).
         return FlpSimdKernels.flpArray(data, off, n, sinkKind, mapOp, mapOperand, selfMap, extraOps, extraLits, filterPreOp, filterPreRhs, filterCmpOp, filterCmpRhs, foldOp, foldInit, filterFirst, sinkPredPreOp, sinkPredPreRhs, sinkPredCmpOp, sinkPredCmpRhs);
     }
 

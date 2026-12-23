@@ -743,6 +743,14 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
      * this is a long-keyed trie whose every value is an Int. The trie keeps such
      * values unboxed, so this is a copy of {@code long[]}s with no box built.
      */
+    /** {keys, values} as primitives in one walk, or null — see LongTrieMapStorage#columnsLongOrNull. */
+    public long[][] columnsLongOrNull() {
+        if (storage instanceof LongTrieMapStorage trieStorage) {
+            return trieStorage.columnsLongOrNull();
+        }
+        return null;
+    }
+
     public long[] valuesLongOrNull() {
         if (storage instanceof LongTrieMapStorage trieStorage) {
             return trieStorage.valuesLongOrNull();

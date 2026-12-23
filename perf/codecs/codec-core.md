@@ -22,7 +22,7 @@
 
 `append_index`, `append_path`, `apply_field_transform`, `decode_error`, `default_shared`, `empty_path`, `format_path`, `inverse_transform_field_name`, `transform_field_name`
 
-## Rows that bind to no declared op (1)
+## Rows that bind to no declared op (17)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -30,4 +30,20 @@ real; the name needs a home.
 
 | row | ps/op | bench |
 |---|---|---|
+| `core::ceil` | 837 | coreops:1 |
 | `core::counted_loop_control` | 220 | coresurface:1 |
+| `core::exp` | 2 829 | coreops:2 |
+| `core::floor` | 831 | coreops:3 |
+| `core::is_finite` | 778 | coreops:4 |
+| `core::is_infinite` | 743 | coreops:5 |
+| `core::is_nan` | 581 | coreops:6 |
+| `core::ln` | 5 109 | coreops:7 |
+| `core::log10` | 5 516 | coreops:8 |
+| `core::max` | 762 | coreops:9 |
+| `core::min` | 723 | coreops:10 |
+| `core::pow` | 9 280 | coreops:11 |
+| `core::round` | 1 766 | coreops:14 |
+| `core::sign` | 1 093 | coreops:15 |
+| `core::sign_int` | 885 | coreops:16 |
+| `core::sqrt` | 1 829 | coreops:17 |
+| `core::walk_floor_fold` | 53 | coreops:0 |

@@ -48,6 +48,22 @@ class PromiseMethodsTest {
         assertEquals(103L, eval(source))
     }
 
+    // The callback's row was `<Async, ...>`, so one that only RETURNS a promise (`promise_of`) without spawning
+    // was rejected — T0201 "declares <Async>, but its body never performs it", with a hint to edit the stdlib's
+    // row. Found 2026-12-22 by calling each async combinator.
+    @Test
+    fun `and_then accepts a callback that does not itself spawn`() {
+        val source = """
+            use std::effects::async::{ Async, LoomAsync, and_then, await, promise_of }
+            use std::result
+
+            perform LoomAsync in do
+              let q  = and_then { p = promise_of { val = 2 }, f = { val } -> promise_of { val = val * 10 } }
+              result::get_or { result = await { p = q }, def = -1 }
+        """
+        assertEquals(20L, eval(source))
+    }
+
     @Test
     fun `try_await returns Some on success`() {
         val source = """

@@ -136,6 +136,11 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSet insertAll(MezzeSet set, Object[] elements) {
+        // Many elements: one union with a bulk-built set of them instead of a persistent
+        // add each (the threshold removeAll uses).
+        if (elements.length >= 8 && elements.length * 16L >= set.size()) {
+            return set.union(MezzeSet.fromElements(elements, elements.length));
+        }
         MezzeSet result = set;
         for (Object element : elements) {
             result = result.add(element);
@@ -145,6 +150,14 @@ public final class SetNatives {
 
     @TruffleBoundary
     public static MezzeSet removeAll(MezzeSet set, Object[] elements) {
+        // Many elements: one difference against a set of them (a membership test per
+        // member and one bulk build) instead of a persistent remove each — ~92 ns an
+        // element at 20 000 (`bench/cases/setops` k remove_all, 2026-12-19); the same
+        // threshold as MapNatives.removeMany. An element not in the set removes nothing
+        // either way.
+        if (elements.length >= 8 && elements.length * 16L >= set.size()) {
+            return set.difference(MezzeSet.fromElements(elements, elements.length));
+        }
         MezzeSet result = set;
         for (Object element : elements) {
             result = result.remove(element);
@@ -404,30 +417,37 @@ public final class SetNatives {
 
 
     @TruffleBoundary
-    public static long sum(MezzeSet set) {
+    public static Object sum(MezzeSet set) {
         // A set of Ints already stores them in a `long[]`; the iterator and
         // `toArray()` both hand back `Object`, so the generic walk below boxes
         // every element only to unbox it again one line later. MEASURED: that
         // boxing IS the set fold's remaining cost once the guest callback is
         // gone (7 447 ps/elem on `fuseall` kernel 7).
         if (set.storage() instanceof com.mezze.datastructures.set.LongTrieSetStorage ls) {
-            return ls.sumLongs();
+            try {
+                return ls.sumLongs();
+            } catch (ArithmeticException grows) {
+                // the total left 64 bits: sum again in Int form below
+            }
         }
-        long[] total = {0L};
+        // EXACT (the growing Int): Longs and BigIntegers alike.
+        Object[] total = {0L};
         set.walkElems(elem -> {
-            if (elem instanceof Long l) total[0] += l;
-            else if (elem instanceof Integer n) total[0] += n;
+            if (elem instanceof Long || elem instanceof Integer || elem instanceof java.math.BigInteger) {
+                total[0] = com.mezze.datastructures.util.ExactLong.add(total[0], elem instanceof Integer n ? (Object) (long) n : elem);
+            }
         });
         return total[0];
     }
 
     @TruffleBoundary
-    public static long product(MezzeSet set) {
+    public static Object product(MezzeSet set) {
         if (set.isEmpty()) return 1L;
-        long[] result = {1L};
+        Object[] result = {1L};
         set.walkElems(elem -> {
-            if (elem instanceof Long l) result[0] *= l;
-            else if (elem instanceof Integer n) result[0] *= n;
+            if (elem instanceof Long || elem instanceof Integer || elem instanceof java.math.BigInteger) {
+                result[0] = com.mezze.datastructures.util.ExactLong.multiply(result[0], elem instanceof Integer n ? (Object) (long) n : elem);
+            }
         });
         return result[0];
     }

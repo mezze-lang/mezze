@@ -4,25 +4,39 @@
 
 # semaphore
 
-`std::effects::async::semaphore` · 11 operations · 0 with a bench row · 0 with a number
+`std::effects::async::semaphore` · 11 operations · 9 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `acquire` | **UNMEASURED** | | | | |
+| `acquire` | 14 550 | 20000 | 0 | — | semaphoreops:1 |
 | `acquire_async` | **UNMEASURED** | | | | |
-| `acquire_n` | **UNMEASURED** | | | | |
+| `acquire_n` | — | | | | called in semaphoreops, no number |
 | `acquire_n_async` | **UNMEASURED** | | | | |
-| `available` | **UNMEASURED** | | | | |
-| `release` | **UNMEASURED** | | | | |
-| `release_n` | **UNMEASURED** | | | | |
-| `semaphore` | **UNMEASURED** | | | | |
-| `try_acquire` | **UNMEASURED** | | | | |
-| `try_acquire_n` | **UNMEASURED** | | | | |
-| `with_permit` | **UNMEASURED** | | | | |
+| `available` | 12 592 | 20000 | 0 | — | semaphoreops:3 |
+| `release` | 11 059 | 20000 | 0 | — | semaphoreops:4 |
+| `release_n` | — | | | | called in semaphoreops, no number |
+| `semaphore` | 17 050 | 20000 | 0 | — | semaphoreops:6 |
+| `try_acquire` | 9 126 | 20000 | 0 | — | semaphoreops:7 |
+| `try_acquire_n` | — | | | | called in semaphoreops, no number |
+| `with_permit` | 24 970 | 20000 | 1 | — | semaphoreops:9 |
 
-## Unmeasured (11 of 11)
+## Unmeasured (2 of 11)
 
-`acquire`, `acquire_async`, `acquire_n`, `acquire_n_async`, `available`, `release`, `release_n`, `semaphore`, `try_acquire`, `try_acquire_n`, `with_permit`
+`acquire_async`, `acquire_n_async`
+
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `semaphore::acquire_typed` | 5 024 | semaphoreops:1 |
+| `semaphore::available_typed` | 2 687 | semaphoreops:3 |
+| `semaphore::release_typed` | 3 803 | semaphoreops:4 |
+| `semaphore::semaphore_typed` | 8 767 | semaphoreops:6 |
+| `semaphore::try_acquire_typed` | 3 318 | semaphoreops:7 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `semaphore::set`) are NOT counted here — the scan looks for

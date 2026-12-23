@@ -128,4 +128,26 @@ object CharOps {
     private val DIGIT_TO_INT = NativeOp("__native_char_digit_to_int",
         listOf(Param("c", SlotKind.OBJECT), Param("radix", SlotKind.LONG)), SlotKind.OBJECT, pure = true,
     ) { args -> CharNatives.digitToInt(args.string(0), args.long(1)) }
+
+    // MEZZE_LOG_SCALAR_NATIVE census over `bench/cases/charops` (2026-12-20): the one Char native
+    // still called per element through CallNativeScalar. MEZZE_NO_TYPED_NC=1 = the A side.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromIntT(code: Long): Any = CharNatives.fromInt(code)
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
+        TypedNativeHandlers.registerLO("__native_char_from_int", ::fromIntT)
+      }
+    }
+
+    // Batch 4 of the record-ABI census (2026-12-20): char from_string was record-ABI only.
+    private val FROM_STRING = NativeOp("__native_char_from_string", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT, pure = true,
+    ) { a -> CharNatives.fromString(a.string(0)) }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun fromStringT(s: Any): Any = CharNatives.fromString(s as String)
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_NC") == null) {
+        TypedNativeHandlers.registerOO("__native_char_from_string", ::fromStringT)
+      }
+    }
 }

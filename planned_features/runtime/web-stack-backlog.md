@@ -356,7 +356,12 @@ delta transfers.
 The old 15.5% walker gap is consistent with this: the walk itself got 1.44x
 faster, the request does more than encode, and the request-level gain is +16%.
 
-#### Where to look next
+#### Where to look next — SUPERSEDED: fixed, and re-checked 2026-12-22
+
+`bench/cases/ability-captured-receiver/README.md` ("After") records the fix: `lamp` 30.9 s -> 14.9 s, level with
+the plain-function control. Re-run 2026-12-22 on 6c1e5f6bc (built jars, capped, two rounds, same answer
+84000000): `lamplain` 852-895 ms, `lamp` 814-819 ms, `lamc` 626-632 ms — the captured-receiver ability op is
+no longer slower than a plain call. The paragraph below is the history of the hunt.
 
 The IR is IDENTICAL except the receiver read (`ReadCaptureIR` vs
 `ReadGlobalByHashIR`), both a `CallDirect` with the same two-field record, and
@@ -566,3 +571,22 @@ writer-closure encoder. The JIT already eliminates them.
 The only two changes that paid were STRUCTURAL: deleting a per-request thread
 handoff (+18.5%), and moving per-request work to startup (+7.3%). Prefer
 removing a layer over removing an allocation.
+
+### Profile of `/work/20?mul=3` after the 2026-12-22 batch — where a request goes now
+
+One start, `-t4 -c64`, 6 s warm + 15 s measured, JFR over 12 s (`bench/cases/http-work-route`; the case
+listens on **8111 hard-coded** — its `PORT=` comment is stale): **286.6k req/s** (not comparable to the `-t8 -c256`
+saturation figures above). 1 628 samples:
+
+- **JSON encode ~39%** (`DslJsonCodec.serialize*` on the stack). Leaves: `serializeMember` 99,
+  `serializeObject` 63, `serializeValue` 57, double formatting (dsl-json Grisu3) ~117 (7%), `writeString` 28.
+  The per-node reads are already index-based (2026-12-20); what remains is the walk itself plus the TREE it
+  walks: the derived `Encode` builds a `Json` value (records `{key, value}`, variants, seqs) and only then is it
+  serialized — two passes and an intermediate tree per response.
+- **Building that tree**: `MakeSeq` 130 (allocation attributed to `MezzeSeq.<init>`), `SeqNatives.map` 129,
+  `CallNativeRecord` 140.
+- Helidon write, Truffle call machinery and the rest: spread thin.
+
+**The lever is structural, not a hot spot:** an encode that writes straight to the `JsonWriter` (no `Json` tree)
+would remove the tree allocation and one of the two passes — a codec-architecture change (derived `Encode` for
+`JsonC` emitting writer calls), not a local fix. Not started; recorded so the next look starts here.

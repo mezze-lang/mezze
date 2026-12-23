@@ -30,14 +30,21 @@ public abstract class DirectNegateNode extends MezzeNode {
      * Only one input can reach it: `Int`'s minimum has no positive counterpart in a
      * 64-bit signed range.
      */
-    @Specialization
+    @Specialization(rewriteOn = ArithmeticException.class)
     @ForceQuickening
     public static long negateLong(long value) {
-        try {
-            return Math.negateExact(value);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Negation", value);
-        }
+        return Math.negateExact(value);
+    }
+
+    /** THE GROWING Int: `-(int_min)` is 2^63, a BigInteger. Before `negateDouble` (see DirectAddNode). */
+    @Specialization(replaces = "negateLong")
+    public static Object negateLongGrow(long value) {
+        return com.mezze.interpreter.values.BigInts.negate(value);
+    }
+
+    @Specialization
+    public static Object negateBig(java.math.BigInteger value) {
+        return com.mezze.interpreter.values.BigInts.negate(value);
     }
 
     @Specialization

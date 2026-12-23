@@ -151,6 +151,7 @@ import java.util.Map;
  */
 public final class BytecodeCompiler {
 
+
     /**
      * Field names of the record we yield when Path D lowering is on.
      * See docs/perf/bdsl-effects-path-d-2026-07.md. The driver reads
@@ -2287,6 +2288,13 @@ public final class BytecodeCompiler {
      * <p>MUL IS DECLINED: the same argument needs "no term is 0 and the product is not
      * MIN_VALUE", and factorial leaves Int at 21! regardless.
      *
+     * <p>SINCE THE GROWING Int (2026-12-21) an Int overflow is no longer an error: `+` grows to a
+     * BigInteger, so the loop's running sum simply grows and nothing throws out of it for that reason —
+     * `AssociativeRecursionLoopTest` "a million-deep sum past 64 bits stays a loop" pins it. Exact integer
+     * addition is associative, so the same-sign restriction above is now stronger than correctness needs
+     * (and exact `*` would be safe too); both are left as they are until loop work resumes — the user
+     * deferred it.
+     *
      * <p>ONE DELIBERATE DIFFERENCE. The recursion overflowed the STACK at depth; the loop
      * has no frames. `rsum { n = 1000000 }` was a stack-overflow error and is now
      * 500000500000. The other side of that coin: a recursion that never reaches its base
@@ -2969,7 +2977,9 @@ public final class BytecodeCompiler {
             // blocks that shadow don't corrupt the outer scope.
             java.util.List<Integer> localAddedSlots = new java.util.ArrayList<>();
             java.util.Map<Integer, NodeIR> savedShadows = new java.util.HashMap<>();
-            for (StmtIR s : blk.getStmts()) {
+            java.util.List<StmtIR> blkStmts = blk.getStmts();
+            for (int si = 0; si < blkStmts.size(); si++) {
+                StmtIR s = blkStmts.get(si);
                 if (s instanceof StmtIR.Let l) {
                     // A `let` in Mezze IR is a WriteLocal to the let's
                     // slot; the AST compiler models it that way too.
@@ -2986,6 +2996,31 @@ public final class BytecodeCompiler {
                     // Detected via entryTopLevelLets (populated by
                     // compileEntryFn); empty for ordinary function bodies.
                     final boolean topLevel = entryTopLevelLets.containsKey(l);
+                    // A LAMBDA ONLY EVER CALLED: every use is a non-tail call the devirtualization below turns
+                    // into a direct call with the captures passed in front, so the closure itself is never read.
+                    // Building it anyway allocated a MezzeFunction per iteration in a loop — mechsurface k2
+                    // 4 766 ps against a 419 loop (LambdaUses). Record the binding for the devirtualization and
+                    // emit nothing. NOT conditioned on `debug`: that flag means "source attached", true for every
+                    // built app, and the decision is a function of the IR alone, so a debugger's reparse makes the
+                    // same one (a debugger shows such a local as unset — the one visible difference).
+                    // The target must resolve NOW: the devirtualization falls back to an indirect call that
+                    // READS the local when it does not, and the local would be empty.
+                    if (!topLevel && l.getValue() instanceof MakeLambdaIR mlOnly
+                            && resolveCallTarget(mlOnly.getFunctionHash()) != null
+                            // NOT a recursive lambda (it captures its own slot), and no OTHER statement of the
+                            // block — before it too: two lets may name each other — uses the slot.
+                            && mlOnly.getCaptures().stream().noneMatch(c -> c.getSlot() == l.getSlot())
+                            && com.mezze.language.truffleir.LambdaUses.onlyCalledDirectly(
+                                    l.getSlot(), otherStmts(blkStmts, si), blk.getResult())) {
+                        int slot = l.getSlot();
+                        if (currentLetInits.containsKey(slot)) {
+                            savedShadows.put(slot, currentLetInits.get(slot));
+                        }
+                        currentLetInits.put(slot, l.getValue());
+                        localAddedSlots.add(slot);
+                        localLambdas.put(slot, mlOnly);
+                        continue;
+                    }
                     // A lambda-valued let is clamped to its head line so a
                     // breakpoint inside the function body does not resolve to
                     // the declaration that encloses it — see
@@ -3904,6 +3939,12 @@ public final class BytecodeCompiler {
                 var calleeIR = language.lookupFunctionIR(ml.getFunctionHash());
                 if (calleeIR != null) {
                     paramNames = calleeIR.getParamNames().toArray(new String[0]);
+                    // A sorted container's comparator that IS Int's natural comparison compares natively
+                    // (ElementComparator.NaturalInt) — registered by the target this lambda carries.
+                    if (ml.getCaptures().isEmpty()
+                            && com.mezze.language.truffleir.NaturalIntOrder.isIntCompare(calleeIR)) {
+                        com.mezze.interpreter.nodes.builtin.collections.ElementComparator.noteNaturalIntOrder(target);
+                    }
                 }
             }
             b.beginMakeLambda(target, "lambda", paramNames);
@@ -4539,6 +4580,7 @@ public final class BytecodeCompiler {
                 var plain = com.mezze.interpreter.nodes.builtin.NativeDispatch
                         .recordHandlerOf(recName);
                 if (plain != null) {
+                    if (NativeCallCensus.ON) NativeCallCensus.name(plain, "rec:" + recName);
                     b.beginCallNativeRecord(plain);
                     emitNode(cn.getArg(), b, argCount, localMap);
                     b.endCallNativeRecord();
@@ -4706,6 +4748,14 @@ public final class BytecodeCompiler {
             // + NativeHandler indirection when the signature matches
             // one we registered typed via TypedNativeHandlers. Ordered
             // by argument count so we short-circuit early.
+            if (arity == 0) {
+                var typedZ = TypedNativeHandlers.lookupZ(name);
+                if (typedZ != null) {
+                    recordFusedEmit("typed-z:" + name);
+                    b.emitCallNativeZ(typedZ);   // no child operands: BDSL emits it in one call
+                    return;
+                }
+            }
             if (arity == 3) {
                 // THREE longs in, one out (`LLLL` counts the result). This lookup used to
                 // sit inside the `arity == 2` block below, where a three-argument native
@@ -4715,6 +4765,55 @@ public final class BytecodeCompiler {
                 // `CallNativeScalar` behind a boundary. Found 2026-12-18 in a bytecode
                 // dump: `random_nat` (two args) showed CallNativeLLL, `random_int`
                 // (three) CallNativeScalar, and a profile put 42% of a draw in it.
+                var typedOLLB = TypedNativeHandlers.lookupOLLB(name);
+                if (typedOLLB != null) {
+                    b.beginCallNativeOLLB(typedOLLB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLLB();
+                    return;
+                }
+                var typedOLOB = TypedNativeHandlers.lookupOLOB(name);
+                if (typedOLOB != null) {
+                    b.beginCallNativeOLOB(typedOLOB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLOB();
+                    return;
+                }
+                var typedOOOO = TypedNativeHandlers.lookupOOOO(name);
+                if (typedOOOO != null) {
+                    b.beginCallNativeOOOO(typedOOOO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOOO();
+                    return;
+                }
+                var typedOLLO = TypedNativeHandlers.lookupOLLO(name);
+                if (typedOLLO != null) {
+                    b.beginCallNativeOLLO(typedOLLO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLLO();
+                    return;
+                }
+                var typedOLOO = TypedNativeHandlers.lookupOLOO(name);
+                if (typedOLOO != null) {
+                    b.beginCallNativeOLOO(typedOLOO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLOO();
+                    return;
+                }
+                var typedOOOB = TypedNativeHandlers.lookupOOOB(name);
+                if (typedOOOB != null) {
+                    b.beginCallNativeOOOB(typedOOOB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOOB();
+                    return;
+                }
+                var typedDDDD = TypedNativeHandlers.lookupDDDD(name);
+                if (typedDDDD != null) {
+                    b.beginCallNativeDDDD(typedDDDD);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeDDDD();
+                    return;
+                }
                 var typedLLLL = TypedNativeHandlers.lookupLLLL(name);
                 if (typedLLLL != null) {
                     b.beginCallNativeLLLL(typedLLLL);
@@ -4752,6 +4851,34 @@ public final class BytecodeCompiler {
                     b.beginCallNativeOOB(typedOOB);
                     for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
                     b.endCallNativeOOB();
+                    return;
+                }
+                var typedOLB = TypedNativeHandlers.lookupOLB(name);
+                if (typedOLB != null) {
+                    b.beginCallNativeOLB(typedOLB);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOLB();
+                    return;
+                }
+                var typedOOL = TypedNativeHandlers.lookupOOL(name);
+                if (typedOOL != null) {
+                    b.beginCallNativeOOL(typedOOL);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOL();
+                    return;
+                }
+                var typedOOO = TypedNativeHandlers.lookupOOO(name);
+                if (typedOOO != null) {
+                    b.beginCallNativeOOO(typedOOO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeOOO();
+                    return;
+                }
+                var typedLLO = TypedNativeHandlers.lookupLLO(name);
+                if (typedLLO != null) {
+                    b.beginCallNativeLLO(typedLLO);
+                    for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
+                    b.endCallNativeLLO();
                     return;
                 }
                 var typedLLL = TypedNativeHandlers.lookupLLL(name);
@@ -4820,6 +4947,20 @@ public final class BytecodeCompiler {
                     b.endCallNativeOO();
                     return;
                 }
+                var typedDO = TypedNativeHandlers.lookupDO(name);
+                if (typedDO != null) {
+                    b.beginCallNativeDO(typedDO);
+                    emitNode(cn.getArgs().get(0), b, argCount, localMap);
+                    b.endCallNativeDO();
+                    return;
+                }
+                var typedLO = TypedNativeHandlers.lookupLO(name);
+                if (typedLO != null) {
+                    b.beginCallNativeLO(typedLO);
+                    emitNode(cn.getArgs().get(0), b, argCount, localMap);
+                    b.endCallNativeLO();
+                    return;
+                }
                 var typedLL = TypedNativeHandlers.lookupLL(name);
                 if (typedLL != null) {
                     b.beginCallNativeLL(typedLL);
@@ -4871,6 +5012,8 @@ public final class BytecodeCompiler {
                     + "' — supports() should have rejected this");
             }
             boolean needsNode = NativeHandlers.INSTANCE.needsNode(name);
+            // MEZZE_LOG_SCALAR_NATIVE=1: count the calls that reach the generic call (NativeCallCensus).
+            if (NativeCallCensus.ON) NativeCallCensus.name(handler, name);
             if (needsNode) {
                 b.beginCallNativeScalarWithNode(handler);
                 for (NodeIR arg : cn.getArgs()) emitNode(arg, b, argCount, localMap);
@@ -9569,7 +9712,14 @@ public final class BytecodeCompiler {
         // shift so `leftIsParam` picks up the correct slot when captures
         // are present. Simpler: adjust the check below to also accept
         // ReadLocal(paramSlot).
-        var outer = matchBinaryOpAgainstConstOrCapture(body, caps, paramSlot);
+        // A COMPARISON SHAPE IS A LONG SHAPE. Its peel is emitted as an inline long
+        // compare (and FusedLongPipeline takes its right-hand side as a long child), so
+        // it is only sound when the element IS an Int. `http::segments`' `{ x } -> x != ""`
+        // lowers in the stdlib to an InlineBinaryOp(NEQ, StringLit) that Shape A′ took:
+        // every call died in FusedLongPipeline with a String in its long `filterCmpRhs`
+        // (NonLongPredicateFusionTest). Any other element kind calls the predicate.
+        boolean paramLong = fnIR.getParamSlots().get(0) == SlotKind.LONG;
+        var outer = paramLong ? matchBinaryOpAgainstConstOrCapture(body, caps, paramSlot) : null;
         if (outer == null) {
             // Shape F: general catch-all for any capture-free single-param
             // predicate lambda whose body couldn't be classified inline.
@@ -10377,6 +10527,13 @@ public final class BytecodeCompiler {
      * one-field {@code Some} and an empty {@code None} (or a wildcard), so a
      * match this does not fully understand falls back to the generic path.
      */
+    /** Every statement of a block but the one at [skip]. */
+    private static java.util.List<StmtIR> otherStmts(java.util.List<StmtIR> stmts, int skip) {
+        java.util.List<StmtIR> out = new java.util.ArrayList<>(stmts.size() - 1);
+        for (int k = 0; k < stmts.size(); k++) if (k != skip) out.add(stmts.get(k));
+        return out;
+    }
+
     private boolean tryEmitFusedNativeMapGetMatch(MatchIR m, MezzeBytecodeRootNodeGen.Builder b,
                                                   int argCount, BytecodeLocal[] localMap) {
         NodeIR scrutinee = m.getScrutinee();

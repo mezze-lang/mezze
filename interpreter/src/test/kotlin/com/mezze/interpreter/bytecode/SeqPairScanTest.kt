@@ -71,6 +71,18 @@ class SeqPairScanTest {
     }
 
     @Test
+    fun `ends_with`() {
+        // xs = 0..19; s = 13..19 (its tail), t = 12..18 (off by one), long = 0..20 (longer).
+        val setup = "  let xs = seq::range { start = 0, end = 20 }\n  let s = seq::range { start = 13, end = 20 }\n  let t = seq::range { start = 12, end = 19 }\n  let long = seq::range { start = 0, end = 21 }\n  let e = seq::range { start = 0, end = 0 }\n  let one = seq::map { xs = seq::range { start = 0, end = 7 }, f = { x } -> if x == 0 then 99 else x + 13 }"
+        assertEquals(true, b("seq::ends_with { xs = xs, suffix = s }", setup))
+        assertEquals(false, b("seq::ends_with { xs = xs, suffix = t }", setup))
+        assertEquals(false, b("seq::ends_with { xs = xs, suffix = long }", setup))   // suffix longer
+        assertEquals(true, b("seq::ends_with { xs = xs, suffix = e }", setup))       // empty suffix
+        assertEquals(true, b("seq::ends_with { xs = xs, suffix = xs }", setup))      // itself
+        assertEquals(false, b("seq::ends_with { xs = xs, suffix = one }", setup))    // first of the tail differs
+    }
+
+    @Test
     fun `strings and records as elements`() {
         val setup = "  let a = [\"x\", \"yy\", \"z\"]\n  let b2 = [\"x\", \"yy\", \"z\"]\n  let c = [\"x\", \"yy\", \"q\"]\n  let r1 = [{ n = 1, s = \"a\" }, { n = 2, s = \"b\" }]\n  let r2 = [{ n = 1, s = \"a\" }, { n = 2, s = \"b\" }]\n  let r3 = [{ n = 1, s = \"a\" }, { n = 2, s = \"c\" }]"
         assertEquals(true, b("seq::equals { l = a, r = b2 }", setup))

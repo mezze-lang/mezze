@@ -74,8 +74,11 @@ object NativeSignatures {
     /**
      * Optional bootstrap hook. The interpreter sets this so the typechecker
      * can force DSL declarations to load before the first signature query.
-     * Without the hook, the registry simply appears empty and the
-     * IR-builder emits the legacy record-ABI shape — safe but slower.
+     * Without the hook AND without the baked table (a test JVM that lowers
+     * before loading the interpreter), the registry is empty and the
+     * IR-builder emits the legacy record-ABI shape. That is NOT merely slower:
+     * a DSL-declared native has no record-ABI handler, so the function will
+     * not compile ("no-handler"). Install NativeBootstrap before lowering.
      */
     @Volatile private var bootstrap: Runnable? = null
     @Volatile private var bootstrapped = false

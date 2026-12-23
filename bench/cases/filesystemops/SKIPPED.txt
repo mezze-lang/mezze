@@ -1,0 +1,5 @@
+lines	open effect row
+watch	open effect row
+with_lines	open effect row
+with_read	open effect row
+with_write	open effect row

@@ -4,24 +4,38 @@
 
 # channel
 
-`std::effects::async::channel` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::async::channel` · 10 operations · 6 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `chan` | **UNMEASURED** | | | | |
-| `chan_bounded` | **UNMEASURED** | | | | |
+| `chan` | 27 497 | 20000 | 1 | — | channelops:1 |
+| `chan_bounded` | 1 662 192 | 20000 | 83 | — | channelops:2 |
 | `close` | **UNMEASURED** | | | | |
-| `is_closed` | **UNMEASURED** | | | | |
+| `is_closed` | 9 687 | 20000 | 0 | — | channelops:3 |
 | `recv` | **UNMEASURED** | | | | |
 | `recv_any` | **UNMEASURED** | | | | |
 | `recv_any_timeout` | **UNMEASURED** | | | | |
-| `send` | **UNMEASURED** | | | | |
-| `try_recv` | **UNMEASURED** | | | | |
-| `try_send` | **UNMEASURED** | | | | |
+| `send` | 106 161 | 20000 | 5 | — | channelops:4 |
+| `try_recv` | 9 137 | 20000 | 0 | — | channelops:4 |
+| `try_send` | 23 141 | 20000 | 1 | — | channelops:5 |
 
-## Unmeasured (10 of 10)
+## Unmeasured (4 of 10)
 
-`chan`, `chan_bounded`, `close`, `is_closed`, `recv`, `recv_any`, `recv_any_timeout`, `send`, `try_recv`, `try_send`
+`close`, `recv`, `recv_any`, `recv_any_timeout`
+
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `channel::chan_bounded_typed` | 1 524 393 | channelops:2 |
+| `channel::chan_typed` | 21 462 | channelops:1 |
+| `channel::is_closed_typed` | 2 446 | channelops:3 |
+| `channel::try_recv_typed` | 3 124 | channelops:4 |
+| `channel::try_send_typed` | 10 994 | channelops:5 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `channel::set`) are NOT counted here — the scan looks for

@@ -1,0 +1,5 @@
+flat_map	callback {x} -> Deque 'b
+from_iter	argument it: Iter 'a
+partition	result { pass: Deque 'a, fail: Deque 'a }
+span	result { l: Deque 'a, r: Deque 'a }
+split_at	result { l: Deque 'a, r: Deque 'a }

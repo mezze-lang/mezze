@@ -35,7 +35,7 @@ internal object Conversions {
             a == "Str" && (written is ParsedIntLit || written is ParsedFloatLit) -> edit("\"${number(written)}\"", "write it as text")
             a == "Str" && g in TO_STR && (written is ParsedIdentifier || written is ParsedMemberAccess) ->
                 edit(".to_str {}", "make a Str of it", com.mezze.language.parsedast.diagnostics.FixHint.Placement.AFTER)
-            g == "Int" && a == "Float" && written is ParsedIntLit -> edit("${written.value}.0", "write it as a Float")
+            g == "Int" && a == "Float" && written is ParsedIntLit -> edit("${written.digits()}.0", "write it as a Float")
             asked is MezzeType.FunctionType && given !is MezzeType.FunctionType && written is ParsedFunctionCall -> {
                 val params = (asked.paramType as? MezzeType.RecordType)?.fields?.keys.orEmpty()
                 val takes = if (params.isEmpty()) "{}" else "{ ${params.joinToString(", ")} }"
@@ -57,7 +57,7 @@ internal object Conversions {
             g == "Str" && a in NUMBERS && literal == null -> "to read ${article(a!!)} from text, use `${a.lowercase()}::from_str { s = ${text ?: "…"} }` (with `use std::${a.lowercase()}`) — the result is an `Option $a`, so match the result: `match … is Some { val } -> val, None -> …`"
             a == "Str" && (written is ParsedIntLit || written is ParsedFloatLit) -> "write it as text: `\"${number(written)}\"`"
             a == "Str" && g in TO_STR -> "make a Str of the value: `${text?.let { if (written is ParsedIdentifier || written is ParsedMemberAccess) it else "($it)" } ?: "x"}.to_str {}`"
-            g == "Int" && a == "Float" && written is ParsedIntLit -> "write it as a Float: `${written.value}.0`"
+            g == "Int" && a == "Float" && written is ParsedIntLit -> "write it as a Float: `${written.digits()}.0`"
             wrapper(given) != null && !sameWrapper(asked, given) -> wrapper(given)!!.let { (kind, shape) ->
                 "${text?.let { "`$it`" } ?: "this"} is $kind, not the value inside it: take the value out first — `match ${text ?: "x"} is $shape`"
             }
@@ -81,7 +81,7 @@ internal object Conversions {
     }
 
     private fun number(e: ParsedExpr): String = when (e) {
-        is ParsedIntLit -> e.value.toString()
+        is ParsedIntLit -> e.digits()
         is ParsedFloatLit -> e.value.toString()
         else -> "…"
     }
@@ -110,7 +110,7 @@ internal object Conversions {
     fun short(e: ParsedExpr?): String? = when (e) {
         is ParsedIdentifier -> (e.qualifier?.let { q -> q.segments.joinToString("::") + "::" } ?: "") + e.localName
         is ParsedMemberAccess -> short(e.receiver)?.let { "$it.${e.member}" }
-        is ParsedIntLit -> e.value.toString()
+        is ParsedIntLit -> e.digits()
         is ParsedStringLit -> (e.parts.singleOrNull() as? ParsedStringPart.Literal)?.let { "\"${it.value}\"" }
         is ParsedFunctionCall -> short(e.function)?.let { "$it { … }" }
         else -> null

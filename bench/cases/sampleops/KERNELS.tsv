@@ -1,0 +1,5 @@
+1	choose	{ bound: Int } -> Int <Sample>
+2	int_between	{ min: Int, max: Int } -> Int <Sample>
+3	one_of	{ xs: ['a], def: 'a } -> 'a <Sample>
+4	scripted	{ values: ['a], key: Int, op: Int } -> 'a
+5	size	{} -> Nat <Sample>

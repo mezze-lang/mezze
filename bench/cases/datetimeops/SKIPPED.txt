@@ -1,0 +1,7 @@
+compose	argument dt: DateTime
+decompose	result DateTime
+test_clock_advance	argument c: TestClock
+test_clock_at	result TestClock
+test_clock_monotonic	argument c: TestClock
+test_clock_now	argument c: TestClock
+test_clock_set	argument c: TestClock

@@ -136,6 +136,14 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
      * element copies the tail, and building one element at a time was O(n^2) — the same
      * defect as {@code MezzeSortedMap.fromUnsorted} fixes (2026-12-19).
      */
+    /** The first {@code n} of {@code elems}, which the caller guarantees are ASCENDING and
+     *  UNIQUE under {@code comparator} (a filter or a range of a sorted set), as a sorted set
+     *  with no comparison — an {@link #addObject} per survivor binary-searched each through the
+     *  comparator, a guest call per probe. See {@code MezzeSortedMap.ofSorted}. */
+    public static <A> MezzeSortedSet<A> ofSorted(Object[] elems, int n, Comparator<?> comparator) {
+        return new MezzeSortedSet<>(n == elems.length ? elems : Arrays.copyOf(elems, n), n, comparator, null);
+    }
+
     @SuppressWarnings("unchecked")
     public static <A> MezzeSortedSet<A> fromUnsorted(Object[] elems, int n, Comparator<?> comparator) {
         if (n == 0) return (MezzeSortedSet<A>) empty((Comparator<? super A>) comparator);
@@ -718,6 +726,36 @@ public final class MezzeSortedSet<A> implements TruffleObject, Iterable<A> {
             result[k++] = other.elements[j++];
         }
 
+        return new MezzeSortedSet<>(Arrays.copyOf(result, k), customComparator);
+    }
+
+    /**
+     * The elements in exactly one of the two sets, by one merge of the two sorted arrays —
+     * one comparison per step, every result written in order.
+     *
+     * <p>It was two membership passes adding each survivor with {@link #addObject}: the
+     * second pass appended the other set's elements behind the first's, out of order, so
+     * each one copied the tail — `sorted_set::symmetric_difference` grew 4.4x from 200 to
+     * 20 000 elements (`bench/cases/sorted_setops`, 2026-12-19).
+     */
+    public MezzeSortedSet<A> symmetricDifference(MezzeSortedSet<A> other) {
+        if (isEmpty()) return other;
+        if (other.isEmpty()) return this;
+        Object[] result = new Object[length + other.length];
+        int i = 0, j = 0, k = 0;
+        while (i < length && j < other.length) {
+            int cmp = compareElements(elements[i], other.elements[j]);
+            if (cmp < 0) {
+                result[k++] = elements[i++];
+            } else if (cmp > 0) {
+                result[k++] = other.elements[j++];
+            } else {
+                i++;
+                j++;   // in both: in neither result
+            }
+        }
+        while (i < length) result[k++] = elements[i++];
+        while (j < other.length) result[k++] = other.elements[j++];
         return new MezzeSortedSet<>(Arrays.copyOf(result, k), customComparator);
     }
 

@@ -105,4 +105,35 @@ class ScopedWithTest {
         """
         assertEquals(42L, eval(source))
     }
+
+    // The loser counts were taken AFTER `scope_cancel_all`, and a cancelled promise reads as done, so both answered
+    // 0 with a loser still sleeping. Found 2026-12-22 by calling each scoped join policy.
+    private fun losers(policy: String, pattern: String) = eval("""
+        use std::effects::async::{ Async, LoomAsync, scope_spawn, scoped_with, sleep }
+        use std::effects::time::{ Time, SystemTime }
+
+        let main = {} -> do
+          let outcome = scoped_with {
+            policy = $policy,
+            body = { sc } -> [
+              scope_spawn { sc = sc, f = {} -> 1 },
+              scope_spawn { sc = sc, f = {} -> do
+                sleep { ms = 5000 }
+                2 },
+            ]
+          }
+          match outcome is
+            $pattern
+            _ -> 0 - 1
+
+        perform SystemTime in perform LoomAsync in main {}
+    """)
+
+    @Test
+    fun `OnSuccess counts the loser it cancelled`() =
+        assertEquals(1L, losers("OnSuccess", "OnSuccessOutcome { losers_cancelled, ... } -> losers_cancelled"))
+
+    @Test
+    fun `OnFirst counts the loser it cancelled`() =
+        assertEquals(1L, losers("OnFirst", "OnFirstOutcome { cancelled, ... } -> cancelled"))
 }

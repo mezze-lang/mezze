@@ -1,0 +1,12 @@
+[package]
+name = "trigops"
+version = "0.1.0"
+
+[[app]]
+name = "trigops"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

@@ -65,7 +65,7 @@ class PositionalArgs(
     override val callNode: IndirectCallNode? = null,
     override val callerNode: com.mezze.interpreter.nodes.MezzeNode? = null,
 ) : NativeArgs {
-    override fun long(i: Int): Long = values[i] as Long
+    override fun long(i: Int): Long = com.mezze.interpreter.values.BigInts.sat(values[i])   // a growing Int past 64 bits saturates (index / count / size)
     override fun double(i: Int): Double = values[i] as Double
     override fun bool(i: Int): Boolean = values[i] as Boolean
     override fun string(i: Int): String = values[i] as String

@@ -1,0 +1,36 @@
+mezze fs 13 write_text  21709750 ps/elem  sum=2000
+mezze fs 2 append_text  5283591 ps/elem  sum=2000
+mezze fs 4 create_exclusive  6286205 ps/elem  sum=2000
+mezze fs 1 append_bytes  5216910 ps/elem  sum=2000
+mezze fs 3 create_directories  9106283 ps/elem  sum=0
+mezze fs 14 write_text_mkdirs  22551326 ps/elem  sum=2000
+mezze fs 7 exists  1892950 ps/elem  sum=2000
+mezze fs 8 file_size  1340741 ps/elem  sum=2000
+mezze fs 9 is_directory  1472077 ps/elem  sum=2000
+mezze fs 10 is_file  1806685 ps/elem  sum=2000
+mezze fs 11 read_text  4518230 ps/elem  sum=2000
+mezze fs 12 read_text_or  4588031 ps/elem  sum=2000
+mezze fs 6 ensure_directory  1357781 ps/elem  sum=0
+mezze fs 5 delete_recursive  4664424 ps/elem  sum=0
+java 1 write_text  21155492 ps/elem  sum=2000
+java 2 read_text  4138532 ps/elem  sum=2000
+java 3 exists  1025013 ps/elem  sum=2000
+java 4 append_text  4689322 ps/elem  sum=2000
+java 12 readAttributes (present)  1074195 ps/elem  sum=2000
+mezze db 1 insert in one tx  23605405 ps/elem  sum=2000
+mezze db 2 point select  10058885 ps/elem  sum=5997000
+mezze db 3 select all  1683479 ps/elem  sum=2000
+java 8 sqlite insert tx  15021013 ps/elem  sum=2000
+java 9 sqlite point select  6698550 ps/elem  sum=5997000
+java 10 sqlite select all  459415 ps/elem  sum=2000
+mezze net 1 round trip  28552703 ps/elem  sum=32000
+mezze net 2 connect + rt  101233871 ps/elem  sum=32000
+java 5 tcp round trip  24465874 ps/elem  sum=32000
+java 6 tcp connect+rt  70410932 ps/elem  sum=32000
+mezze http 1 GET simple  122532685 ps/elem  sum=100000
+mezze http 2 GET pooled  139315332 ps/elem  sum=100000
+mezze http 3 GET param pooled  75464674 ps/elem  sum=100000
+java 7 http GET  60123436 ps/elem  sum=100000
+2
+
+[exited with code 0]

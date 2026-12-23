@@ -1,0 +1,4 @@
+1	equal_range	{ xs: List 'a, target: 'a } with Ord 'a -> { start: Int, end: Int }
+2	partition	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> { pass: List 'a, fail: List 'a } <...>
+3	span	{ xs: List 'a, p: { x: 'a } -> Bool <...> } -> { l: List 'a, r: List 'a } <...>
+4	split_at	{ xs: List 'a, i: Int } -> { l: List 'a, r: List 'a }

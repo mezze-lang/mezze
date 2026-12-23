@@ -307,18 +307,12 @@ public final class ParallelNatives {
      * boxed-storage scalar loop when the seq isn't a LongSeqStorage.
      */
     @TruffleBoundary
-    public static long parallelSumLong(MezzeRecord args) {
+    public static Object parallelSumLong(MezzeRecord args) {
         Object xs = args.getField("xs");
         if (!(xs instanceof com.mezze.datastructures.seq.MezzeSeq seq)) return 0L;
         com.mezze.datastructures.seq.SeqStorage storage = seq.getStorage();
         if (!(storage instanceof com.mezze.datastructures.seq.LongSeqStorage lss)) {
-            long total = 0L;
-            for (int i = 0; i < seq.size(); i++) {
-                Object elem = seq.get(i);
-                if (elem instanceof Long l) total += l;
-                else if (elem instanceof Integer n2) total += n2;
-            }
-            return total;
+            return com.mezze.datastructures.util.ExactLong.sumObjects(seq);   // exact: the growing Int
         }
         long[] data = lss.getArray();
         int n = data.length;
@@ -326,11 +320,11 @@ public final class ParallelNatives {
 
         int chunks = chunkCountForParallelism(n);
         if (chunks == 1) {
-            return com.mezze.datastructures.util.VectorOps.sumLongRange(data, 0, n);
+            return com.mezze.datastructures.util.ExactLong.sum(data, 0, n);   // exact: the growing Int
         }
 
         int chunkSize = (n + chunks - 1) / chunks;
-        long[] partials = new long[chunks];
+        Object[] partials = new Object[chunks];   // exact partials: the growing Int
         ForkJoinPool pool = ForkJoinPool.commonPool();
         @SuppressWarnings("unchecked")
         ForkJoinTask<Void>[] tasks = new ForkJoinTask[chunks - 1];
@@ -340,8 +334,7 @@ public final class ParallelNatives {
             final int to = Math.min(from + chunkSize, n);
             tasks[c] = new RecursiveTask<Void>() {
                 @Override protected Void compute() {
-                    partials[idx] = com.mezze.datastructures.util.VectorOps
-                        .sumLongRange(data, from, to);
+                    partials[idx] = com.mezze.datastructures.util.ExactLong.sum(data, from, to - from);
                     return null;
                 }
             };
@@ -350,31 +343,24 @@ public final class ParallelNatives {
         // Last chunk runs inline on this thread.
         {
             int from = (chunks - 1) * chunkSize;
-            partials[chunks - 1] = com.mezze.datastructures.util.VectorOps
-                .sumLongRange(data, from, n);
+            partials[chunks - 1] = com.mezze.datastructures.util.ExactLong.sum(data, from, n - from);
         }
         for (int c = 0; c < chunks - 1; c++) tasks[c].join();
 
-        long total = 0L;
-        for (long p : partials) total += p;
+        Object total = 0L;
+        for (Object p : partials) total = com.mezze.datastructures.util.ExactLong.add(total, p);
         return total;
     }
 
     /** Parallel SIMD product over a Seq of Ints. Same shape as
      *  {@link #parallelSumLong}. */
     @TruffleBoundary
-    public static long parallelProductLong(MezzeRecord args) {
+    public static Object parallelProductLong(MezzeRecord args) {
         Object xs = args.getField("xs");
         if (!(xs instanceof com.mezze.datastructures.seq.MezzeSeq seq)) return 1L;
         com.mezze.datastructures.seq.SeqStorage storage = seq.getStorage();
         if (!(storage instanceof com.mezze.datastructures.seq.LongSeqStorage lss)) {
-            long result = 1L;
-            for (int i = 0; i < seq.size(); i++) {
-                Object elem = seq.get(i);
-                if (elem instanceof Long l) result *= l;
-                else if (elem instanceof Integer n2) result *= n2;
-            }
-            return result;
+            return com.mezze.datastructures.util.ExactLong.productObjects(seq);   // exact: the growing Int
         }
         long[] data = lss.getArray();
         int n = data.length;
@@ -382,11 +368,11 @@ public final class ParallelNatives {
 
         int chunks = chunkCountForParallelism(n);
         if (chunks == 1) {
-            return com.mezze.datastructures.util.VectorOps.productLongRange(data, 0, n);
+            return com.mezze.datastructures.util.ExactLong.product(data, 0, n);   // exact: the growing Int
         }
 
         int chunkSize = (n + chunks - 1) / chunks;
-        long[] partials = new long[chunks];
+        Object[] partials = new Object[chunks];   // exact partials: the growing Int
         ForkJoinPool pool = ForkJoinPool.commonPool();
         @SuppressWarnings("unchecked")
         ForkJoinTask<Void>[] tasks = new ForkJoinTask[chunks - 1];
@@ -396,8 +382,7 @@ public final class ParallelNatives {
             final int to = Math.min(from + chunkSize, n);
             tasks[c] = new RecursiveTask<Void>() {
                 @Override protected Void compute() {
-                    partials[idx] = com.mezze.datastructures.util.VectorOps
-                        .productLongRange(data, from, to);
+                    partials[idx] = com.mezze.datastructures.util.ExactLong.product(data, from, to - from);
                     return null;
                 }
             };
@@ -405,13 +390,12 @@ public final class ParallelNatives {
         }
         {
             int from = (chunks - 1) * chunkSize;
-            partials[chunks - 1] = com.mezze.datastructures.util.VectorOps
-                .productLongRange(data, from, n);
+            partials[chunks - 1] = com.mezze.datastructures.util.ExactLong.product(data, from, n - from);
         }
         for (int c = 0; c < chunks - 1; c++) tasks[c].join();
 
-        long total = 1L;
-        for (long p : partials) total *= p;
+        Object total = 1L;
+        for (Object p : partials) total = com.mezze.datastructures.util.ExactLong.multiply(total, p);
         return total;
     }
 

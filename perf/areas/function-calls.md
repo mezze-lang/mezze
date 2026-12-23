@@ -841,3 +841,19 @@ TIER-1 code and stay there for the whole call — Truffle cannot replace a runni
 loop. A sampling profile of the "slow" loop showed 35% of time in
 `OptimizedCallTarget.onLoopCount`, which only first-tier code maintains. At 5e7
 iterations these kernels read 1 300–1 900 ps; at 1e9, 540–740.
+
+## A local lambda only ever called directly is not built (2026-12-21)
+
+`bench/cases/mechsurface`: a closure bound in a loop body and called at once (k2) cost 4 933 ps an iteration,
+the same loop calling a TOP-LEVEL function (k8) 428, and the closure built but never called (k9) 4 444 — so the
+whole cost was BUILDING it. The call was already devirtualized (`CallIndirectScalarIR` on a known local lambda ->
+`CallDirect2` with the captures in front, force-inlined); the `let` still emitted `MakeLambda` + `StoreLocal`, a
+`MezzeFunction` per iteration nothing read. Now not emitted when every use is such a call (`LambdaUses`, scanning
+the WHOLE block — conservative: any read, write, capture, tail call or rebinding of the slot keeps it).
+k2 4 933 -> **638**, k9 4 444 -> **635**; k3 (stored in a record — a real use) unchanged. `LocalLambdaNotBuiltTest`.
+
+Two traps on the way, both caught by the gates: the skip was first gated on `debug`, which in that loop means
+"source attached" and is TRUE for every built app (no effect at all); and a RECURSIVE local lambda captures its
+own slot, which a scan of only the statements after the `let` missed (37 interpreter tests, "Frame slot kind
+Object expected, but got Illegal").
+

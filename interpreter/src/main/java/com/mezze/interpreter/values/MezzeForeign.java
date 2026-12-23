@@ -66,6 +66,11 @@ public final class MezzeForeign implements TruffleObject {
     // with the same id so the chain keeps working. null ⇒ the zero-overhead main
     // path (no enter/leave), which is every non-sandbox foreign.
     final Long innerContextId;
+    // The inner context itself, when the code that tagged this handle had it in hand (2026-12-22): a value op
+    // on an inner-context foreign looked its context up by id in a map — through MezzeContext.nativeState —
+    // on EVERY message (JFR, bench/cases/polyglot_js read: ~14% of samples). Null when unknown; the id stays the
+    // identity, and a closed context falls back to the lookup (PolyglotNatives.onForeign).
+    final com.oracle.truffle.api.TruffleContext innerContext;
 
     public MezzeForeign(Object delegate, String sourceLanguage) {
         this(delegate, sourceLanguage, null, null);
@@ -76,12 +81,29 @@ public final class MezzeForeign implements TruffleObject {
     }
 
     public MezzeForeign(Object delegate, String sourceLanguage, Object carriedError, Long innerContextId) {
+        this(delegate, sourceLanguage, carriedError, innerContextId, null);
+    }
+
+    public MezzeForeign(Object delegate, String sourceLanguage, Object carriedError, Long innerContextId,
+                        com.oracle.truffle.api.TruffleContext innerContext) {
         // Never wrap a null delegate — replace with MezzeNull so InteropLibrary
         // delegation never NPEs on the receiver.
         this.delegate = delegate == null ? MezzeNull.INSTANCE : delegate;
         this.sourceLanguage = sourceLanguage == null ? "unknown" : sourceLanguage;
         this.carriedError = carriedError;
         this.innerContextId = innerContextId;
+        this.innerContext = innerContextId == null ? null : innerContext;
+    }
+
+    /** The inner context this handle was tagged in, when known (see the field). */
+    public com.oracle.truffle.api.TruffleContext getInnerContext() {
+        return innerContext;
+    }
+
+    /** {@link #withInnerContext(Long)} that also carries the context object. */
+    public MezzeForeign withInnerContext(Long id, com.oracle.truffle.api.TruffleContext ctx) {
+        if (carriedError != null || id == null) return this;
+        return new MezzeForeign(delegate, sourceLanguage, null, id, ctx);
     }
 
     /** An errored foreign carrying `error` (an InteropError variant). */

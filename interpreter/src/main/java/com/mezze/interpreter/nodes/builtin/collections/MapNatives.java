@@ -339,8 +339,19 @@ public final class MapNatives {
      * One `@TruffleBoundary` for the whole loop, not one per element.
      */
     @TruffleBoundary
-    public static long sumValues(MezzeMap map) {
-        return map.storage().sumLongValues();
+    public static Object sumValues(MezzeMap map) {
+        try {
+            return map.storage().sumLongValues();
+        } catch (ArithmeticException grows) {
+            // The GROWING Int: the total (or a value) left 64 bits.
+            Object[] acc = {0L};
+            map.walkEntries((k, v) -> {
+                if (v instanceof Long || v instanceof Integer || v instanceof java.math.BigInteger) {
+                    acc[0] = com.mezze.datastructures.util.ExactLong.add(acc[0], v instanceof Integer i ? (Object) (long) i : v);
+                }
+            });
+            return acc[0];
+        }
     }
 
     public static Object fold(MezzeMap map, Object init, MezzeFunction folder,
@@ -610,6 +621,40 @@ public final class MapNatives {
     @TruffleBoundary
     public static MezzeMap withValuesSeq(MezzeMap map, MezzeSeq vs) {
         return map.withValuesFrom(vs);
+    }
+
+    /**
+     * THE KEYS AND VALUES COPIES OF A FUSED MAP CHAIN, as a pair: the fold / count / map_values chains zip
+     * `keys_seq` with `values_seq` of the same map, each a full trie walk. Whichever of the pair runs first
+     * walks ONCE for both and leaves the other column for the second, on this thread, keyed by the map's
+     * identity; the second takes it and clears it. A map whose storage cannot hand out both columns as
+     * primitives — or a second call for another map — just copies as before. Emitted only by the fusion pass
+     * (ChainCanonicalizer), which evaluates both sources before its loop starts.
+     */
+    @TruffleBoundary
+    public static MezzeSeq keysSeqPaired(MezzeMap map) {
+        return pairedColumn(map, true);
+    }
+
+    @TruffleBoundary
+    public static MezzeSeq valuesSeqPaired(MezzeMap map) {
+        return pairedColumn(map, false);
+    }
+
+    private static final ThreadLocal<Object[]> PAIRED = new ThreadLocal<>();
+
+    private static MezzeSeq pairedColumn(MezzeMap map, boolean keys) {
+        Object[] left = PAIRED.get();
+        if (left != null) {
+            PAIRED.remove();
+            if (left[0] == map && (Boolean) left[2] == keys) return (MezzeSeq) left[1];
+        }
+        long[][] cols = map.columnsLongOrNull();
+        if (cols == null) return keys ? keysSeq(map) : valuesSeq(map);
+        MezzeSeq ks = MezzeSeq.fromLongs(cols[0]);
+        MezzeSeq vs = MezzeSeq.fromLongs(cols[1]);
+        PAIRED.set(new Object[] {map, keys ? vs : ks, !keys});
+        return keys ? ks : vs;
     }
 
     @TruffleBoundary

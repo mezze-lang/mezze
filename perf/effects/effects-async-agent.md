@@ -4,24 +4,38 @@
 
 # agent
 
-`std::effects::async::agent` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::async::agent` · 10 operations · 8 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `agent` | **UNMEASURED** | | | | |
-| `agent_error` | **UNMEASURED** | | | | |
-| `await_agent` | **UNMEASURED** | | | | |
+| `agent` | 22 922 | 20000 | 1 | — | agentops:1 |
+| `agent_error` | 8 322 | 20000 | 0 | — | agentops:2 |
+| `await_agent` | 26 385 | 20000 | 1 | — | agentops:3 |
 | `await_agent_timeout` | **UNMEASURED** | | | | |
-| `deref_agent` | **UNMEASURED** | | | | |
-| `has_error` | **UNMEASURED** | | | | |
-| `restart_agent` | **UNMEASURED** | | | | |
-| `send` | **UNMEASURED** | | | | |
-| `send_off` | **UNMEASURED** | | | | |
+| `deref_agent` | 8 613 | 20000 | 0 | — | agentops:4 |
+| `has_error` | 8 889 | 20000 | 0 | — | agentops:5 |
+| `restart_agent` | 18 395 | 20000 | 0 | — | agentops:6 |
+| `send` | 165 896 | 20000 | 8 | — | agentops:7 |
+| `send_off` | — | | | | called in agentops, no number |
 | `set_error_handler` | **UNMEASURED** | | | | |
 
-## Unmeasured (10 of 10)
+## Unmeasured (2 of 10)
 
-`agent`, `agent_error`, `await_agent`, `await_agent_timeout`, `deref_agent`, `has_error`, `restart_agent`, `send`, `send_off`, `set_error_handler`
+`await_agent_timeout`, `set_error_handler`
+
+## Rows that bind to no declared op (5)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `agent::agent_error_typed` | 3 094 | agentops:2 |
+| `agent::agent_typed` | 14 537 | agentops:1 |
+| `agent::deref_agent_typed` | 2 875 | agentops:4 |
+| `agent::has_error_typed` | 3 103 | agentops:5 |
+| `agent::restart_agent_typed` | 7 932 | agentops:6 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `agent::set`) are NOT counted here — the scan looks for

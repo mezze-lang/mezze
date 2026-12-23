@@ -4,33 +4,33 @@
 
 # filesystem
 
-`std::effects::filesystem` · 19 operations · 0 with a bench row · 0 with a number
+`std::effects::filesystem` · 19 operations · 14 with a bench row · 14 with a number · walk floor `filesystem::read_text_or` = 3 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `append_bytes` | **UNMEASURED** | | | | |
-| `append_text` | **UNMEASURED** | | | | |
-| `create_directories` | **UNMEASURED** | | | | |
-| `create_exclusive` | **UNMEASURED** | | | | |
-| `delete_recursive` | **UNMEASURED** | | | | |
-| `ensure_directory` | **UNMEASURED** | | | | |
-| `exists` | **UNMEASURED** | | | | |
-| `file_size` | **UNMEASURED** | | | | |
-| `is_directory` | **UNMEASURED** | | | | |
-| `is_file` | **UNMEASURED** | | | | |
+| `append_bytes` | 269 923 | 20000 | 13 | 4.3x walk | filesystemops:1 |
+| `append_text` | 274 046 | 20000 | 13 | 4.3x walk | filesystemops:2 |
+| `create_directories` | 447 733 | 20000 | 22 | 7.3x walk | filesystemops:3 |
+| `create_exclusive` | 225 274 | 20000 | 11 | 3.7x walk | filesystemops:4 |
+| `delete_recursive` | 88 459 | 20000 | 4 | 1.3x walk | filesystemops:5 |
+| `ensure_directory` | 561 119 | 20000 | 28 | 9.3x walk | filesystemops:6 |
+| `exists` | 81 439 | 20000 | 4 | 1.3x walk | filesystemops:7 |
+| `file_size` | 82 272 | 20000 | 4 | 1.3x walk | filesystemops:8 |
+| `is_directory` | 85 376 | 20000 | 4 | 1.3x walk | filesystemops:9 |
+| `is_file` | 82 913 | 20000 | 4 | 1.3x walk | filesystemops:10 |
 | `lines` | **UNMEASURED** | | | | |
-| `read_text` | **UNMEASURED** | | | | |
-| `read_text_or` | **UNMEASURED** | | | | |
+| `read_text` | 81 913 | 20000 | 4 | 1.3x walk | filesystemops:11 |
+| `read_text_or` | 79 550 | 20000 | 3 | 1.0x walk | filesystemops:12 |
 | `watch` | **UNMEASURED** | | | | |
 | `with_lines` | **UNMEASURED** | | | | |
 | `with_read` | **UNMEASURED** | | | | |
 | `with_write` | **UNMEASURED** | | | | |
-| `write_text` | **UNMEASURED** | | | | |
-| `write_text_mkdirs` | **UNMEASURED** | | | | |
+| `write_text` | 227 523 | 20000 | 11 | 3.7x walk | filesystemops:13 |
+| `write_text_mkdirs` | 425 311 | 20000 | 21 | 7.0x walk | filesystemops:14 |
 
-## Unmeasured (19 of 19)
+## Unmeasured (5 of 19)
 
-`append_bytes`, `append_text`, `create_directories`, `create_exclusive`, `delete_recursive`, `ensure_directory`, `exists`, `file_size`, `is_directory`, `is_file`, `lines`, `read_text`, `read_text_or`, `watch`, `with_lines`, `with_read`, `with_write`, `write_text`, `write_text_mkdirs`
+`lines`, `watch`, `with_lines`, `with_read`, `with_write`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `filesystem::set`) are NOT counted here — the scan looks for

@@ -4,16 +4,16 @@
 
 # process
 
-`std::effects::process` · 2 operations · 0 with a bench row · 0 with a number
+`std::effects::process` · 2 operations · 1 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `exit` | **UNMEASURED** | | | | |
-| `pid` | **UNMEASURED** | | | | |
+| `pid` | 8 421 | 20000 | 0 | — | processops:1 |
 
-## Unmeasured (2 of 2)
+## Unmeasured (1 of 2)
 
-`exit`, `pid`
+`exit`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `process::set`) are NOT counted here — the scan looks for

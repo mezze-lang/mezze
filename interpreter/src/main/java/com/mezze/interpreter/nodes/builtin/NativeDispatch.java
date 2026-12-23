@@ -1,5 +1,7 @@
 package com.mezze.interpreter.nodes.builtin;
 
+import com.mezze.interpreter.values.BigInts;
+
 import com.mezze.interpreter.runtime.NativeTypeMismatchException;
 
 import com.mezze.datastructures.bytes.MezzeBytes;
@@ -419,73 +421,69 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerIntHandlers() {
         reg("__native_int_add", (r, c) ->
-            PrimitiveNatives.intAdd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.add(getField(r, "l"), getField(r, "r")));
         reg("__native_int_subtract", (r, c) ->
-            PrimitiveNatives.intSubtract(getLong(r, "l"), getLong(r, "r")));
+            BigInts.subtract(getField(r, "l"), getField(r, "r")));
         reg("__native_int_multiply", (r, c) ->
-            PrimitiveNatives.intMultiply(getLong(r, "l"), getLong(r, "r")));
+            BigInts.multiply(getField(r, "l"), getField(r, "r")));
         reg("__native_int_divide", (r, c) ->
-            PrimitiveNatives.intDivide(getLong(r, "l"), getLong(r, "r")));
+            BigInts.divide(getField(r, "l"), getField(r, "r")));
         reg("__native_int_modulo", (r, c) ->
-            PrimitiveNatives.intModulo(getLong(r, "l"), getLong(r, "r")));
+            BigInts.remainder(getField(r, "l"), getField(r, "r")));
         reg("__native_structural_hash", (r, c) ->
             PrimitiveNatives.structuralHash(getField(r, "it")));
         reg("__native_int_to_str", (r, c) ->
-            PrimitiveNatives.intToString(getLong(r, "n")));
+            BigInts.toString(getField(r, "n")));
         reg("__native_int_abs", (r, c) ->
-            PrimitiveNatives.intAbs(getLong(r, "n")));
+            BigInts.abs(getField(r, "n")));
         reg("__native_int_min", (r, c) ->
-            PrimitiveNatives.intMin(getLong(r, "l"), getLong(r, "r")));
+            BigInts.min(getField(r, "l"), getField(r, "r")));
         reg("__native_int_max", (r, c) ->
-            PrimitiveNatives.intMax(getLong(r, "l"), getLong(r, "r")));
+            BigInts.max(getField(r, "l"), getField(r, "r")));
         reg("__native_int_clamp", (r, c) ->
-            PrimitiveNatives.intClamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
+            BigInts.clamp(getField(r, "n"), getField(r, "min"), getField(r, "max")));
         reg("__native_int_sign", (r, c) ->
-            PrimitiveNatives.intSign(getLong(r, "n")));
+            BigInts.sign(getField(r, "n")));
         reg("__native_int_neg", (r, c) ->
-            PrimitiveNatives.intNegate(getLong(r, "n")));
+            BigInts.negate(getField(r, "n")));
         reg("__native_int_eq", (r, c) ->
-            PrimitiveNatives.intEq(getLong(r, "l"), getLong(r, "r")));
+            BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_int_neq", (r, c) ->
-            PrimitiveNatives.intNeq(getLong(r, "l"), getLong(r, "r")));
+            !BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_int_lt", (r, c) ->
-            PrimitiveNatives.intLt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) < 0);
         reg("__native_int_le", (r, c) ->
-            PrimitiveNatives.intLte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) <= 0);
         reg("__native_int_gt", (r, c) ->
-            PrimitiveNatives.intGt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) > 0);
         reg("__native_int_ge", (r, c) ->
-            PrimitiveNatives.intGte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) >= 0);
         reg("__native_int_from_string", (r, c) ->
             intFromString(getString(r, "s")));
         reg("__native_int_from_nat", (r, c) ->
-            getLong(r, "n"));
+            getField(r, "n"));
         reg("__native_int_to_float", (r, c) ->
-            PrimitiveNatives.intToFloat(getLong(r, "n")));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_int_to_nat", (r, c) -> {
-            long n = getLong(r, "n");
-            return n >= 0 ? MezzeVariant.some(n) : MezzeVariant.none();
+            Object n = getField(r, "n");
+            return (Long) BigInts.sign(n) >= 0 ? MezzeVariant.some(n) : MezzeVariant.none();
         });
         reg("__native_int_pow", (r, c) ->
-            PrimitiveNatives.intPow(getLong(r, "base"), getLong(r, "exp")));
+            BigInts.pow(getField(r, "base"), getField(r, "exp")));
         reg("__native_int_gcd", (r, c) ->
-            intGcd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.gcd(getField(r, "l"), getField(r, "r")));
         reg("__native_int_lcm", (r, c) ->
-            intLcm(getLong(r, "l"), getLong(r, "r")));
+            BigInts.lcm(getField(r, "l"), getField(r, "r")));
         reg("__native_int_is_even", (r, c) ->
-            getLong(r, "n") % 2 == 0);
+            BigInts.isEven(getField(r, "n")));
         reg("__native_int_is_odd", (r, c) ->
-            getLong(r, "n") % 2 != 0);
+            !BigInts.isEven(getField(r, "n")));
     }
 
     @TruffleBoundary
     private static MezzeVariant intFromString(String s) {
-        try {
-            long value = Long.parseLong(s.trim());
-            return MezzeVariant.some(value);
-        } catch (NumberFormatException e) {
-            return MezzeVariant.none();
-        }
+        Long v = com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseLongOrNull(s);
+        return v != null ? MezzeVariant.some(v) : MezzeVariant.none();
     }
 
     private static long intGcd(long a, long b) {
@@ -510,7 +508,7 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_float_to_str", (r, c) ->
             Double.toString(getDouble(r, "n")));
         reg("__native_float_from_int", (r, c) ->
-            (double) getLong(r, "n"));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_float_abs", (r, c) ->
             PrimitiveNatives.floatAbs(getDouble(r, "n")));
         reg("__native_float_min", (r, c) ->
@@ -563,13 +561,9 @@ public final class NativeDispatch extends MezzeNode {
     }
 
     @TruffleBoundary
-    private static MezzeVariant floatFromString(String s) {
-        try {
-            double value = Double.parseDouble(s.trim());
-            return MezzeVariant.some(value);
-        } catch (NumberFormatException e) {
-            return MezzeVariant.none();
-        }
+    public static MezzeVariant floatFromString(String s) {
+        Double v = com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseDoubleOrNull(s);
+        return v != null ? MezzeVariant.some(v) : MezzeVariant.none();
     }
 
     // ==================== String Basic Operations ====================
@@ -741,24 +735,41 @@ public final class NativeDispatch extends MezzeNode {
      * NOT "+" — the latter is form-encoding, not URL component encoding.
      */
     @TruffleBoundary
-    private static String urlEncodeComponent(String s) {
-        // java.net.URLEncoder uses application/x-www-form-urlencoded which
-        // encodes spaces as "+" and uppercases hex digits — close to what we
-        // want but we need RFC 3986 component semantics: " " -> "%20" and
-        // unreserved characters (~_-.) left as-is.
-        try {
-            String formEncoded = java.net.URLEncoder.encode(s, java.nio.charset.StandardCharsets.UTF_8);
-            return formEncoded
-                .replace("+", "%20")
-                .replace("%7E", "~")
-                .replace("*", "%2A");  // URLEncoder leaves * alone; RFC says encode
-        } catch (Exception e) {
-            return s;
+    /**
+     * Percent-encode one URL component, RFC 3986: the unreserved characters (ALPHA / DIGIT /
+     * "-" / "." / "_" / "~") stay, every other character is its UTF-8 bytes as %XX (upper-case
+     * hex). One pass; the input itself when nothing needs escaping. It was URLEncoder (form
+     * encoding) plus three `replace` passes to undo the form rules — 330 ns for a 45-char URL
+     * (bench/cases/urlops). `UrlEncodeComponentTest` holds it to the old composition.
+     */
+    public static String urlEncodeComponent(String s) {
+        int n = s.length();
+        int i = 0;
+        while (i < n && isUnreserved(s.charAt(i))) i++;
+        if (i == n) return s;
+        StringBuilder out = new StringBuilder(n + 16);
+        out.append(s, 0, i);
+        byte[] rest = s.substring(i).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (byte b : rest) {
+            int c = b & 0xFF;
+            if (c < 0x80 && isUnreserved((char) c)) {
+                out.append((char) c);
+            } else {
+                out.append('%').append(HEX_UPPER[c >> 4]).append(HEX_UPPER[c & 0xF]);
+            }
         }
+        return out.toString();
+    }
+
+    private static final char[] HEX_UPPER = "0123456789ABCDEF".toCharArray();
+
+    private static boolean isUnreserved(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+            || c == '-' || c == '.' || c == '_' || c == '~';
     }
 
     @TruffleBoundary
-    private static String urlDecodeComponent(String s) {
+    public static String urlDecodeComponent(String s) {
         try {
             return java.net.URLDecoder.decode(s, java.nio.charset.StandardCharsets.UTF_8);
         } catch (Exception e) {
@@ -1017,7 +1028,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // Advanced Zip Operations
         reg("__native_seq_zip_with", (r, c) ->
-            SeqNatives.zipWith(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "f")));
+            SeqNatives.zipWith(getSeq(r, "xs"), getSeq(r, "ys"), getFunction(r, "f"), c));
         reg("__native_seq_zip3", (r, c) ->
             SeqNatives.zip3(getSeq(r, "xs"), getSeq(r, "ys"), getSeq(r, "zs")));
         reg("__native_seq_zip4", (r, c) ->
@@ -1815,6 +1826,10 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_map_from_seq_with_evidence", (r, c) ->
             MapNatives.fromSeqWithEvidence(getSeq(r, "xs"),
                 getFunction(r, "hash"), getFunction(r, "eq")));
+        reg("__native_map_keys_seq_paired", (r, c) ->
+            MapNatives.keysSeqPaired(getMap(r, "m")));
+        reg("__native_map_values_seq_paired", (r, c) ->
+            MapNatives.valuesSeqPaired(getMap(r, "m")));
         reg("__native_map_keys_seq", (r, c) ->
             MapNatives.keysSeq(getMap(r, "m")));
         reg("__native_map_values_seq", (r, c) ->
@@ -2237,47 +2252,47 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerNatHandlers() {
         reg("__native_nat_from_int", (r, c) ->
-            NatNatives.fromInt(getLong(r, "n")));
+            (BigInts.sign(getField(r, "n")).equals(-1L) ? MezzeVariant.none() : MezzeVariant.some(getField(r, "n"))));
         reg("__native_nat_from_string", (r, c) ->
             NatNatives.fromString(getString(r, "s")));
         reg("__native_nat_from_float", (r, c) ->
             NatNatives.fromFloat(getDouble(r, "n")));
         reg("__native_nat_to_int", (r, c) ->
-            NatNatives.toInt(getLong(r, "n")));
+            getField(r, "n"));
         reg("__native_nat_to_str", (r, c) ->
-            NatNatives.toString(getLong(r, "n")));
+            BigInts.toString(getField(r, "n")));
         reg("__native_nat_subtract_to_int", (r, c) ->
-            NatNatives.subtractToInt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.subtract(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_pow", (r, c) ->
-            NatNatives.pow(getLong(r, "base"), getLong(r, "exp")));
+            BigInts.pow(getField(r, "base"), getField(r, "exp")));
         reg("__native_nat_min", (r, c) ->
-            NatNatives.min(getLong(r, "l"), getLong(r, "r")));
+            BigInts.min(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_max", (r, c) ->
-            NatNatives.max(getLong(r, "l"), getLong(r, "r")));
+            BigInts.max(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_clamp", (r, c) ->
-            NatNatives.clamp(getLong(r, "n"), getLong(r, "min"), getLong(r, "max")));
+            BigInts.clamp(getField(r, "n"), getField(r, "min"), getField(r, "max")));
         // Nat arithmetic
         reg("__native_nat_add", (r, c) ->
-            PrimitiveNatives.natAdd(getLong(r, "l"), getLong(r, "r")));
+            BigInts.add(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_multiply", (r, c) ->
-            PrimitiveNatives.natMultiply(getLong(r, "l"), getLong(r, "r")));
+            BigInts.multiply(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_divide", (r, c) ->
-            PrimitiveNatives.natDivide(getLong(r, "l"), getLong(r, "r")));
+            BigInts.divide(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_modulo", (r, c) ->
-            PrimitiveNatives.natModulo(getLong(r, "l"), getLong(r, "r")));
+            BigInts.remainder(getField(r, "l"), getField(r, "r")));
         // Nat comparisons
         reg("__native_nat_eq", (r, c) ->
-            PrimitiveNatives.natEq(getLong(r, "l"), getLong(r, "r")));
+            BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_neq", (r, c) ->
-            PrimitiveNatives.natNeq(getLong(r, "l"), getLong(r, "r")));
+            !BigInts.eq(getField(r, "l"), getField(r, "r")));
         reg("__native_nat_lt", (r, c) ->
-            PrimitiveNatives.natLt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) < 0);
         reg("__native_nat_le", (r, c) ->
-            PrimitiveNatives.natLte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) <= 0);
         reg("__native_nat_gt", (r, c) ->
-            PrimitiveNatives.natGt(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) > 0);
         reg("__native_nat_ge", (r, c) ->
-            PrimitiveNatives.natGte(getLong(r, "l"), getLong(r, "r")));
+            BigInts.compare(getField(r, "l"), getField(r, "r")) >= 0);
     }
 
     // ==================== Char ====================
@@ -2319,15 +2334,15 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerFracHandlers() {
         reg("__native_make_frac", (r, c) ->
-            FracNatives.make(getLong(r, "numerator"), getLong(r, "denominator")));
+            FracNatives.make(getField(r, "numerator"), getField(r, "denominator")));
         reg("__native_int_to_frac", (r, c) ->
-            FracNatives.fromInt(getLong(r, "n")));
+            FracNatives.fromInt(getField(r, "n")));
         reg("__native_nat_to_frac", (r, c) ->
-            FracNatives.fromNat(getLong(r, "n")));
+            FracNatives.fromInt(getField(r, "n")));
         reg("__native_frac_numerator", (r, c) ->
-            FracNatives.numerator(getRecord(r, "n")));
+            FracNatives.num(getRecord(r, "n")));
         reg("__native_frac_denominator", (r, c) ->
-            FracNatives.denominator(getRecord(r, "n")));
+            FracNatives.den(getRecord(r, "n")));
         reg("__native_frac_add", (r, c) ->
             FracNatives.add(getRecord(r, "l"), getRecord(r, "r")));
         reg("__native_frac_subtract", (r, c) ->
@@ -2632,7 +2647,7 @@ public final class NativeDispatch extends MezzeNode {
 
     private static void registerFloatHandlers() {
         reg("__native_float_from_nat", (r, c) ->
-            (double) getLong(r, "n"));
+            BigInts.toFloat(getField(r, "n")));
         reg("__native_float_from_string", (r, c) ->
             floatFromString(getString(r, "s")));
         reg("__native_float_clamp", (r, c) ->
@@ -2682,6 +2697,8 @@ public final class NativeDispatch extends MezzeNode {
     private static long getLong(MezzeRecord r, String name) {
         Object val = getField(r, name);
         if (val instanceof Long l) return l;
+        // An Int past 64 bits used as an index / count / size: saturated (BigInts.sat).
+        if (val instanceof java.math.BigInteger) return BigInts.sat(val);
         // Accept Doubles that are exact integers (e.g., 0.0, 1.0) — handles
         // cases where float operations produce values used as integer args
         if (val instanceof Double d && d == Math.floor(d) && !Double.isInfinite(d)) {
@@ -3425,11 +3442,16 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_cancellation_token_new", (r, c) -> ConcurrencyNatives.cancellationTokenNew(r));
         reg("__native_cancellation_token_cancel", (r, c) -> ConcurrencyNatives.cancellationTokenCancel(r));
         reg("__native_cancellation_token_is_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenIsCancelled(r));
+        reg("__native_cancellation_token_throw_if_cancelled", (r, c) -> ConcurrencyNatives.cancellationTokenThrowIfCancelled(r));
+        reg("__native_cancellation_token_on_cancellation", (r, c) -> ConcurrencyNatives.cancellationTokenOnCancellation(r));
+        reg("__native_cancellation_token_remove_callback", (r, c) -> ConcurrencyNatives.cancellationTokenRemoveCallback(r));
 
         // === Agent ===
         reg("__native_agent_new", (r, c) -> ConcurrencyNatives.agentNew(r));
         reg("__native_agent_deref", (r, c) -> ConcurrencyNatives.agentDeref(r));
         reg("__native_agent_send", (r, c) -> ConcurrencyNatives.agentSend(r, null));
+        reg("__native_agent_send_off", (r, c) -> ConcurrencyNatives.agentSendOff(r, null));
+        reg("__native_agent_set_error_handler", (r, c) -> ConcurrencyNatives.agentSetErrorHandler(r, null));
         reg("__native_agent_await", (r, c) -> ConcurrencyNatives.agentAwait(r));
         reg("__native_agent_error", (r, c) -> ConcurrencyNatives.agentError(r));
 
@@ -3747,8 +3769,7 @@ public final class NativeDispatch extends MezzeNode {
 
         // Primitive conversions
         reg("__native_int_to_mut", (r, c) -> {
-            long n = getLong(r, "n");
-            return new MutableInt(n);
+            return new MutableInt(getField(r, "n"));   // an Int in either form
         });
 
         reg("__native_int_to_immut", (r, c) -> {
@@ -3756,7 +3777,7 @@ public final class NativeDispatch extends MezzeNode {
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_int_to_immut expects MutableInt");
             }
-            return mutInt.get();
+            return mutInt.getValue();
         });
 
         reg("__native_float_to_mut", (r, c) -> {
@@ -4113,77 +4134,77 @@ public final class NativeDispatch extends MezzeNode {
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_read expects MutableInt");
             }
-            return mutInt.get();
+            return mutInt.getValue();
         });
 
         reg("__native_mut_int_write", (r, c) -> {
             Object nObj = getField(r, "n");
-            long v = getLong(r, "v");
+            Object v = getField(r, "v");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_write expects MutableInt");
             }
-            mutInt.set(v);
+            mutInt.updateBig(5, v);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_incr", (r, c) -> {
             Object nObj = getField(r, "n");
-            long delta = getLong(r, "delta");
+            Object delta = getField(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_incr expects MutableInt");
             }
-            mutInt.add(delta);
+            mutInt.updateBig(0, delta);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_decr", (r, c) -> {
             Object nObj = getField(r, "n");
-            long delta = getLong(r, "delta");
+            Object delta = getField(r, "delta");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_decr expects MutableInt");
             }
-            mutInt.subtract(delta);
+            mutInt.updateBig(1, delta);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_mul", (r, c) -> {
             Object nObj = getField(r, "n");
-            long factor = getLong(r, "factor");
+            Object factor = getField(r, "factor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_mul expects MutableInt");
             }
-            mutInt.multiply(factor);
+            mutInt.updateBig(2, factor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_div", (r, c) -> {
             Object nObj = getField(r, "n");
-            long divisor = getLong(r, "divisor");
+            Object divisor = getField(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_div expects MutableInt");
             }
-            mutInt.divide(divisor);
+            mutInt.updateBig(3, divisor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_mod", (r, c) -> {
             Object nObj = getField(r, "n");
-            long divisor = getLong(r, "divisor");
+            Object divisor = getField(r, "divisor");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_mod expects MutableInt");
             }
-            mutInt.mod(divisor);
+            mutInt.updateBig(4, divisor);
             return MezzeRecord.empty();
         });
 
         reg("__native_mut_int_cas", (r, c) -> {
             Object nObj = getField(r, "n");
-            long expected = getLong(r, "expected");
-            long newValue = getLong(r, "new_val");
+            Object expected = getField(r, "expected");
+            Object newValue = getField(r, "new_val");
             if (!(nObj instanceof MutableInt mutInt)) {
                 throw new NativeTypeMismatchException("__native_mut_int_cas expects MutableInt");
             }
-            return mutInt.compareAndSwap(expected, newValue);
+            return mutInt.compareAndSwapValue(expected, newValue);
         });
 
         // MutFloat extended operations

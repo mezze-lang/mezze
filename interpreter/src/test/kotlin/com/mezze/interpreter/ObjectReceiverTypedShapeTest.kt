@@ -264,4 +264,199 @@ class ObjectReceiverTypedShapeTest {
             ),
         )
     }
+
+    /** Every `Frac` op: off CallNativeScalar's boxed Object[] onto a typed shape (2026-12-20). */
+    @Test
+    fun `the frac family is on its typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupLLO("__native_make_frac"))
+        for (n in listOf("__native_int_to_frac", "__native_nat_to_frac")) assertNotNull(TypedNativeHandlers.lookupLO(n), n)
+        for (n in listOf("__native_frac_numerator", "__native_frac_denominator")) assertNotNull(TypedNativeHandlers.lookupOL(n), n)
+        for (n in listOf("__native_frac_add", "__native_frac_subtract", "__native_frac_multiply", "__native_frac_divide"))
+            assertNotNull(TypedNativeHandlers.lookupOOO(n), n)
+        for (n in listOf("__native_negate_frac", "__native_abs_frac", "__native_reduce_frac", "__native_frac_to_str"))
+            assertNotNull(TypedNativeHandlers.lookupOO(n), n)
+        for (n in listOf("__native_frac_equals", "__native_frac_less_than", "__native_frac_greater_than"))
+            assertNotNull(TypedNativeHandlers.lookupOOB(n), n)
+        assertNotNull(TypedNativeHandlers.lookupOD("__native_frac_to_float"))
+    }
+
+    /** The six natives the MEZZE_LOG_SCALAR_NATIVE census found called per element generically. */
+    @Test
+    fun `the census natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupDDDD("__native_float_clamp"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_int"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_frac"))
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_int_to_nat"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_int_from_string"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_list_cons"))
+    }
+
+    /** The Instant / Duration core the census found on the generic call (2026-12-20). */
+    @Test
+    fun `the datetime core is on typed shapes`() {
+        for (n in listOf("instant_encode", "duration_encode", "instant_decode", "duration_decode", "zone_decode", "zone_of"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_instant_from_millis"), "instant_from_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_millis"), "instant_to_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_to_seconds"), "instant_to_seconds")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_instant_nano_of_second"), "instant_nano_of_second")
+        assertNotNull(TypedNativeHandlers.lookupLLO("__native_instant_from_seconds_nanos"), "instant_from_seconds_nanos")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_add"), "instant_add")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_sub_duration"), "instant_sub_duration")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_instant_diff"), "instant_diff")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_instant_after"), "instant_after")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_instant_before"), "instant_before")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_nanos"), "duration_from_nanos")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_millis"), "duration_from_millis")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_seconds"), "duration_from_seconds")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_minutes"), "duration_from_minutes")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_hours"), "duration_from_hours")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_duration_from_days"), "duration_from_days")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_nanos"), "duration_to_nanos")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_millis"), "duration_to_millis")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_duration_to_seconds"), "duration_to_seconds")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_duration_is_negative"), "duration_is_negative")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_duration_abs"), "duration_abs")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_duration_negate"), "duration_negate")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_add"), "duration_add")
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_duration_sub"), "duration_sub")
+    }
+
+    @Test
+    fun `nat and char from_int are on the LO shape`() {
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_nat_from_int"))
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_char_from_int"))
+    }
+
+    /** The 31 mutation natives the 2026-12-20 census found on the generic call per element. */
+    @Test
+    fun `the mutation census natives are on typed shapes`() {
+        val want = mapOf(
+            "bytes_set" to "OLLB", "bytes_swap" to "OLLB", "int_cas" to "OLLB", "seq_swap" to "OLLB",
+            "seq_insert" to "OLOB", "seq_set" to "OLOB", "map_put" to "OOOO", "string_delete" to "OLLO",
+            "string_insert" to "OLOO", "string_set_char_at" to "OLOO", "string_is_empty" to "OB",
+            "deque_with_capacity" to "LO", "map_with_capacity" to "LO", "seq_with_capacity" to "LO", "set_with_capacity" to "LO",
+            "bytes_clear" to "OO", "deque_clear" to "OO", "map_clear" to "OO", "set_clear" to "OO",
+        ) + listOf("deque_push_back", "deque_push_front", "seq_fill", "map_get", "map_remove", "seq_push",
+            "set_add", "set_remove", "string_append", "string_prepend", "char_write", "string_write").associateWith { "OOO" }
+        for ((op, shape) in want) {
+            val n = "__native_mut_$op"
+            val found = when (shape) {
+                "OLLB" -> TypedNativeHandlers.lookupOLLB(n); "OLOB" -> TypedNativeHandlers.lookupOLOB(n)
+                "OOOO" -> TypedNativeHandlers.lookupOOOO(n); "OLLO" -> TypedNativeHandlers.lookupOLLO(n)
+                "OLOO" -> TypedNativeHandlers.lookupOLOO(n); "OB" -> TypedNativeHandlers.lookupOB(n)
+                "LO" -> TypedNativeHandlers.lookupLO(n); "OO" -> TypedNativeHandlers.lookupOO(n)
+                else -> TypedNativeHandlers.lookupOOO(n)
+            }
+            assertNotNull(found, "$op not on $shape")
+        }
+    }
+
+    /** TVar / STM / Atom natives the record-ABI census found per element (2026-12-20). */
+    @Test
+    fun `the concurrency natives are on typed shapes`() {
+        for (n in listOf("tvar_new", "tvar_deref", "stm_read", "atom_new", "atom_deref"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_stm_write"))
+    }
+
+    /** Batch 2 of the record-ABI census: the datetime getters, format/parse, zones (2026-12-20). */
+    @Test
+    fun `the datetime record-ABI natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_zone_utc"))
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_instant_now"))
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_duration_monotonic"))
+        for (g in listOf("year", "month", "day", "hour", "minute", "second", "nanos"))
+            assertNotNull(TypedNativeHandlers.lookupOOL("__native_${g}_of"), g)
+        assertNotNull(TypedNativeHandlers.lookupOOOO("__native_datetime_format"))
+        assertNotNull(TypedNativeHandlers.lookupOOOO("__native_datetime_parse"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_zone_encode"))
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_zone_id"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_zone_offset_at"))
+    }
+
+    /** Batch 3 of the record-ABI census: the scalar-cell conversions (2026-12-20). */
+    @Test
+    fun `the scalar-cell conversions are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_int_to_mut"))
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_int_to_immut"))
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_float_to_mut"))
+        assertNotNull(TypedNativeHandlers.lookupOD("__native_float_to_immut"))
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_bool_to_immut"))
+        for (n in listOf("string_to_mut", "string_to_immut", "char_to_mut", "char_to_immut"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_string_with_capacity"))
+    }
+
+    /** Batch 4 of the record-ABI census: the parsers (2026-12-20). */
+    @Test
+    fun `the parsers are on typed shapes`() {
+        for (n in listOf("float_from_string", "nat_from_string", "char_from_string"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupDO("__native_nat_from_float"))
+    }
+
+    /** Batch 5 of the record-ABI census: the async primitives (2026-12-20). */
+    @Test
+    fun `the async primitives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_channel_make"), "channel_make")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_channel_make_buffered"), "channel_make_buffered")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_channel_is_closed"), "channel_is_closed")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_channel_try_recv"), "channel_try_recv")
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_channel_try_send"), "channel_try_send")
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_mutex_new"), "mutex_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_mutex_lock"), "mutex_lock")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_mutex_try_lock"), "mutex_try_lock")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_mutex_is_held_by_current_thread"), "mutex_is_held_by_current_thread")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_semaphore_new"), "semaphore_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_semaphore_acquire"), "semaphore_acquire")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_semaphore_release"), "semaphore_release")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_semaphore_available"), "semaphore_available")
+        assertNotNull(TypedNativeHandlers.lookupOB("__native_semaphore_try_acquire"), "semaphore_try_acquire")
+        assertNotNull(TypedNativeHandlers.lookupZ("__native_waitgroup_new"), "waitgroup_new")
+        assertNotNull(TypedNativeHandlers.lookupOLO("__native_waitgroup_add"), "waitgroup_add")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_waitgroup_get_count"), "waitgroup_get_count")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_waitgroup_wait"), "waitgroup_wait")
+        assertNotNull(TypedNativeHandlers.lookupLO("__native_latch_new"), "latch_new")
+        assertNotNull(TypedNativeHandlers.lookupOO("__native_latch_count_down"), "latch_count_down")
+        assertNotNull(TypedNativeHandlers.lookupOL("__native_latch_get_count"), "latch_get_count")
+    }
+
+    /** Batch 6 of the record-ABI census: promises and reference equality (2026-12-20). */
+    @Test
+    fun `the promise natives are on typed shapes`() {
+        for (n in listOf("promise_inspect", "promise_await_result", "promise_succeed"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_ref_eq"))
+        assertNotNull(TypedNativeHandlers.lookupOOB("__native_ref_neq"))
+        assertNotNull(TypedNativeHandlers.lookupOOOB("__native_atom_cas"))
+        assertNotNull(TypedNativeHandlers.lookupOLB("__native_waitgroup_wait_timeout"))
+        for (n in listOf("agent_new", "agent_deref", "agent_error")) assertNotNull(TypedNativeHandlers.lookupOO("__native_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_agent_restart"))
+        assertNotNull(TypedNativeHandlers.lookupOLLO("__native_scripted_next"), "scripted_next")
+    }
+
+    /** The string natives declared scalar with no typed handler, and the URL component codec (2026-12-21). */
+    @Test
+    fun `the string natives are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupOLLO("__native_string_substring"))
+        for (n in listOf("index_of", "last_index_of")) assertNotNull(TypedNativeHandlers.lookupOOO("__native_string_$n"), n)
+        for (n in listOf("contains", "starts_with", "ends_with")) assertNotNull(TypedNativeHandlers.lookupOOB("__native_string_$n"), n)
+        for (n in listOf("to_upper", "to_lower", "trim", "trim_start", "trim_end", "reverse"))
+            assertNotNull(TypedNativeHandlers.lookupOO("__native_string_$n"), n)
+        for (n in listOf("replace", "replace_all")) assertNotNull(TypedNativeHandlers.lookupOOOO("__native_string_$n"), n)
+        assertNotNull(TypedNativeHandlers.lookupOLO("__native_string_repeat"))
+        for (n in listOf("encode", "decode")) assertNotNull(TypedNativeHandlers.lookupOO("__native_url_${n}_component"), n)
+    }
+
+    /** atom reset / swap: guest calls (watchers, f) through an uncached IndirectCallNode (2026-12-21). */
+    @Test
+    fun `atom reset and swap are on typed shapes`() {
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_reset"))
+        assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_swap"))
+        for (n in listOf("reset_validated", "swap_validated", "get_and_swap_validated"))
+            assertNotNull(TypedNativeHandlers.lookupOOO("__native_atom_$n"), n)
+        for (n in listOf("swap_with", "swap_with_validated"))
+            assertNotNull(TypedNativeHandlers.lookupOOOO("__native_atom_$n"), n)
+    }
 }

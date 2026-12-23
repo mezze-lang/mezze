@@ -1,0 +1,1 @@
+with_reader	blocks, retries or raises in a per-element loop

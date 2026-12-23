@@ -33,6 +33,16 @@ public abstract class DirectModuloNode extends MezzeNode {
         return left % right;
     }
 
+    /** THE GROWING Int: an operand past 64 bits. Before the doubles case (see DirectAddNode). */
+    @Specialization(guards = {"isBigInt(left) || isBigInt(right)", "isIntValue(left)", "isIntValue(right)"})
+    public static Object modBig(Object left, Object right) {
+        return com.mezze.interpreter.values.BigInts.remainder(left, right);
+    }
+
+    public static boolean isBigInt(Object v) { return v instanceof java.math.BigInteger; }
+
+    public static boolean isIntValue(Object v) { return com.mezze.interpreter.values.BigInts.isInt(v); }
+
     /**
      * Float modulo. Also handles mixed types due to implicit widening.
      */

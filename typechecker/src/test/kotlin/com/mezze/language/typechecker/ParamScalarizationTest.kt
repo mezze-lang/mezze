@@ -267,8 +267,9 @@ class ParamScalarizationTest {
     }
 
     @Test
-    fun `call sites that disagree about the fields refuse`() {
-        // Two outer calls with different field sets: no single set to expand into.
+    fun `call sites that disagree about the fields split on the fields they share`() {
+        // 2026-12-22, was "refuse": the parameter is only field-read and spread into its own self call, so a
+        // field outside the intersection is never observed, and the site's inert extra `c = 1` is dropped.
         val src = """
             let main = { n } -> do
               let go = { i, r } ->
@@ -277,9 +278,41 @@ class ParamScalarizationTest {
               go { i = n, r = { a = 0, b = 7 } } + go { i = n, r = { a = 0, b = 7, c = 1 } }
         """
         val fns = fnsWith(src, "r")
+        assertTrue(fns.isNotEmpty() && fns.all { it.paramNames == listOf("i", "r__a", "r__b") },
+            "not split on the shared fields: " + fns.map { it.paramNames })
+    }
+
+    @Test
+    fun `an extra field computed by a call refuses`() {
+        // Dropping the field would drop the call. A recursive function, so no pass inlines it to a literal.
+        val src = """
+            let count = { k } -> if k <= 0 then 0 else 1 + count { k = k - 1 }
+            let main = { n } -> do
+              let go = { i, r } ->
+                if i <= 0 then r.a
+                else go { i = i - 1, r = { ...r, a = i } }
+              go { i = n, r = { a = 0, b = 7 } } + go { i = n, r = { a = 0, b = 7, c = count { k = n } } }
+        """
+        val fns = fnsWith(src, "r")
         if (fns.isNotEmpty()) {
             assertTrue(fns.all { it.paramNames == listOf("i", "r") },
-                "expanded although the call sites disagree: " + fns.map { it.paramNames })
+                "expanded although an extra field was computed by a call: " + fns.map { it.paramNames })
+        }
+    }
+
+    @Test
+    fun `call sites sharing fewer than two fields refuse`() {
+        val src = """
+            let main = { n } -> do
+              let go = { i, r } ->
+                if i <= 0 then r.a
+                else go { i = i - 1, r = { ...r, a = i } }
+              go { i = n, r = { a = 0, b = 7 } } + go { i = n, r = { a = 0, c = 1 } }
+        """
+        val fns = fnsWith(src, "r")
+        if (fns.isNotEmpty()) {
+            assertTrue(fns.all { it.paramNames == listOf("i", "r") },
+                "expanded on a one-field intersection: " + fns.map { it.paramNames })
         }
     }
 

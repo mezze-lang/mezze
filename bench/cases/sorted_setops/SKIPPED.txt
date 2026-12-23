@@ -1,0 +1,5 @@
+collect_list	callback {val} -> Option 'b
+collect_seq	callback {val} -> Option 'b
+filter_map	callback {val} -> Option 'b
+from_iter	argument it: Iter 'a
+partition	result { pass: SortedSet 'a, fail: SortedSet 'a }

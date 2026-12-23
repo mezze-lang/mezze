@@ -285,7 +285,7 @@ object MutOps {
 
     private val INT_READ = NativeOp("__native_mut_int_read",
         listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG,
-    ) { a -> intRead(a.obj(0)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_read").getValue() }
 
     /**
      * The typed registrations, by METHOD REFERENCE.
@@ -300,7 +300,7 @@ object MutOps {
      * to build here.
      */
     init {
-        TypedNativeHandlers.registerOL("__native_mut_int_read", ::intRead)
+        TypedNativeHandlers.registerGrowOL("__native_mut_int_read", ::intRead) { o -> mi(o, "__native_mut_int_read").getValue() }
         TypedNativeHandlers.registerOL("__native_mut_seq_len", ::seqLen)
         TypedNativeHandlers.registerOB("__native_mut_bool_read", ::boolRead)
         TypedNativeHandlers.registerOO("__native_mut_bool_set_false", ::boolSetFalse)
@@ -316,12 +316,12 @@ object MutOps {
         TypedNativeHandlers.registerOD("__native_mut_float_read", ::floatRead)
         TypedNativeHandlers.registerODO("__native_mut_float_sub", ::floatSub)
         TypedNativeHandlers.registerODO("__native_mut_float_write", ::floatWrite)
-        TypedNativeHandlers.registerOLO("__native_mut_int_decr", ::intDecr)
-        TypedNativeHandlers.registerOLO("__native_mut_int_div", ::intDiv)
-        TypedNativeHandlers.registerOLO("__native_mut_int_incr", ::intIncr)
-        TypedNativeHandlers.registerOLO("__native_mut_int_mod", ::intMod)
-        TypedNativeHandlers.registerOLO("__native_mut_int_mul", ::intMul)
-        TypedNativeHandlers.registerOLO("__native_mut_int_write", ::intWrite)
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_decr", ::intDecr) { o, v -> mi(o, "__native_mut_int_decr").updateBig(1, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_div", ::intDiv) { o, v -> mi(o, "__native_mut_int_div").updateBig(3, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_incr", ::intIncr) { o, v -> mi(o, "__native_mut_int_incr").updateBig(0, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_mod", ::intMod) { o, v -> mi(o, "__native_mut_int_mod").updateBig(4, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_mul", ::intMul) { o, v -> mi(o, "__native_mut_int_mul").updateBig(2, v); UNIT }
+        TypedNativeHandlers.registerGrowOLO("__native_mut_int_write", ::intWrite) { o, v -> mi(o, "__native_mut_int_write").updateBig(5, v); UNIT }
         TypedNativeHandlers.registerOOB("__native_mut_map_contains", ::mapContains)
         TypedNativeHandlers.registerOL("__native_mut_map_size", ::mapSize)
         TypedNativeHandlers.registerOLO("__native_mut_seq_get", ::seqGet)
@@ -334,27 +334,27 @@ object MutOps {
     private fun intWrite(o: Any, v: Long): Any { mi(o, "__native_mut_int_write").set(v); return UNIT }
     private val INT_WRITE = NativeOp("__native_mut_int_write",
         listOf(Param("n", SlotKind.OBJECT), Param("v", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intWrite(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_write").updateBig(5, a.obj(1)); UNIT }
     private fun intIncr(o: Any, v: Long): Any { mi(o, "__native_mut_int_incr").add(v); return UNIT }
     private val INT_INCR = NativeOp("__native_mut_int_incr",
         listOf(Param("n", SlotKind.OBJECT), Param("delta", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intIncr(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_incr").updateBig(0, a.obj(1)); UNIT }
     private fun intDecr(o: Any, v: Long): Any { mi(o, "__native_mut_int_decr").subtract(v); return UNIT }
     private val INT_DECR = NativeOp("__native_mut_int_decr",
         listOf(Param("n", SlotKind.OBJECT), Param("delta", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intDecr(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_decr").updateBig(1, a.obj(1)); UNIT }
     private fun intMul(o: Any, v: Long): Any { mi(o, "__native_mut_int_mul").multiply(v); return UNIT }
     private val INT_MUL = NativeOp("__native_mut_int_mul",
         listOf(Param("n", SlotKind.OBJECT), Param("factor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intMul(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_mul").updateBig(2, a.obj(1)); UNIT }
     private fun intDiv(o: Any, v: Long): Any { mi(o, "__native_mut_int_div").divide(v); return UNIT }
     private val INT_DIV = NativeOp("__native_mut_int_div",
         listOf(Param("n", SlotKind.OBJECT), Param("divisor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intDiv(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_div").updateBig(3, a.obj(1)); UNIT }
     private fun intMod(o: Any, v: Long): Any { mi(o, "__native_mut_int_mod").mod(v); return UNIT }
     private val INT_MOD = NativeOp("__native_mut_int_mod",
         listOf(Param("n", SlotKind.OBJECT), Param("divisor", SlotKind.LONG)), SlotKind.OBJECT,
-    ) { a -> intMod(a.obj(0), a.long(1)) }
+    ) { a -> mi(a.obj(0), "__native_mut_int_mod").updateBig(4, a.obj(1)); UNIT }
     /** `expected` BEFORE `new_val` — reversing them swaps the test with the
      *  value written, which still type-checks and still returns a Bool. */
     private val INT_CAS = NativeOp("__native_mut_int_cas",
@@ -363,7 +363,7 @@ object MutOps {
             Param("expected", SlotKind.LONG),
             Param("new_val", SlotKind.LONG),
         ), SlotKind.BOOLEAN,
-    ) { a -> mutInt(a, "__native_mut_int_cas").compareAndSwap(a.long(1), a.long(2)) }
+    ) { a -> mutInt(a, "__native_mut_int_cas").compareAndSwapValue(a.obj(1), a.obj(2)) }   // Int values in either form
 
     // ==================== MutFloat ====================
     private fun floatRead(o: Any): Double { return mf(o, "__native_mut_float_read").get() }
@@ -861,5 +861,155 @@ object MutOps {
         ), SlotKind.BOOLEAN,
     ) { a ->
         mutBytes(a, "__native_mut_bytes_swap").swap(a.long(1).toInt(), a.long(2).toInt())
+    }
+
+    // ── The 31 the 2026-12-20 census found still on CallNativeScalar per element ──────────
+    // `bench/cases/mutationops` (generated): MutMap / MutSet ops 31-52 ns a call, cell reads
+    // 0.5 ns. Same receiver casts and `mismatch` errors as the NativeArgs bodies above; the
+    // receiver classes carry their own boundaries, as for the 29 above. New shapes OLLB, OLOB,
+    // OOOO, OLLO, OLOO. MEZZE_NO_TYPED_MUT2=1 at run time = the A side.
+    private fun tBytesClear(x: Any): Any { byOf(x, "__native_mut_bytes_clear").clear(); return UNIT }
+    private fun tBytesSet(x: Any, i: Long, v: Long): Boolean = byOf(x, "__native_mut_bytes_set").setSafe(i.toInt(), v.toInt())
+    private fun tBytesSwap(x: Any, i: Long, j: Long): Boolean = byOf(x, "__native_mut_bytes_swap").swap(i.toInt(), j.toInt())
+    private fun tIntCas(x: Any, e: Long, n: Long): Boolean =
+        (x as? MutableInt ?: mismatch("__native_mut_int_cas", "MutableInt")).compareAndSwap(e, n)
+    private fun tDqClear(x: Any): Any { dqOf(x, "__native_mut_deque_clear").clear(); return UNIT }
+    private fun tDqPushBack(x: Any, v: Any): Any { dqOf(x, "__native_mut_deque_push_back").pushBack(v); return UNIT }
+    private fun tDqPushFront(x: Any, v: Any): Any { dqOf(x, "__native_mut_deque_push_front").pushFront(v); return UNIT }
+    private fun tDqWithCap(n: Long): Any = MutableDeque.withCapacity(n.toInt())
+    private fun tSeqFill(x: Any, v: Any): Any { sqOf(x, "__native_mut_seq_fill").fill(v); return UNIT }
+    private fun tSeqInsert(x: Any, i: Long, v: Any): Boolean = sqOf(x, "__native_mut_seq_insert").insert(i.toInt(), v)
+    private fun tMapClear(x: Any): Any { mpOf(x, "__native_mut_map_clear").clear(); return UNIT }
+    private fun tMapGet(x: Any, k: Any): Any = option(mpOf(x, "__native_mut_map_get").get(k))
+    private fun tMapPut(x: Any, k: Any, v: Any): Any { mpOf(x, "__native_mut_map_put").put(k, v); return UNIT }
+    private fun tMapRemove(x: Any, k: Any): Any { mpOf(x, "__native_mut_map_remove").remove(k); return UNIT }
+    private fun tMapWithCap(n: Long): Any = MutableMap.withCapacity(n.toInt())
+    private fun tSeqPush(x: Any, v: Any): Any { sqOf(x, "__native_mut_seq_push").push(v); return UNIT }
+    private fun tSeqWithCap(n: Long): Any = MutableSeq.withCapacity(n.toInt())
+    private fun tSeqSet(x: Any, i: Long, v: Any): Boolean = sqOf(x, "__native_mut_seq_set").setSafe(i.toInt(), v)
+    private fun tSetAdd(x: Any, v: Any): Any { seOf(x, "__native_mut_set_add").add(v); return UNIT }
+    private fun tSetClear(x: Any): Any { seOf(x, "__native_mut_set_clear").clear(); return UNIT }
+    private fun tSetRemove(x: Any, v: Any): Any { seOf(x, "__native_mut_set_remove").remove(v); return UNIT }
+    private fun tSetWithCap(n: Long): Any = MutableSet.withCapacity(n.toInt())
+    private fun tStrAppend(x: Any, v: Any): Any { stOf(x, "__native_mut_string_append").append(v as String); return UNIT }
+    private fun tStrDelete(x: Any, i: Long, j: Long): Any { stOf(x, "__native_mut_string_delete").delete(i.toInt(), j.toInt()); return UNIT }
+    private fun tStrInsert(x: Any, i: Long, v: Any): Any { stOf(x, "__native_mut_string_insert").insert(i.toInt(), v as String); return UNIT }
+    private fun tStrIsEmpty(x: Any): Boolean = stOf(x, "__native_mut_string_is_empty").isEmpty
+    private fun tStrPrepend(x: Any, v: Any): Any { stOf(x, "__native_mut_string_prepend").prepend(v as String); return UNIT }
+    private fun tStrWrite(x: Any, v: Any): Any { stOf(x, "__native_mut_string_write").set(v as String); return UNIT }
+    private fun tStrSetCharAt(x: Any, i: Long, c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_mut_string_set_char_at", "a non-empty Char")
+        stOf(x, "__native_mut_string_set_char_at").setCharAt(i.toInt(), v[0]); return UNIT
+    }
+    private fun tCharWrite(x: Any, c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_mut_char_write", "a non-empty Char")
+        chOf(x, "__native_mut_char_write").set(v[0]); return UNIT
+    }
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tSeqSwap(x: Any, i: Long, j: Long): Boolean = try {
+        sqOf(x, "__native_mut_seq_swap").swap(i.toInt(), j.toInt()); true
+    } catch (_: IndexOutOfBoundsException) { false }
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_MUT2") == null) {
+        TypedNativeHandlers.registerOO("__native_mut_bytes_clear", ::tBytesClear)
+        TypedNativeHandlers.registerOLLB("__native_mut_bytes_set", ::tBytesSet)
+        TypedNativeHandlers.registerOLLB("__native_mut_bytes_swap", ::tBytesSwap)
+        TypedNativeHandlers.registerGrowOLLB("__native_mut_int_cas", ::tIntCas) { x, e, n ->
+            (x as? MutableInt ?: mismatch("__native_mut_int_cas", "MutableInt")).compareAndSwapValue(e, n)
+        }
+        TypedNativeHandlers.registerOO("__native_mut_deque_clear", ::tDqClear)
+        TypedNativeHandlers.registerOOO("__native_mut_deque_push_back", ::tDqPushBack)
+        TypedNativeHandlers.registerOOO("__native_mut_deque_push_front", ::tDqPushFront)
+        TypedNativeHandlers.registerLO("__native_mut_deque_with_capacity", ::tDqWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_seq_fill", ::tSeqFill)
+        TypedNativeHandlers.registerOLOB("__native_mut_seq_insert", ::tSeqInsert)
+        TypedNativeHandlers.registerOO("__native_mut_map_clear", ::tMapClear)
+        TypedNativeHandlers.registerOOO("__native_mut_map_get", ::tMapGet)
+        TypedNativeHandlers.registerOOOO("__native_mut_map_put", ::tMapPut)
+        TypedNativeHandlers.registerOOO("__native_mut_map_remove", ::tMapRemove)
+        TypedNativeHandlers.registerLO("__native_mut_map_with_capacity", ::tMapWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_seq_push", ::tSeqPush)
+        TypedNativeHandlers.registerLO("__native_mut_seq_with_capacity", ::tSeqWithCap)
+        TypedNativeHandlers.registerOLOB("__native_mut_seq_set", ::tSeqSet)
+        TypedNativeHandlers.registerOOO("__native_mut_set_add", ::tSetAdd)
+        TypedNativeHandlers.registerOO("__native_mut_set_clear", ::tSetClear)
+        TypedNativeHandlers.registerOOO("__native_mut_set_remove", ::tSetRemove)
+        TypedNativeHandlers.registerLO("__native_mut_set_with_capacity", ::tSetWithCap)
+        TypedNativeHandlers.registerOOO("__native_mut_string_append", ::tStrAppend)
+        TypedNativeHandlers.registerOLLO("__native_mut_string_delete", ::tStrDelete)
+        TypedNativeHandlers.registerOLOO("__native_mut_string_insert", ::tStrInsert)
+        TypedNativeHandlers.registerOB("__native_mut_string_is_empty", ::tStrIsEmpty)
+        TypedNativeHandlers.registerOOO("__native_mut_string_prepend", ::tStrPrepend)
+        TypedNativeHandlers.registerOLOO("__native_mut_string_set_char_at", ::tStrSetCharAt)
+        TypedNativeHandlers.registerOOO("__native_mut_char_write", ::tCharWrite)
+        TypedNativeHandlers.registerOOO("__native_mut_string_write", ::tStrWrite)
+        TypedNativeHandlers.registerOLLB("__native_mut_seq_swap", ::tSeqSwap)
+      }
+    }
+
+    // ── Batch 3 of the record-ABI census (2026-12-20): the SCALAR-cell conversions ───────
+    // Record-ABI only until now (NativeDispatch): a MezzeRecord per call. Declared scalar here
+    // with typed shapes, no boundary — a cell allocation the compiler can scalar-replace, like
+    // the cheap cell ops above. Same mismatch errors as the record forms. Not here: the
+    // collection conversions (an O(n) copy dominates), bool_to_mut (no B->O shape).
+    private val INT_TO_MUT = NativeOp("__native_int_to_mut", listOf(Param("n", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> MutableInt(a.obj(0)) }
+    private val INT_TO_IMMUT = NativeOp("__native_int_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.LONG,
+    ) { a -> (a.obj(0) as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).getValue() }
+    private val FLOAT_TO_MUT = NativeOp("__native_float_to_mut", listOf(Param("n", SlotKind.DOUBLE)), SlotKind.OBJECT,
+    ) { a -> MutableFloat(a.double(0)) }
+    private val FLOAT_TO_IMMUT = NativeOp("__native_float_to_immut", listOf(Param("n", SlotKind.OBJECT)), SlotKind.DOUBLE,
+    ) { a -> tFloatToImmut(a.obj(0)) }
+    private val BOOL_TO_IMMUT = NativeOp("__native_bool_to_immut", listOf(Param("b", SlotKind.OBJECT)), SlotKind.BOOLEAN,
+    ) { a -> tBoolToImmut(a.obj(0)) }
+    private val STRING_TO_MUT = NativeOp("__native_string_to_mut", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tStrToMut(a.obj(0)) }
+    private val STRING_TO_IMMUT = NativeOp("__native_string_to_immut", listOf(Param("s", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tStrToImmut(a.obj(0)) }
+    private val STRING_WITH_CAPACITY = NativeOp("__native_string_with_capacity", listOf(Param("capacity", SlotKind.LONG)), SlotKind.OBJECT,
+    ) { a -> tStrWithCap(a.long(0)) }
+    private val CHAR_TO_MUT = NativeOp("__native_char_to_mut", listOf(Param("c", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tCharToMut(a.obj(0)) }
+    private val CHAR_TO_IMMUT = NativeOp("__native_char_to_immut", listOf(Param("c", SlotKind.OBJECT)), SlotKind.OBJECT,
+    ) { a -> tCharToImmut(a.obj(0)) }
+
+    private fun tIntToMut(n: Long): Any = MutableInt(n)
+    private fun tIntToImmut(x: Any): Long =
+        (x as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).get()
+    private fun tFloatToMut(n: Double): Any = MutableFloat(n)
+    private fun tFloatToImmut(x: Any): Double =
+        (x as? MutableFloat ?: mismatch("__native_float_to_immut", "MutableFloat")).get()
+    private fun tBoolToImmut(x: Any): Boolean =
+        (x as? MutableBool ?: mismatch("__native_bool_to_immut", "MutableBool")).get()
+    // The String conversions stay behind a boundary: inlined, `string_to_mut` measured 25 -> 53 ns
+    // a call (2026-12-20) — MutableString's StringBuilder copy compiles worse inline than called.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tStrToMut(s: Any): Any = MutableString(s as String)
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    private fun tStrToImmut(x: Any): Any = stOf(x, "__native_string_to_immut").get()
+    private fun tStrWithCap(n: Long): Any = MutableString(n.toInt())
+    private fun tCharToMut(c: Any): Any {
+        val v = c as String
+        if (v.isEmpty()) mismatch("__native_char_to_mut", "a non-empty Char")
+        return MutableChar(v[0])
+    }
+    private fun tCharToImmut(x: Any): Any = chOf(x, "__native_char_to_immut").get().toString()
+
+    init {
+      if (System.getenv("MEZZE_NO_TYPED_MUT3") == null) {
+        TypedNativeHandlers.registerGrowLO("__native_int_to_mut", ::tIntToMut) { n -> MutableInt(n) }
+        TypedNativeHandlers.registerGrowOL("__native_int_to_immut", ::tIntToImmut) { x -> (x as? MutableInt ?: mismatch("__native_int_to_immut", "MutableInt")).getValue() }
+        TypedNativeHandlers.registerDO("__native_float_to_mut", ::tFloatToMut)
+        TypedNativeHandlers.registerOD("__native_float_to_immut", ::tFloatToImmut)
+        TypedNativeHandlers.registerOB("__native_bool_to_immut", ::tBoolToImmut)
+        TypedNativeHandlers.registerOO("__native_string_to_mut", ::tStrToMut)
+        TypedNativeHandlers.registerOO("__native_string_to_immut", ::tStrToImmut)
+        TypedNativeHandlers.registerLO("__native_string_with_capacity", ::tStrWithCap)
+        TypedNativeHandlers.registerOO("__native_char_to_mut", ::tCharToMut)
+        TypedNativeHandlers.registerOO("__native_char_to_immut", ::tCharToImmut)
+      }
     }
 }

@@ -1,0 +1,14 @@
+1	digit_to_int	{ c: Char, radix: Int } -> Option Int
+2	eq	{ a: Char, b: Char } -> Bool
+3	from_int	{ code: Int } -> Option Char
+4	from_str	{ s: Str } -> Option Char
+5	is_alpha_numeric	{ c: Char } -> Bool
+6	is_digit	{ c: Char } -> Bool
+7	is_letter	{ c: Char } -> Bool
+8	is_lower	{ c: Char } -> Bool
+9	is_upper	{ c: Char } -> Bool
+10	is_whitespace	{ c: Char } -> Bool
+11	to_int	{ c: Char } -> Int
+12	to_lower	{ c: Char } -> Char
+13	to_str	{ c: Char } -> Str
+14	to_upper	{ c: Char } -> Char

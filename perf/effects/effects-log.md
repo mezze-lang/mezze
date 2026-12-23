@@ -4,24 +4,34 @@
 
 # log
 
-`std::effects::log` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::log` · 10 operations · 7 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `color_formatter` | **UNMEASURED** | | | | |
-| `debug` | **UNMEASURED** | | | | |
+| `debug` | 10 135 | 20000 | 0 | — | logops:1 |
 | `default_formatter` | **UNMEASURED** | | | | |
-| `error` | **UNMEASURED** | | | | |
-| `info` | **UNMEASURED** | | | | |
+| `error` | 10 048 | 20000 | 0 | — | logops:2 |
+| `info` | 10 835 | 20000 | 0 | — | logops:3 |
 | `jul_level_name` | **UNMEASURED** | | | | |
-| `print` | **UNMEASURED** | | | | |
-| `println` | **UNMEASURED** | | | | |
-| `trace` | **UNMEASURED** | | | | |
-| `warn` | **UNMEASURED** | | | | |
+| `print` | 9 635 | 20000 | 0 | — | logops:4 |
+| `println` | 16 703 | 20000 | 0 | — | logops:5 |
+| `trace` | 12 589 | 20000 | 0 | — | logops:6 |
+| `warn` | 9 519 | 20000 | 0 | — | logops:7 |
 
-## Unmeasured (10 of 10)
+## Unmeasured (3 of 10)
 
-`color_formatter`, `debug`, `default_formatter`, `error`, `info`, `jul_level_name`, `print`, `println`, `trace`, `warn`
+`color_formatter`, `default_formatter`, `jul_level_name`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `log::walk_floor_fold` | 56 | logops:0 |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `log::set`) are NOT counted here — the scan looks for

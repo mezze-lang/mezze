@@ -103,6 +103,30 @@ object SeqOps {
         SlotKind.OBJECT, pure = true,
     ) { a -> SeqNatives.get(seq(a, 0), idx(a, 1, "i")) }
 
+    /**
+     * TYPED (Object, long) -> Object, the handler BEHIND A BOUNDARY (2026-12-22). `seq::get` whose Option is
+     * not matched right at the call went through CallNativeScalar — a boundary plus a variadic Object[], a
+     * boxed index and a PositionalArgs per call. This keeps the boundary (the seq storage dispatch stays out of
+     * the caller's compilation) and drops the rest: `mechsurface` k7 13 743 -> 10 196 ps, k4 16 344 -> 13 030.
+     * WITHOUT the boundary the same shape measured 6x SLOWER (k7 80 740) — the storage dispatch inlined into
+     * the loop — so the annotation is the point.
+     */
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    @JvmStatic
+    fun getT(xs: Any, i: Long): Any = SeqNatives.get(NativeHelpers.asSeq(xs, "xs"), i)
+
+    init {
+        TypedNativeHandlers.registerOLO("__native_seq_get", ::getT)
+        TypedNativeHandlers.registerOLLO("__native_seq_slice", ::sliceT)
+    }
+
+    // The same typed-and-boundaried shape for `slice` (2026-12-22): mechsurface k11 20 061 -> 14 947 ps. Tried
+    // for push / concat too (qsort_pure calls each ~530 000 times through CallNativeScalar): k10 19 797 -> 19 155,
+    // k12 28 321 -> 26 659, qsort_pure flat — noise, their copy dominates; NOT registered.
+    @com.oracle.truffle.api.CompilerDirectives.TruffleBoundary
+    @JvmStatic
+    fun sliceT(xs: Any, start: Long, end: Long): Any = SeqNatives.slice(NativeHelpers.asSeq(xs, "xs"), start, end)
+
     private val GET_UNCHECKED = NativeOp("__native_seq_get_unchecked",
         listOf(Param("xs", SlotKind.OBJECT), Param("i", SlotKind.LONG)),
         SlotKind.OBJECT, pure = true,

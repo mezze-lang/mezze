@@ -1,0 +1,10 @@
+1	current_day	{ z: Zone } -> Int <Time>
+2	current_hour	{ z: Zone } -> Int <Time>
+3	current_minute	{ z: Zone } -> Int <Time>
+4	current_month	{ z: Zone } -> Int <Time>
+5	current_second	{ z: Zone } -> Int <Time>
+6	current_year	{ z: Zone } -> Int <Time>
+7	elapsed_monotonic_since	{ s: Duration } -> Duration <Time>
+8	elapsed_since	{ s: Instant } -> Duration <Time>
+9	monotonic	{} -> Duration <Time>
+10	now	{} -> Instant <Time>

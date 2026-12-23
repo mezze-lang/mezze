@@ -442,8 +442,16 @@ sealed interface StringPartIR {
      * proves the handler answers so. Null where the type was not solved.
      */
     val contract: PrintType? = null,
+    /**
+     * A scalar-ABI call of a ZERO-parameter native (`datetime::utc {}`). Scalar-ness is
+     * otherwise read off [argKinds], which is empty for such a native, so without this flag
+     * every zero-parameter native ran on the record ABI — a MezzeRecord per call behind
+     * CallNativeRecord — whatever its declaration said (B-24: `__native_zone_utc` per element
+     * in 16 datetime kernels, found by the record-ABI census 2026-12-20).
+     */
+    val scalarNoArgs: Boolean = false,
 ) : NodeIR {
-    val isScalarABI: Boolean get() = argKinds.isNotEmpty()
+    val isScalarABI: Boolean get() = argKinds.isNotEmpty() || scalarNoArgs
 }
 /** Indirect call — evaluate function expression, then invoke */
 @Serializable data class CallIndirectIR(val function: NodeIR, val arg: NodeIR, val isTailCall: Boolean, override val src: SourceInfo, val maySuspend: Boolean = false) : NodeIR

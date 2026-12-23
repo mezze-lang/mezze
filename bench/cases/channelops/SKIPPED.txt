@@ -1,0 +1,4 @@
+close	blocks, retries or raises in a per-element loop
+recv	blocks, retries or raises in a per-element loop
+recv_any	blocks, retries or raises in a per-element loop
+recv_any_timeout	argument channels: [Chan 'a]

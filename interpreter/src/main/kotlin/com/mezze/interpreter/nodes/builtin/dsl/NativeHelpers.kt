@@ -21,18 +21,12 @@ object NativeHelpers {
     // ==================== Int/Float/Nat parsing ====================
 
     @TruffleBoundary
-    fun intFromString(s: String): MezzeVariant = try {
-        MezzeVariant.some(java.lang.Long.parseLong(s.trim()))
-    } catch (e: NumberFormatException) {
-        MezzeVariant.none()
-    }
+    fun intFromString(s: String): MezzeVariant =
+        com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseLongOrNull(s)?.let { MezzeVariant.some(it) } ?: MezzeVariant.none()
 
     @TruffleBoundary
-    fun floatFromString(s: String): MezzeVariant = try {
-        MezzeVariant.some(java.lang.Double.parseDouble(s.trim()))
-    } catch (e: NumberFormatException) {
-        MezzeVariant.none()
-    }
+    fun floatFromString(s: String): MezzeVariant =
+        com.mezze.interpreter.nodes.builtin.primitives.PrimitiveNatives.parseDoubleOrNull(s)?.let { MezzeVariant.some(it) } ?: MezzeVariant.none()
 
     // ==================== String slicing / search ====================
 
@@ -312,6 +306,10 @@ object NativeHelpers {
      */
     fun asLong(value: Any?, name: String): Long {
         if (value is Long) return value
+        // THE GROWING Int: an index / count / size argument past 64 bits saturates (BigInts.sat), as every
+        // other long accessor does since step 2 — out of range, which the op then answers (None, empty, …).
+        // This one threw "Expected Long" (found by seq::get with a grown index, 2026-12-21).
+        if (value is java.math.BigInteger) return com.mezze.interpreter.values.BigInts.sat(value)
         if (value is Double && value == Math.floor(value) && !value.isInfinite()) {
             return value.toLong()
         }

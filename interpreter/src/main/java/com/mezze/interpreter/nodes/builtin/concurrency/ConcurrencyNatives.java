@@ -75,21 +75,44 @@ public final class ConcurrencyNatives {
     }
 
     // Thread-local transaction context
-    private static final ThreadLocal<Transaction> currentTransaction = new ThreadLocal<>();
-    private static final ThreadLocal<Integer> transactionNestingDepth = ThreadLocal.withInitial(() -> 0);
+    /**
+     * ALL of a thread's STM state in ONE object (2026-12-22). There were five ThreadLocals — the transaction, its
+     * nesting depth, the atomic nesting depth, the retry flag and the retry read set — each `get` / `set` per
+     * transaction, and a ThreadLocal.set hashes into the thread's map, which Truffle fills with entries of its own:
+     * JFR on bench/cases/stmcore k2 (one read per `atomically`, ~202 ns) put ThreadLocal traffic at ~25% of the
+     * samples. Now one lookup through a last-thread cache (as HandlerChainRegistry.state()), then plain fields.
+     */
+    static final class StmState {
+        Transaction txn;
+        int depth;
+        int atomicDepth;
+        boolean retryPending;
+        List<Transaction.ReadEntry> retryReadSet;
+    }
+    private static final ThreadLocal<StmState> STM_STATE = ThreadLocal.withInitial(StmState::new);
+    private record OwnedStm(Thread thread, StmState state) {}
+    private static volatile OwnedStm LAST_STM;
+
+    /** This thread's STM state: the last asker's when it is this thread, else the ThreadLocal's. */
+    static StmState stm() {
+        OwnedStm o = LAST_STM;
+        Thread t = Thread.currentThread();
+        if (o != null && o.thread == t) return o.state;
+        StmState s = STM_STATE.get();
+        LAST_STM = new OwnedStm(t, s);
+        return s;
+    }
     /**
      * Flag set by stmRetry/stmCheck-false to signal that the surrounding
      * atomically must park and retry after the perform aborts. The stdlib
      * atomically free function checks this flag, parks on the saved read
      * set, then loops.
      */
-    private static final ThreadLocal<Boolean> stmRetryPending = ThreadLocal.withInitial(() -> Boolean.FALSE);
     /**
      * Snapshot of the txn's read set at the moment of retry — held so the
      * stdlib park-helper can wait on those specific TVar versions even
      * after the abort has cleared {@code currentTransaction}.
      */
-    private static final ThreadLocal<List<Transaction.ReadEntry>> stmRetryReadSet = new ThreadLocal<>();
     /**
      * Nesting depth for stmAtomic's own retry loop. When > 0, a nested
      * stmAtomic call runs f against the existing transaction instead of
@@ -98,7 +121,6 @@ public final class ConcurrencyNatives {
      * stmBeginTransaction/stmCommitTransaction (the effect-handler scope
      * path).
      */
-    private static final ThreadLocal<Integer> atomicNestingDepth = ThreadLocal.withInitial(() -> 0);
     private static final AtomicLong globalVersion = new AtomicLong(0);
     private static final ReentrantLock commitLock = new ReentrantLock();
 
@@ -116,12 +138,43 @@ public final class ConcurrencyNatives {
      * runs (mez dev watch, multi-test JVM, any host embedding).
      */
     public static void resetPerThreadStmState() {
-        currentTransaction.remove();
-        transactionNestingDepth.remove();
-        atomicNestingDepth.remove();
-        stmRetryPending.remove();
-        stmRetryReadSet.remove();
+        stm().txn = null;
+        stm().depth = 0;
+        stm().atomicDepth = 0;
+        stm().retryPending = false;
+        stm().retryReadSet = null;
     }
+
+    // ── Typed entry points (ConcurrencyOps): the operands arrive directly, so a call is one
+    // boundary and no argument record. The 2026-12-20 record-ABI census found these called per
+    // element through CallNativeRecord. Same behaviour as the record forms below.
+    @TruffleBoundary public static Object tvarNewT(Object init) { return new MezzeTVar(init); }
+    // Agents (record-ABI census batch, 2026-12-21): same bodies as the record forms below.
+    @TruffleBoundary public static Object agentNewT(Object val) { return new MezzeAgent(val); }
+    @TruffleBoundary public static Object agentDerefT(Object agent) { return ((MezzeAgent) agent).deref(); }
+    @TruffleBoundary public static Object agentErrorT(Object agent) {
+        String error = ((MezzeAgent) agent).getError();
+        return error != null ? createSome(error) : createNone();
+    }
+    @TruffleBoundary public static Object agentRestartT(Object agent, Object val) {
+        ((MezzeAgent) agent).clearError(val);
+        return MezzeRecord.empty();
+    }
+    // Constructors of the async primitives (record-ABI census batch 5): same as the record forms.
+    @TruffleBoundary public static Object channelMakeT() { return new MezzeChannel(0); }
+    @TruffleBoundary public static Object channelMakeBufferedT(long capacity) { return new MezzeChannel((int) capacity); }
+    @TruffleBoundary public static Object mutexNewT() { return new MezzeMutex(); }
+    @TruffleBoundary public static Object semaphoreNewT(long permits) { return new MezzeSemaphore((int) permits); }
+    @TruffleBoundary public static Object waitgroupNewT() { return new MezzeWaitGroup(); }
+    @TruffleBoundary public static Object latchNewT(long count) { return new MezzeLatch((int) count); }
+    @TruffleBoundary public static Object tvarDerefT(Object var) { return ((MezzeTVar) var).read(); }
+    @TruffleBoundary public static Object stmReadT(Object var) { return getOrCreateTransaction().read((MezzeTVar) var); }
+    @TruffleBoundary public static Object stmWriteT(Object var, Object val) {
+        getOrCreateTransaction().write((MezzeTVar) var, val);
+        return MezzeRecord.empty();
+    }
+    @TruffleBoundary public static Object atomNewT(Object val) { return new MezzeAtom(val); }
+    @TruffleBoundary public static Object atomDerefT(Object atom) { return ((MezzeAtom) atom).deref(); }
 
     @TruffleBoundary
     public static MezzeTVar tvarNew(MezzeRecord args) {
@@ -203,10 +256,11 @@ public final class ConcurrencyNatives {
     }
 
     private static Transaction getOrCreateTransaction() {
-        Transaction txn = currentTransaction.get();
+        StmState st = stm();
+        Transaction txn = st.txn;
         if (txn == null) {
             txn = new Transaction();
-            currentTransaction.set(txn);
+            st.txn = txn;
         }
         return txn;
     }
@@ -219,14 +273,23 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmBeginTransaction(MezzeRecord args) {
-        int depth = transactionNestingDepth.get();
+        return stmBeginTransactionT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): every `atomically` runs it as OptimisticSTM's scope hook. */
+    @TruffleBoundary
+    public static MezzeRecord stmBeginTransactionT() {
+        StmState st = stm();
+        int depth = st.depth;
         if (depth == 0) {
-            // Create new transaction only at outermost level
-            Transaction txn = new Transaction();
-            currentTransaction.set(txn);
+            // CLEAR the slot, do not allocate (2026-12-22): a transaction is made lazily by the first read or write
+            // (getOrCreateTransaction). Every `atomically` runs this scope hook AND __native_stm_atomic, which
+            // installs a transaction of its own — so the one allocated here was built (three collections) and
+            // thrown away on every call. Clearing still guarantees no stale transaction leaks into this scope.
+            st.txn = null;
         }
         // Increment nesting depth
-        transactionNestingDepth.set(depth + 1);
+        st.depth = depth + 1;
         return MezzeRecord.empty();
     }
 
@@ -240,7 +303,14 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmCommitTransaction(MezzeRecord args) {
-        int depth = transactionNestingDepth.get();
+        return stmCommitTransactionT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): OptimisticSTM's finalize hook, once per `atomically`. */
+    @TruffleBoundary
+    public static MezzeRecord stmCommitTransactionT() {
+        StmState st = stm();
+        int depth = st.depth;
         if (depth <= 0) {
             // No transaction to commit - shouldn't happen with proper pairing
             STM_WAIT_QUEUE.signal();
@@ -248,11 +318,11 @@ public final class ConcurrencyNatives {
         }
 
         // Decrement nesting depth
-        transactionNestingDepth.set(depth - 1);
+        st.depth = depth - 1;
 
         if (depth == 1) {
             // Outermost level - actually commit
-            Transaction txn = currentTransaction.get();
+            Transaction txn = st.txn;
             if (txn != null) {
                 try {
                     if (!txn.commit()) {
@@ -263,9 +333,9 @@ public final class ConcurrencyNatives {
                         );
                     }
                 } finally {
-                    currentTransaction.remove();
+                    st.txn = null;
                     // Reset nesting depth on commit (success or failure)
-                    transactionNestingDepth.remove();
+                    st.depth = 0;
                 }
             }
         }
@@ -283,16 +353,16 @@ public final class ConcurrencyNatives {
         int maxRetries = (int) getLong(args, "max_retries");
         if (maxRetries <= 0) maxRetries = 100; // Default
 
-        int depth = transactionNestingDepth.get();
+        int depth = stm().depth;
         if (depth <= 0) {
             STM_WAIT_QUEUE.signal();
             return MezzeRecord.empty();
         }
 
-        transactionNestingDepth.set(depth - 1);
+        stm().depth = depth - 1;
 
         if (depth == 1) {
-            Transaction txn = currentTransaction.get();
+            Transaction txn = stm().txn;
             if (txn != null) {
                 try {
                     if (!txn.commit()) {
@@ -302,8 +372,8 @@ public final class ConcurrencyNatives {
                         );
                     }
                 } finally {
-                    currentTransaction.remove();
-                    transactionNestingDepth.remove();
+                    stm().txn = null;
+                    stm().depth = 0;
                 }
             }
         }
@@ -320,10 +390,24 @@ public final class ConcurrencyNatives {
      * 3. Lock-free read path with CAS for commits
      */
     private static class Transaction {
-        // Read/write tracking
-        private final Map<Long, ReadEntry> readSet = new HashMap<>();
-        private final Map<Long, WriteEntry> writeSet = new HashMap<>();
-        private final Set<Long> ensureSet = new HashSet<>();
+        // READ / WRITE SETS AS SMALL PARALLEL ARRAYS (2026-12-22). They were a HashMap<Long, ReadEntry>, a
+        // HashMap<Long, WriteEntry> and a HashSet<Long>, allocated per transaction for sets that hold one to four
+        // entries: boxed Long keys, a table per map, ~19% of a one-read transaction (JFR, stmcore k2). Lookups are
+        // a linear scan by TVar identity up to INDEX_AT entries, then through an id -> slot index built once.
+        // `ensureSet` was written and never read (commit validates the read set, which `ensure` already joins):
+        // `ensure` is now exactly a read.
+        private static final int INDEX_AT = 8;
+
+        private MezzeTVar[] rVar = new MezzeTVar[4];
+        private long[] rVer = new long[4];
+        private Object[] rVal = new Object[4];
+        private int rN;
+        private java.util.HashMap<MezzeTVar, Integer> rIndex;
+
+        private MezzeTVar[] wVar;
+        private Object[] wVal;
+        private int wN;
+        private java.util.HashMap<MezzeTVar, Integer> wIndex;
 
         // Bloom filter for fast conflict detection (64-bit, 4 hash functions)
         // Trades ~1% false positive rate for O(1) "definitely no conflict" check
@@ -333,7 +417,6 @@ public final class ConcurrencyNatives {
         private final long startVersion = globalVersion.get();
 
         record ReadEntry(MezzeTVar tvar, long version, Object value) {}
-        record WriteEntry(MezzeTVar tvar, Object value) {}
 
         // Bloom filter hash functions using FNV-1a inspired mixing
         private static long bloomHash(long id) {
@@ -345,35 +428,106 @@ public final class ConcurrencyNatives {
                  | (1L << ((h >>> 18) & 63));
         }
 
+        private int readSlot(MezzeTVar tvar) {
+            if (rIndex != null) { Integer i = rIndex.get(tvar); return i == null ? -1 : i; }
+            for (int i = 0; i < rN; i++) if (rVar[i] == tvar) return i;
+            return -1;
+        }
+
+        private int writeSlot(MezzeTVar tvar) {
+            if (wIndex != null) { Integer i = wIndex.get(tvar); return i == null ? -1 : i; }
+            for (int i = 0; i < wN; i++) if (wVar[i] == tvar) return i;
+            return -1;
+        }
+
+        private void addRead(MezzeTVar tvar, long version, Object value) {
+            if (rN == rVar.length) {
+                int n = rN * 2;
+                rVar = java.util.Arrays.copyOf(rVar, n);
+                rVer = java.util.Arrays.copyOf(rVer, n);
+                rVal = java.util.Arrays.copyOf(rVal, n);
+            }
+            rVar[rN] = tvar; rVer[rN] = version; rVal[rN] = value;
+            if (rIndex != null) rIndex.put(tvar, rN);
+            else if (rN + 1 > INDEX_AT) {
+                rIndex = new java.util.HashMap<>();
+                for (int i = 0; i <= rN; i++) rIndex.put(rVar[i], i);
+            }
+            rN++;
+        }
+
         Object read(MezzeTVar tvar) {
-            long id = tvar.getId();
             // Fast path: check write set first (most recent value)
-            WriteEntry we = writeSet.get(id);
-            if (we != null) return we.value;
+            int w = wN == 0 ? -1 : writeSlot(tvar);
+            if (w >= 0) return wVal[w];
 
             // Check if already read
-            ReadEntry re = readSet.get(id);
-            if (re != null) return re.value;
+            int r = readSlot(tvar);
+            if (r >= 0) return rVal[r];
 
             // Read from TVar and add to read set
             MezzeTVar.VersionedValue vv = tvar.readVersioned();
-            readSet.put(id, new ReadEntry(tvar, vv.version(), vv.value()));
-            readBloom |= bloomHash(id);
+            addRead(tvar, vv.version(), vv.value());
+            readBloom |= bloomHash(tvar.getId());
             return vv.value();
         }
 
         void write(MezzeTVar tvar, Object value) {
-            long id = tvar.getId();
+            int w = wN == 0 ? -1 : writeSlot(tvar);
+            if (w >= 0) { wVal[w] = value; return; }
             // Ensure we have a read snapshot for validation
-            if (!readSet.containsKey(id) && !writeSet.containsKey(id)) {
-                read(tvar);
+            if (readSlot(tvar) < 0) read(tvar);
+            if (wVar == null) { wVar = new MezzeTVar[2]; wVal = new Object[2]; }
+            else if (wN == wVar.length) {
+                wVar = java.util.Arrays.copyOf(wVar, wN * 2);
+                wVal = java.util.Arrays.copyOf(wVal, wN * 2);
             }
-            writeSet.put(id, new WriteEntry(tvar, value));
+            wVar[wN] = tvar; wVal[wN] = value;
+            if (wIndex != null) wIndex.put(tvar, wN);
+            else if (wN + 1 > INDEX_AT) {
+                wIndex = new java.util.HashMap<>();
+                for (int i = 0; i <= wN; i++) wIndex.put(wVar[i], i);
+            }
+            wN++;
         }
 
         Object ensure(MezzeTVar tvar) {
-            ensureSet.add(tvar.getId());
             return read(tvar);
+        }
+
+        boolean readSetIsEmpty() { return rN == 0; }
+
+        /** The read set as entries, in read order: the retry path only (parks on these TVars). */
+        List<ReadEntry> readEntries() {
+            List<ReadEntry> out = new java.util.ArrayList<>(rN);
+            for (int i = 0; i < rN; i++) out.add(new ReadEntry(rVar[i], rVer[i], rVal[i]));
+            return out;
+        }
+
+        /** `or_else`: what the primary branch may change, to roll back if it retries. */
+        record Snapshot(int rN, MezzeTVar[] wVar, Object[] wVal, int wN, long bloom) {}
+
+        Snapshot snapshot() {
+            return new Snapshot(rN,
+                wVar == null ? null : java.util.Arrays.copyOf(wVar, wN),
+                wVal == null ? null : java.util.Arrays.copyOf(wVal, wN),
+                wN, readBloom);
+        }
+
+        void restore(Snapshot s) {
+            // Reads are append-only: dropping the primary's reads is truncating to the saved count.
+            for (int i = s.rN(); i < rN; i++) { if (rIndex != null) rIndex.remove(rVar[i]); rVar[i] = null; rVal[i] = null; }
+            rN = s.rN();
+            // Writes can be overwritten in place, so they are restored from the copy.
+            wN = s.wN();
+            if (wN == 0) { if (wVar != null) java.util.Arrays.fill(wVar, null); wIndex = null; }
+            else {
+                java.util.Arrays.fill(wVar, null);
+                System.arraycopy(s.wVar(), 0, wVar, 0, wN);
+                System.arraycopy(s.wVal(), 0, wVal, 0, wN);
+                if (wIndex != null) { wIndex.clear(); for (int i = 0; i < wN; i++) wIndex.put(wVar[i], i); }
+            }
+            readBloom = s.bloom();
         }
 
         /**
@@ -386,16 +540,15 @@ public final class ConcurrencyNatives {
         }
 
         boolean validate() {
-            for (ReadEntry entry : readSet.values()) {
-                MezzeTVar.VersionedValue current = entry.tvar.readVersioned();
-                if (current.version() != entry.version) return false;
+            for (int i = 0; i < rN; i++) {
+                if (rVar[i].readVersioned().version() != rVer[i]) return false;
             }
             return true;
         }
 
         boolean commit() {
             // Read-only transactions just need validation
-            if (writeSet.isEmpty()) return validate();
+            if (wN == 0) return validate();
 
             // Use commit lock for writes
             commitLock.lock();
@@ -405,8 +558,8 @@ public final class ConcurrencyNatives {
 
                 // Atomically write all changes with new version
                 long newVersion = globalVersion.incrementAndGet();
-                for (WriteEntry entry : writeSet.values()) {
-                    entry.tvar.forceWrite(newVersion, entry.value);
+                for (int i = 0; i < wN; i++) {
+                    wVar[i].forceWrite(newVersion, wVal[i]);
                 }
                 return true;
             } finally {
@@ -565,11 +718,45 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomReset(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
+        return resetBody(getAtom(args, "atom"), getField(args, "val"), callNode);
+    }
+
+    private static Object resetBody(MezzeAtom atom, Object value, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "reset");
-        Object value = getField(args, "val");
         atom.reset(value, callNode);
         return value;  // Return the new value
+    }
+
+    /**
+     * The scalar-ABI forms of reset and swap (OOO, ConcurrencyOps). They were kept on the record
+     * path because watchers and swap's function are guest calls that "need a call node"; behind
+     * this boundary the record path's IndirectCallNode is itself a runtime call, so the uncached
+     * one is the same call — without the per-call argument record.
+     */
+    @TruffleBoundary
+    public static Object atomResetT(Object atom, Object val) {
+        return resetBody(asAtom(atom), val, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    @TruffleBoundary
+    public static Object atomSwapT(Object atom, Object f) {
+        if (!(f instanceof MezzeFunction fn)) throw new NativeTypeMismatchException("Expected a function for field 'f'");
+        return swapBody(asAtom(atom), fn, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static MezzeFunction asFn(Object value) {
+        if (value instanceof MezzeFunction f) return f;
+        throw new NativeTypeMismatchException("Expected a function for field 'f'");
+    }
+
+    private static MezzeAtom asAtom(Object value) {
+        if (value instanceof MezzeAtom atom) return atom;
+        if (value instanceof MezzeRecord rec) {
+            for (int i = 0; i < rec.getShape().getFieldCount(); i++) {
+                if (rec.getField(i) instanceof MezzeAtom atom) return atom;
+            }
+        }
+        throw new NativeTypeMismatchException("Expected Atom for field 'atom'");
     }
 
     /**
@@ -605,9 +792,11 @@ public final class ConcurrencyNatives {
     @TruffleBoundary
     public static Object atomSwapFunc(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         // Plain swap: total, returns the new value directly. Must not be validated.
-        MezzeAtom atom = getAtom(args, "atom");
+        return swapBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    private static Object swapBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "swap");
-        MezzeFunction f = getFunction(args, "f");
         Object oldVal;
         Object newVal;
         do {
@@ -630,8 +819,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomResetValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        Object value = getField(args, "val");
+        return atomResetValidatedBody(getAtom(args, "atom"), getField(args, "val"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomResetValidatedT(Object atom, Object value) {
+        return atomResetValidatedBody(asAtom(atom), value, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomResetValidatedBody(MezzeAtom atom, Object value, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         if (!atom.validatePasses(value, callNode)) {
             return validatorRejectedErr(value);  // atom unchanged
         }
@@ -643,8 +840,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
+        return atomSwapValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapValidatedT(Object atom, Object f) {
+        return atomSwapValidatedBody(asAtom(atom), asFn(f), com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapValidatedBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -664,9 +869,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapWithValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
-        Object arg = getField(args, "arg");
+        return atomSwapWithValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), getField(args, "arg"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapWithValidatedT(Object atom, Object f, Object arg) {
+        return atomSwapWithValidatedBody(asAtom(atom), asFn(f), arg, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapWithValidatedBody(MezzeAtom atom, MezzeFunction f, Object arg, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -687,8 +899,16 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomGetAndSwapValidated(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
-        MezzeFunction f = getFunction(args, "f");
+        return atomGetAndSwapValidatedBody(getAtom(args, "atom"), getFunction(args, "f"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomGetAndSwapValidatedT(Object atom, Object f) {
+        return atomGetAndSwapValidatedBody(asAtom(atom), asFn(f), com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomGetAndSwapValidatedBody(MezzeAtom atom, MezzeFunction f, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         Object oldVal;
         Object newVal;
         do {
@@ -798,7 +1018,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord mutexLock(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexLockT(getMutex(args, "mutex"));
+    }
+
+    /** mutexLock with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord mutexLockT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(mutex.waitQueue, mutex::tryLock, 0); return MezzeRecord.empty(); }
         // Interruptibly so Async.cancel surfaces AsyncCancelled to a
         // task blocked on mutex.lock.
@@ -820,7 +1046,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean mutexTryLock(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexTryLockT(getMutex(args, "mutex"));
+    }
+
+    /** mutexTryLock with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean mutexTryLockT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         return mutex.tryLock();
     }
 
@@ -857,7 +1089,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord semaphoreAcquire(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreAcquireT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreAcquire with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord semaphoreAcquireT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(sem.waitQueue, sem::tryAcquire, 0); return MezzeRecord.empty(); }
         try {
             sem.acquire();
@@ -870,7 +1108,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord semaphoreRelease(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreReleaseT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreRelease with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord semaphoreReleaseT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         sem.release();
         sem.waitQueue.signal();
         return MezzeRecord.empty();
@@ -878,13 +1122,25 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean semaphoreTryAcquire(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreTryAcquireT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreTryAcquire with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean semaphoreTryAcquireT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         return sem.tryAcquire();
     }
 
     @TruffleBoundary
     public static long semaphoreAvailable(MezzeRecord args) {
-        MezzeSemaphore sem = getSemaphore(args, "sem");
+        return semaphoreAvailableT(getSemaphore(args, "sem"));
+    }
+
+    /** semaphoreAvailable with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long semaphoreAvailableT(Object semObj) {
+        MezzeSemaphore sem = (MezzeSemaphore) semObj;
         return sem.availablePermits();
     }
 
@@ -920,7 +1176,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord latchCountDown(MezzeRecord args) {
-        MezzeLatch latch = getLatch(args, "latch");
+        return latchCountDownT(getLatch(args, "latch"));
+    }
+
+    /** latchCountDown with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord latchCountDownT(Object latchObj) {
+        MezzeLatch latch = (MezzeLatch) latchObj;
         latch.countDown();
         latch.waitQueue.signal();
         return MezzeRecord.empty();
@@ -941,7 +1203,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static long latchGetCount(MezzeRecord args) {
-        MezzeLatch latch = getLatch(args, "latch");
+        return latchGetCountT(getLatch(args, "latch"));
+    }
+
+    /** latchGetCount with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long latchGetCountT(Object latchObj) {
+        MezzeLatch latch = (MezzeLatch) latchObj;
         return latch.getCount();
     }
 
@@ -998,8 +1266,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord waitgroupAdd(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
-        long delta = getLong(args, "delta");
+        return waitgroupAddT(getWaitGroup(args, "wg"), getLong(args, "delta"));
+    }
+
+    /** waitgroupAdd with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord waitgroupAddT(Object wgObj, long delta) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         wg.add((int) delta);
         return MezzeRecord.empty();
     }
@@ -1014,7 +1287,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static MezzeRecord waitgroupWait(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
+        return waitgroupWaitT(getWaitGroup(args, "wg"));
+    }
+
+    /** waitgroupWait with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static MezzeRecord waitgroupWaitT(Object wgObj) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) { com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(wg.waitQueue, () -> wg.getCount() == 0, 0); return MezzeRecord.empty(); }
         try {
             wg.await();
@@ -1096,14 +1375,25 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean channelIsClosed(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
+        return channelIsClosedT(getChannel(args, "ch"));
+    }
+
+    /** channelIsClosed with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean channelIsClosedT(Object chObj) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         return ch.isClosed();
     }
 
     @TruffleBoundary
     public static boolean channelTrySend(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
-        Object val = getField(args, "val");
+        return channelTrySendT(getChannel(args, "ch"), getField(args, "val"));
+    }
+
+    /** channelTrySend with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean channelTrySendT(Object chObj, Object val) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         if (ch.isClosed()) return false;
         boolean sent = ch.queue.offer(val);
         if (sent) {
@@ -1119,7 +1409,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object channelTryRecv(MezzeRecord args) {
-        MezzeChannel ch = getChannel(args, "ch");
+        return channelTryRecvT(getChannel(args, "ch"));
+    }
+
+    /** channelTryRecv with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static Object channelTryRecvT(Object chObj) {
+        MezzeChannel ch = (MezzeChannel) chObj;
         Object val = ch.queue.poll();
         if (val == null) return createNone();
         ch.waitQueue.signal();                         // a sender may be waiting for room
@@ -1237,16 +1533,45 @@ public final class ConcurrencyNatives {
         private final MezzeCancellationToken parent;
 
         public MezzeCancellationToken() {
-            this.parent = null;
+            this(null, null);
         }
 
         public MezzeCancellationToken(MezzeCancellationToken parent) {
-            this.parent = parent;
+            this(parent, null);
         }
+
+        /** Runs once when THIS token is cancelled — a scope's token cancels its scope. */
+        private final Runnable onOwnCancel;
+
+        public MezzeCancellationToken(MezzeCancellationToken parent, Runnable onOwnCancel) {
+            this.parent = parent;
+            this.onOwnCancel = onOwnCancel;
+        }
+
+        // `on_cancel` registrations (2026-12-22). A registration on a token is ALSO entered in every ancestor's
+        // map — a child reads as cancelled when an ancestor is — and runs at most once (its own guard).
+        private final java.util.concurrent.ConcurrentHashMap<String, Runnable> callbacks = new java.util.concurrent.ConcurrentHashMap<>();
 
         public void cancel(String reason) {
             this.reason = reason;
-            cancelled.set(true);
+            if (cancelled.compareAndSet(false, true)) {
+                for (Runnable cb : callbacks.values()) {
+                    try { cb.run(); } catch (Throwable ignored) { /* one failing callback must not stop the rest */ }
+                }
+                if (onOwnCancel != null) onOwnCancel.run();
+            }
+        }
+
+        /** Runs [action] once when this token (or an ancestor) is cancelled — at once if it already is. */
+        public void onCancelled(String id, Runnable action) {
+            AtomicBoolean fired = new AtomicBoolean(false);
+            Runnable once = () -> { if (fired.compareAndSet(false, true)) action.run(); };
+            for (MezzeCancellationToken t = this; t != null; t = t.parent) t.callbacks.put(id, once);
+            if (isCancelled()) once.run();
+        }
+
+        public void removeCallback(String id) {
+            for (MezzeCancellationToken t = this; t != null; t = t.parent) t.callbacks.remove(id);
         }
 
         public void cancel() {
@@ -1271,6 +1596,32 @@ public final class ConcurrencyNatives {
         @Override public String toString() { return "<cancellation-token:" + (isCancelled() ? "cancelled" : "active") + ">"; }
     }
 
+    // Typed forms (ConcurrencyOps): the same answers without a record per call.
+    @TruffleBoundary public static Object cancellationTokenNewT() { return new MezzeCancellationToken(); }
+    @TruffleBoundary public static boolean cancellationTokenIsCancelledT(Object t) { return asToken(t).isCancelled(); }
+    @TruffleBoundary public static Object cancellationTokenGetReasonT(Object t) {
+        String reason = asToken(t).getReason();
+        return reason != null ? createSome(reason) : createNone();
+    }
+    @TruffleBoundary public static Object cancellationTokenThrowIfCancelledT(Object t) {
+        MezzeCancellationToken token = asToken(t);
+        if (token.isCancelled()) {
+            String reason = token.getReason();
+            throw new CancellationException(reason != null ? reason : "Operation cancelled");
+        }
+        return MezzeRecord.empty();
+    }
+    private static MezzeCancellationToken asToken(Object value) {
+        if (value instanceof MezzeCancellationToken t) return t;
+        if (value instanceof MezzeRecord rec) {   // as getCancellationToken: a record carrying one
+            for (int i = 0; i < rec.getShape().getFieldCount(); i++) {
+                if (rec.getField(i) instanceof MezzeCancellationToken t) return t;
+            }
+        }
+        throw new NativeTypeMismatchException("Expected CancellationToken, got: " +
+            (value != null ? value.getClass().getSimpleName() : "null"));
+    }
+
     @TruffleBoundary
     public static MezzeCancellationToken cancellationTokenNew(MezzeRecord args) {
         return new MezzeCancellationToken();
@@ -1282,6 +1633,59 @@ public final class ConcurrencyNatives {
         Object reasonObj = args.getField("reason");
         String reason = reasonObj instanceof String s ? s : "no reason";
         token.cancel(reason);
+        return MezzeRecord.empty();
+    }
+
+    /**
+     * `async::check_cancelled` / `throw_if_cancelled`: a cancelled token ends the running task as cancelled —
+     * the {@link java.util.concurrent.CancellationException} every blocking concurrency native already throws,
+     * which the task runner turns into a cancelled promise. Declared in async.mz and never registered until
+     * 2026-12-22: any program calling it failed to compile.
+     */
+    @TruffleBoundary
+    public static MezzeRecord cancellationTokenThrowIfCancelled(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        if (token.isCancelled()) {
+            String reason = token.getReason();
+            throw new CancellationException(reason != null ? reason : "Operation cancelled");
+        }
+        return MezzeRecord.empty();
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong CANCEL_CALLBACK_IDS = new java.util.concurrent.atomic.AtomicLong();
+
+    /**
+     * `async::on_cancel` / `on_cancellation`: run `callback` when the token is cancelled (at once if it already
+     * is), under the handler chain it was registered with. Answers the id `remove_callback` takes. Never
+     * registered until 2026-12-22.
+     */
+    @TruffleBoundary
+    public static String cancellationTokenOnCancellation(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        Object cb = getField(args, "callback");
+        if (!(cb instanceof MezzeFunction callback)) {
+            throw new NativeTypeMismatchException("on_cancel expects a function, got: " +
+                (cb != null ? cb.getClass().getSimpleName() : "null"));
+        }
+        var chain = HandlerChainRegistry.snapshotHandlerChainEntries();
+        Object scope = HandlerChainRegistry.lookupScopeVar();
+        String id = "cancel-cb-" + CANCEL_CALLBACK_IDS.incrementAndGet();
+        token.onCancelled(id, () -> {
+            Object[] closure = callback.getClosureValues();
+            Object[] callArgs = new Object[closure.length + 1];
+            System.arraycopy(closure, 0, callArgs, 0, closure.length);
+            callArgs[closure.length] = MezzeRecord.empty();
+            HandlerChainRegistry.runWithHandlerChain(chain, scope, () -> callback.getCallTarget().call(callArgs));
+        });
+        return id;
+    }
+
+    /** `async::remove_callback` (never registered until 2026-12-22). */
+    @TruffleBoundary
+    public static MezzeRecord cancellationTokenRemoveCallback(MezzeRecord args) {
+        MezzeCancellationToken token = getCancellationToken(args, "token");
+        Object id = getField(args, "id");
+        if (id instanceof String s) token.removeCallback(s);
         return MezzeRecord.empty();
     }
 
@@ -1330,8 +1734,32 @@ public final class ConcurrencyNatives {
         // Threads parked in await() — unparked when processing finishes or errors.
         private final ConcurrentLinkedQueue<Thread> awaitWaiters = new ConcurrentLinkedQueue<>();
 
+        // The guest handler `set_error_handler` installed, with the handler chain it was installed under:
+        // called as { agent, error } after a failed action is recorded (the agent still stops).
+        private volatile AgentAction errorHandler;
+
         public MezzeAgent(Object initialState) {
             this.state = new AtomicReference<>(initialState);
+        }
+
+        public void setErrorHandler(MezzeFunction handler, com.oracle.truffle.api.TruffleLanguage.Env env) {
+            this.errorHandler = new AgentAction(handler, env,
+                HandlerChainRegistry.snapshotHandlerChainEntries(), HandlerChainRegistry.lookupScopeVar());
+        }
+
+        private void reportError(String message) {
+            AgentAction h = errorHandler;
+            if (h == null) return;
+            try {
+                MezzeRecord arg = MezzeRecord.fromFields(new String[] {"agent", "error"}, new Object[] {this, message});
+                Object[] closure = h.func.getClosureValues();
+                Object[] callArgs = new Object[closure.length + 1];
+                System.arraycopy(closure, 0, callArgs, 0, closure.length);
+                callArgs[closure.length] = arg;
+                HandlerChainRegistry.runWithHandlerChain(h.chain, h.scope, () -> h.func.getCallTarget().call(callArgs));
+            } catch (Throwable ignored) {
+                // A failing error handler must not take the agent's thread down with it; the error is recorded.
+            }
         }
 
         public Object deref() { return state.get(); }
@@ -1411,6 +1839,7 @@ public final class ConcurrencyNatives {
                             // could re-issue on a fiber, but agents are
                             // fire-and-forget so we just record and stop.
                             error.set(e.getMessage() != null ? e.getMessage() : e.getClass().getName());
+                            reportError(error.get());
                             // Stop processing on error
                             break;
                         }
@@ -1499,6 +1928,29 @@ public final class ConcurrencyNatives {
         return MezzeRecord.empty();
     }
 
+    /**
+     * `agent::send_off`: queue an action. The stdlib distinguishes it from `send` as "for I/O-bound work"; every
+     * action already runs on its own virtual Truffle thread, so both go through the same queue (2026-12-22 —
+     * the native was declared in agent.mz and never registered: calling it failed to compile).
+     */
+    @TruffleBoundary
+    public static MezzeRecord agentSendOff(MezzeRecord args, com.mezze.interpreter.nodes.MezzeNode node) {
+        return agentSend(args, node);
+    }
+
+    /** `agent::set_error_handler` (never registered until 2026-12-22): called as { agent, error } when an action fails. */
+    @TruffleBoundary
+    public static MezzeRecord agentSetErrorHandler(MezzeRecord args, com.mezze.interpreter.nodes.MezzeNode node) {
+        MezzeAgent agent = getAgent(args, "agent");
+        Object h = getField(args, "handler");
+        if (!(h instanceof MezzeFunction handler)) {
+            throw new NativeTypeMismatchException("Agent set_error_handler expects a function, got: " +
+                (h != null ? h.getClass().getSimpleName() : "null"));
+        }
+        agent.setErrorHandler(handler, com.mezze.interpreter.runtime.MezzeContext.get(node).getEnv());
+        return MezzeRecord.empty();
+    }
+
     private static MezzeAgent getAgent(MezzeRecord args, String fieldName) {
         Object value = getField(args, fieldName);
         if (value instanceof MezzeAgent a) return a;
@@ -1515,19 +1967,20 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object stmAtomic(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+        StmState st = stm();
         MezzeFunction f = getFunction(args, "f");
 
         // Nested stmAtomic: run f against the existing transaction and let
         // the outer stmAtomic's retry loop govern commit. Creating an
         // independent Transaction here would (a) commit the inner's writes
         // prematurely, (b) leave the outer's ThreadLocal clobbered to null
-        // when the inner's finally runs currentTransaction.remove().
+        // when the inner's finally runs st.txn = null.
         //
         // We check atomicNestingDepth (not currentTransaction) because the
         // perform OptimisticSTM scope also sets currentTransaction via
         // stmBeginTransaction — stmAtomic must still manage its own
         // transaction and retry loop in that case.
-        int atomicDepth = atomicNestingDepth.get();
+        int atomicDepth = st.atomicDepth;
         if (atomicDepth > 0) {
             return callNode.call(f.getCallTarget(), f.getClosureValues());
         }
@@ -1535,11 +1988,11 @@ public final class ConcurrencyNatives {
         int maxRetries = 1000;
         for (int i = 0; i < maxRetries; i++) {
             Transaction txn = new Transaction();
-            currentTransaction.set(txn);
+            st.txn = txn;
             boolean blocked = false;
             try {
                 Object result;
-                atomicNestingDepth.set(atomicDepth + 1);
+                st.atomicDepth = atomicDepth + 1;
                 try {
                     result = callNode.call(f.getCallTarget(), f.getClosureValues());
                 } catch (StmRetryException retry) {
@@ -1559,15 +2012,15 @@ public final class ConcurrencyNatives {
                     blockUntilReadSetChanged(txn);
                     continue;
                 } finally {
-                    atomicNestingDepth.set(atomicDepth);
+                    st.atomicDepth = atomicDepth;
                 }
-                Transaction current = currentTransaction.get();
+                Transaction current = st.txn;
                 if (current != null && current.commit()) {
                     return result;
                 }
                 // Commit conflict: fall through to retry without sleep.
             } finally {
-                currentTransaction.remove();
+                st.txn = null;
             }
             // Commit-conflict retry path: exponential-ish backoff.
             if (!blocked) {
@@ -1593,20 +2046,21 @@ public final class ConcurrencyNatives {
      * the user's read and our park, we don't park at all.
      */
     private static void blockUntilReadSetChanged(Transaction txn) {
-        if (txn.readSet.isEmpty()) {
+        if (txn.readSetIsEmpty()) {
             throw new MezzeGuestException("STM.retry: called with an empty read set — retry would deadlock (read at least one TVar before retrying)");
         }
 
         Thread self = Thread.currentThread();
+        List<Transaction.ReadEntry> reads = txn.readEntries();
         // Register as waiter on every read TVar.
-        for (Transaction.ReadEntry entry : txn.readSet.values()) {
+        for (Transaction.ReadEntry entry : reads) {
             entry.tvar().addWaiter(self);
         }
 
         try {
             while (true) {
                 // Check if any tvar version has advanced past its read entry.
-                for (Transaction.ReadEntry entry : txn.readSet.values()) {
+                for (Transaction.ReadEntry entry : reads) {
                     if (entry.tvar().readVersioned().version() != entry.version()) {
                         return;
                     }
@@ -1618,7 +2072,7 @@ public final class ConcurrencyNatives {
                 }
             }
         } finally {
-            for (Transaction.ReadEntry entry : txn.readSet.values()) {
+            for (Transaction.ReadEntry entry : reads) {
                 entry.tvar().removeWaiter(self);
             }
         }
@@ -1674,7 +2128,7 @@ public final class ConcurrencyNatives {
         Object[] results = new Object[store.length];
 
         // Check if we're in a transaction (OptimisticSTM) or not (SequentialSTM)
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
 
         for (int i = 0; i < store.length; i++) {
             MezzeTVar tvar = unwrapTVar(store[i]);
@@ -1697,7 +2151,7 @@ public final class ConcurrencyNatives {
         if (pairStore == null) return MezzeRecord.empty();
 
         // Check if we have an active transaction (OptimisticSTM) or not (SequentialSTM)
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
 
         if (txn != null) {
             // Transactional write - buffer in transaction
@@ -1739,10 +2193,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean atomCas(MezzeRecord args) {
-        MezzeAtom atom = getAtom(args, "atom");
-        Object expected = getField(args, "expected");
-        Object newVal = getField(args, "new");
-        return atom.compareAndSet(expected, newVal);
+        return atomCasT(getAtom(args, "atom"), getField(args, "expected"), getField(args, "new"));
+    }
+
+    /** atomCas with its operands passed directly (typed OOOB shape). */
+    @TruffleBoundary
+    public static boolean atomCasT(Object atom, Object expected, Object newVal) {
+        return ((MezzeAtom) atom).compareAndSet(expected, newVal);
     }
 
     @TruffleBoundary
@@ -1786,7 +2243,13 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static boolean mutexIsHeldByCurrentThread(MezzeRecord args) {
-        MezzeMutex mutex = getMutex(args, "mutex");
+        return mutexIsHeldByCurrentThreadT(getMutex(args, "mutex"));
+    }
+
+    /** mutexIsHeldByCurrentThread with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static boolean mutexIsHeldByCurrentThreadT(Object mutexObj) {
+        MezzeMutex mutex = (MezzeMutex) mutexObj;
         return mutex.isHeldByCurrentTask();
     }
 
@@ -1851,14 +2314,25 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static long waitgroupGetCount(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
+        return waitgroupGetCountT(getWaitGroup(args, "wg"));
+    }
+
+    /** waitgroupGetCount with its operands passed directly (ConcurrencyOps typed shape; record-ABI census batch 5). */
+    @TruffleBoundary
+    public static long waitgroupGetCountT(Object wgObj) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         return wg.getCount();
     }
 
     @TruffleBoundary
     public static boolean waitgroupWaitTimeout(MezzeRecord args) {
-        MezzeWaitGroup wg = getWaitGroup(args, "wg");
-        long ms = getLong(args, "ms");
+        return waitgroupWaitTimeoutT(getWaitGroup(args, "wg"), getLong(args, "ms"));
+    }
+
+    /** waitgroupWaitTimeout with its operands passed directly (typed OLB shape). */
+    @TruffleBoundary
+    public static boolean waitgroupWaitTimeoutT(Object wgObj, long ms) {
+        MezzeWaitGroup wg = (MezzeWaitGroup) wgObj;
         if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) return com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(wg.waitQueue, () -> wg.getCount() == 0, System.nanoTime() + Math.max(0L, ms) * 1_000_000L);
         // If count is already 0, return immediately without waiting
         if (wg.getCount() == 0) {
@@ -1982,9 +2456,9 @@ public final class ConcurrencyNatives {
         Object cond = getField(args, "cond");
         if (cond instanceof Boolean b && b) return MezzeRecord.empty();
         // Same path as stmRetry — snapshot read set + flag + abort.
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
         snapshotReadSetForRetry(txn);
-        stmRetryPending.set(Boolean.TRUE);
+        stm().retryPending = true;
         throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException(MezzeRecord.empty());
     }
 
@@ -2012,9 +2486,9 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static Object stmRetry(MezzeRecord args) {
-        Transaction txn = currentTransaction.get();
+        Transaction txn = stm().txn;
         snapshotReadSetForRetry(txn);
-        stmRetryPending.set(Boolean.TRUE);
+        stm().retryPending = true;
         throw new com.mezze.interpreter.nodes.builtin.EffectHandlerDriver.AbortPerformException(MezzeRecord.empty());
     }
 
@@ -2023,17 +2497,24 @@ public final class ConcurrencyNatives {
             // Defensive — STM.retry called outside a transaction. Park
             // would deadlock, so we still set the flag but with an empty
             // snapshot. stmParkForRetry surfaces a clear error.
-            stmRetryReadSet.set(java.util.Collections.emptyList());
+            stm().retryReadSet = java.util.Collections.emptyList();
             return;
         }
-        stmRetryReadSet.set(new java.util.ArrayList<>(txn.readSet.values()));
+        stm().retryReadSet = txn.readEntries();
     }
 
     /** Read & clear the retry flag — called by stdlib atomically. */
     @TruffleBoundary
     public static boolean stmCheckAndClearRetryFlag(MezzeRecord args) {
-        boolean v = stmRetryPending.get();
-        if (v) stmRetryPending.set(Boolean.FALSE);
+        return stmCheckAndClearRetryFlagT();
+    }
+
+    /** The scalar-ABI form (Z, ConcurrencyOps): stdlib `atomically` asks it once per transaction. */
+    @TruffleBoundary
+    public static Boolean stmCheckAndClearRetryFlagT() {
+        StmState st = stm();
+        boolean v = st.retryPending;
+        if (v) st.retryPending = false;
         return v;
     }
 
@@ -2046,9 +2527,9 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static MezzeRecord stmParkForRetry(MezzeRecord args) {
-        List<Transaction.ReadEntry> readSet = stmRetryReadSet.get();
+        List<Transaction.ReadEntry> readSet = stm().retryReadSet;
         if (readSet == null || readSet.isEmpty()) {
-            stmRetryReadSet.remove();
+            stm().retryReadSet = null;
             throw new MezzeGuestException("STM.retry: called with an empty read set — retry would deadlock (read at least one TVar before retrying)");
         }
         Thread self = Thread.currentThread();
@@ -2072,7 +2553,7 @@ public final class ConcurrencyNatives {
             for (Transaction.ReadEntry entry : readSet) {
                 entry.tvar().removeWaiter(self);
             }
-            stmRetryReadSet.remove();
+            stm().retryReadSet = null;
         }
     }
 
@@ -2087,11 +2568,11 @@ public final class ConcurrencyNatives {
      */
     @TruffleBoundary
     public static boolean stmReadSetChanged(MezzeRecord args) {
-        List<Transaction.ReadEntry> readSet = stmRetryReadSet.get();
+        List<Transaction.ReadEntry> readSet = stm().retryReadSet;
         if (readSet == null || readSet.isEmpty()) return true;
         for (Transaction.ReadEntry entry : readSet) {
             if (entry.tvar().readVersioned().version() != entry.version()) {
-                stmRetryReadSet.remove();
+                stm().retryReadSet = null;
                 return true;
             }
         }
@@ -2121,22 +2602,13 @@ public final class ConcurrencyNatives {
         Transaction txn = getOrCreateTransaction();
 
         // Snapshot txn state so we can roll back primary's effects on retry.
-        var savedReadSet = new HashMap<>(txn.readSet);
-        var savedWriteSet = new HashMap<>(txn.writeSet);
-        var savedEnsureSet = new HashSet<>(txn.ensureSet);
-        long savedBloom = txn.readBloom;
+        Transaction.Snapshot saved = txn.snapshot();
 
         try {
             return callNode.call(primary.getCallTarget(), primary.getClosureValues());
         } catch (StmRetryException ignored) {
             // Roll back primary's mutations, then try fallback.
-            txn.readSet.clear();
-            txn.readSet.putAll(savedReadSet);
-            txn.writeSet.clear();
-            txn.writeSet.putAll(savedWriteSet);
-            txn.ensureSet.clear();
-            txn.ensureSet.addAll(savedEnsureSet);
-            txn.readBloom = savedBloom;
+            txn.restore(saved);
             return callNode.call(fallback.getCallTarget(), fallback.getClosureValues());
         }
     }
@@ -2165,10 +2637,17 @@ public final class ConcurrencyNatives {
 
     @TruffleBoundary
     public static Object atomSwapWith(MezzeRecord args, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        MezzeAtom atom = getAtom(args, "atom");
+        return atomSwapWithBody(getAtom(args, "atom"), getFunction(args, "f"), getField(args, "arg"), callNode);
+    }
+
+    /** The scalar-ABI form (ConcurrencyOps; guest calls through an uncached node, as atomResetT). */
+    @TruffleBoundary
+    public static Object atomSwapWithT(Object atom, Object f, Object arg) {
+        return atomSwapWithBody(asAtom(atom), asFn(f), arg, com.oracle.truffle.api.nodes.IndirectCallNode.getUncached());
+    }
+
+    private static Object atomSwapWithBody(MezzeAtom atom, MezzeFunction f, Object arg, com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
         assertNoValidator(atom, "swap_with");
-        MezzeFunction f = getFunction(args, "f");
-        Object arg = getField(args, "arg");
         Object oldVal;
         Object newVal;
         do {

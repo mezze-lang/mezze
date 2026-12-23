@@ -4,7 +4,7 @@
 
 # sorted_map
 
-`std::collections::sorted_map` · 38 operations · 37 with a bench row · 25 with a number · point floor `sorted_map::size` = 419 ps
+`std::collections::sorted_map` · 38 operations · 38 with a bench row · 28 with a number · point floor `sorted_map::size` = 419 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,28 +13,28 @@
 | `drop` | 205 | 20000 | 0 | — | sorted_mapops:3 |
 | `empty` | 5 232 |  |  | 12.5x | surface:41 |
 | `entries` | 11 156 | 20000 | 0 | — | sorted_mapops:5 |
-| `equals` | 265 695 | 20000 | 13 | — | sorted_mapops:6 |
+| `equals` | 28 803 | 20000 | 1 | — | sorted_mapops:6 |
 | `filter` | 11 886 | 20000 | 0 | — | sorted_mapops:7 |
-| `filter_keys` | 83 211 | 20000 | 4 | — | sorted_mapops:8 |
-| `filter_values` | 86 853 | 20000 | 4 | — | sorted_mapops:9 |
+| `filter_keys` | 13 254 | 20000 | 0 | — | sorted_mapops:8 |
+| `filter_values` | 17 190 | 20000 | 0 | — | sorted_mapops:9 |
 | `floor_key` | — | | | | called in dsmore, sorted_mapops, no number |
-| `fold` | — | | | | called in collfold, no number |
-| `from_iter` | — | | | | called in collfold, listops, seqops, sorted_mapops, no number |
-| `from_list` | 284 280 | 20000 | 14 | — | sorted_mapops:11 |
+| `fold` | 9 922 | 20000 | 0 | — | sorted_mapops2:1 |
+| `from_iter` | 70 995 | 20000 | 3 | — | sorted_mapops2:2 |
+| `from_list` | 58 710 | 20000 | 2 | — | sorted_mapops:11 |
 | `from_map` | 458 102 | 20000 | 22 | — | sorted_mapops:12 |
 | `get` | 14 362 |  |  | 34.3x | dsmore:1 |
 | `head_map` | 216 | 20000 | 0 | — | sorted_mapops:14 |
-| `insert` | 398 | 20000 | 0 | — | sorted_mapops:15 |
-| `invert` | 232 509 | 20000 | 11 | — | sorted_mapops:16 |
+| `insert` | 217 | 20000 | 0 | — | sorted_mapops:15 |
+| `invert` | 43 757 | 20000 | 2 | — | sorted_mapops:16 |
 | `is_empty` | — | | | | called in sorted_mapops, no number |
 | `keys` | 5 179 | 20000 | 0 | — | sorted_mapops:18 |
-| `map_keys` | 284 380 | 20000 | 14 | — | sorted_mapops:19 |
-| `map_values` | 274 335 | 20000 | 13 | — | sorted_mapops:20 |
+| `map_keys` | 57 666 | 20000 | 2 | — | sorted_mapops:19 |
+| `map_values` | 17 669 | 20000 | 0 | — | sorted_mapops:20 |
 | `max_entry` | — | | | | called in sorted_mapops, no number |
 | `max_key` | — | | | | called in sorted_mapops, no number |
 | `min_entry` | — | | | | called in sorted_mapops, no number |
 | `min_key` | — | | | | called in sorted_mapops, no number |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 240 489 | 20000 | 12 | — | sorted_mapops2:3 |
 | `range` | — | | | | called in sorted_mapops, no number |
 | `remove` | 425 | 20000 | 0 | — | sorted_mapops:26 |
 | `singleton` | — | | | | called in sorted_mapops, no number |
@@ -44,14 +44,14 @@
 | `tail_map` | 217 | 20000 | 0 | — | sorted_mapops:31 |
 | `take` | 212 | 20000 | 0 | — | sorted_mapops:32 |
 | `to_list` | 9 206 | 20000 | 0 | — | sorted_mapops:33 |
-| `to_map` | 97 995 | 20000 | 4 | — | sorted_mapops:34 |
+| `to_map` | 38 719 | 20000 | 1 | — | sorted_mapops:34 |
 | `values` | 5 455 | 20000 | 0 | — | sorted_mapops:35 |
 
-## Unmeasured (1 of 38)
+## Unmeasured (0 of 38)
 
-`partition`
+none
 
-## Rows that bind to no declared op (32)
+## Rows that bind to no declared op (37)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -74,8 +74,10 @@ real; the name needs a home.
 | `sorted_map::from_list_200_entries` | 128 861 | sorted_mapops:11 |
 | `sorted_map::from_list_after` | 75 190 | sorted_mapops:11 |
 | `sorted_map::from_map_200_entries` | 157 436 | sorted_mapops:12 |
+| `sorted_map::from_map_natural_int_cmp` | 138 218 | sorted_mapops:12 |
 | `sorted_map::head_map_200_entries` | 387 | sorted_mapops:14 |
 | `sorted_map::insert_200_entries` | 375 | sorted_mapops:15 |
+| `sorted_map::insert_natural_int_cmp` | 6 793 | sorted_mapops:15 |
 | `sorted_map::invert_200_entries` | 123 957 | sorted_mapops:16 |
 | `sorted_map::invert_after` | 50 014 | sorted_mapops:16 |
 | `sorted_map::keys_200_entries` | 3 050 | sorted_mapops:18 |
@@ -83,6 +85,8 @@ real; the name needs a home.
 | `sorted_map::map_keys_after` | 66 909 | sorted_mapops:19 |
 | `sorted_map::map_values_200_entries` | 137 931 | sorted_mapops:20 |
 | `sorted_map::map_values_after` | 20 111 | sorted_mapops:20 |
+| `sorted_map::partition_natural_int_cmp` | 30 523 | sorted_mapops2:3 |
+| `sorted_map::partition_ofsorted` | 9 132 | sorted_mapops2:3 |
 | `sorted_map::remove_200_entries` | 581 | sorted_mapops:26 |
 | `sorted_map::size_200_entries` | 45 | sorted_mapops:28 |
 | `sorted_map::sum_values_200_entries` | 522 | sorted_mapops:30 |
@@ -90,4 +94,5 @@ real; the name needs a home.
 | `sorted_map::take_200_entries` | 346 | sorted_mapops:32 |
 | `sorted_map::to_list_200_entries` | 6 388 | sorted_mapops:33 |
 | `sorted_map::to_map_200_entries` | 56 458 | sorted_mapops:34 |
+| `sorted_map::to_map_bulk` | 44 757 | sorted_mapops:34 |
 | `sorted_map::values_200_entries` | 3 016 | sorted_mapops:35 |

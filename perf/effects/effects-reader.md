@@ -4,16 +4,16 @@
 
 # reader
 
-`std::effects::reader` · 2 operations · 0 with a bench row · 0 with a number
+`std::effects::reader` · 2 operations · 1 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `ask` | **UNMEASURED** | | | | |
+| `ask` | 13 734 | 20000 | 0 | — | readerops:1 |
 | `with_reader` | **UNMEASURED** | | | | |
 
-## Unmeasured (2 of 2)
+## Unmeasured (1 of 2)
 
-`ask`, `with_reader`
+`with_reader`
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `reader::set`) are NOT counted here — the scan looks for

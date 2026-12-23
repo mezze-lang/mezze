@@ -103,6 +103,24 @@ public final class MezzeSeq<A> implements TruffleObject, Iterable<A> {
     }
 
     /**
+     * A sequence that TAKES OWNERSHIP of {@code data} — no copy. The caller must have built the array for this
+     * sequence alone and never write it again (a literal builder that sized it exactly, say).
+     */
+    public static MezzeSeq<Long> ownLongs(long[] data) {
+        if (data.length == 0) return empty();
+        return new MezzeSeq<>(new LongSeqStorage(data));
+    }
+
+    /**
+     * A sequence that TAKES OWNERSHIP of {@code elements} — no defensive copy (element kinds are still detected,
+     * so an all-Long array becomes unboxed storage). Same contract as {@link #ownLongs}.
+     */
+    public static <A> MezzeSeq<A> ownArray(Object[] elements) {
+        if (elements.length == 0) return empty();
+        return new MezzeSeq<>(SeqStorageFactory.fromArrayUnsafe(elements));
+    }
+
+    /**
      * Creates a sequence of doubles (unboxed).
      */
     public static MezzeSeq<Double> fromDoubles(double... elements) {

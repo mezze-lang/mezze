@@ -138,7 +138,7 @@ public final class InspectNatives {
     public static String renderScalar(Object value, PrintType.ScalarKind kind, boolean dbgStyle) {
         switch (kind) {
             case Int:
-                return ((Long) value).toString();
+                return value.toString();   // Long or, for a growing Int past 64 bits, BigInteger
             case Nat:
                 // Nat is a Long at runtime; the `n` suffix distinguishes it.
                 return value + "n";

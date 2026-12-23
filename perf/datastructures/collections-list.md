@@ -4,7 +4,7 @@
 
 # list
 
-`std::collections::list` · 104 operations · 98 with a bench row · 85 with a number
+`std::collections::list` · 104 operations · 102 with a bench row · 89 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -29,7 +29,7 @@
 | `drop_while` | 1 228 | 20000 | 0 | — | listops:19 |
 | `empty` | — | | | | called in ds_matrix, list_fold_1m, list_fold_compare, list_fold_init_1m, list_ops_compare, listops, surface, no number |
 | `enumerate` | 1 222 | 20000 | 0 | — | listops:21 |
-| `equal_range` | **UNMEASURED** | | | | |
+| `equal_range` | 5 892 | 20000 | 0 | — | listops2:1 |
 | `equals` | 14 242 | 20000 | 0 | — | listops:22 |
 | `fill` | 1 775 | 20000 | 0 | — | listops:23 |
 | `fill_with` | 5 424 | 20000 | 0 | — | listops:24 |
@@ -56,8 +56,8 @@
 | `init` | 7 593 | 20000 | 0 | — | listops:44 |
 | `intersperse` | 14 260 | 20000 | 0 | — | listops:45 |
 | `is_empty` | 470 |  |  | — | surface:31 |
-| `is_sorted` | 262 435 | 20000 | 13 | — | listops:47 |
-| `is_sorted_by` | 260 150 | 20000 | 13 | — | listops:48 |
+| `is_sorted` | 13 315 | 20000 | 0 | — | listops:47 |
+| `is_sorted_by` | 12 732 | 20000 | 0 | — | listops:48 |
 | `is_sorted_descending` | — | | | | called in listops, no number |
 | `last` | 1 151 | 20000 | 0 | — | listops:50 |
 | `last_index_of` | 6 113 | 20000 | 0 | — | listops:51 |
@@ -71,33 +71,33 @@
 | `min_by` | 1 226 | 20000 | 0 | — | listops:59 |
 | `none` | — | | | | called in listops, no number |
 | `nth` | 596 | 20000 | 0 | — | listops:61 |
-| `partition` | **UNMEASURED** | | | | |
+| `partition` | 14 247 | 20000 | 0 | — | listops2:2 |
 | `prepend` | 1 162 | 20000 | 0 | — | listops:62 |
 | `product` | 1 318 | 20000 | 0 | — | listops:63 |
 | `product_float` | 1 239 | 20000 | 0 | — | listops:64 |
 | `push` | 1 183 | 20000 | 0 | — | listops:65 |
 | `range` | 3 415 | 20000 | 0 | — | listops:66 |
 | `reduce` | 1 225 | 20000 | 0 | — | listops:67 |
-| `repeat` | 3 574 | 20000 | 0 | — | listops:68 |
+| `repeat` | 2 361 | 20000 | 0 | — | listops:68 |
 | `reverse` | 7 604 | 20000 | 0 | — | listops:69 |
 | `rotate_left` | 9 435 | 20000 | 0 | — | listops:70 |
 | `rotate_right` | 9 143 | 20000 | 0 | — | listops:71 |
 | `scan` | 17 258 | 20000 | 0 | — | listops:72 |
 | `singleton` | 12 166 |  |  | — | listsurface |
-| `size` | — | | | | called in ds_matrix, list_fusion, list_ops_compare, list_perf, listops, mapops, mapsurface, seq_reconstruct, seqops, sorted_mapops, no number |
+| `size` | — | | | | called in dequeops, ds_matrix, iterops, list_fusion, list_ops_compare, list_perf, listops, listops2, mapops, mapsurface, nonemptylistops, seq_reconstruct, seqops, setops, setops2, sorted_mapops, sorted_setops, sorted_setops2, no number |
 | `slice` | 4 108 | 20000 | 0 | — | listops:75 |
 | `sliding` | — | | | | called in listops, no number |
 | `sort` | 9 573 | 20000 | 0 | — | listops:77 |
 | `sort_by` | 17 664 | 20000 | 0 | — | listops:78 |
 | `sort_by_key` | 46 094 | 20000 | 2 | — | listops:79 |
-| `span` | **UNMEASURED** | | | | |
-| `split_at` | **UNMEASURED** | | | | |
+| `span` | 8 272 | 20000 | 0 | — | listops2:3 |
+| `split_at` | 11 505 | 20000 | 0 | — | listops2:4 |
 | `stddev` | 4 561 | 20000 | 0 | — | listops:80 |
 | `sum` | 1 484 | 20000 | 0 | — | listops:81 |
 | `sum_float` | 1 225 | 20000 | 0 | — | listops:82 |
 | `tail` | — | | | | called in listops, no number |
 | `take` | 578 | 20000 | 0 | — | listops:84 |
-| `take_while` | 27 | 20000 | 0 | — | listops:85 |
+| `take_while` | 9 | 20000 | 0 | — | listops:85 |
 | `to_deque` | 8 933 | 20000 | 0 | — | listops:86 |
 | `to_map` | 56 493 | 20000 | 2 | — | listops:87 |
 | `to_seq` | 7 112 | 20000 | 0 | — | listops:88 |
@@ -113,11 +113,11 @@
 | `zip` | 17 972 | 20000 | 0 | — | listops:97 |
 | `zip_with_index` | 1 199 | 20000 | 0 | — | listops:98 |
 
-## Unmeasured (6 of 104)
+## Unmeasured (2 of 104)
 
-`equal_range`, `flat_map`, `partition`, `span`, `split_at`, `unzip`
+`flat_map`, `unzip`
 
-## Rows that bind to no declared op (93)
+## Rows that bind to no declared op (95)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -126,6 +126,7 @@ real; the name needs a home.
 | row | ps/op | bench |
 |---|---|---|
 | `list::append_200_elements` | 13 889 | listops:3 |
+| `list::append_typed` | 22 259 | listops:3 |
 | `list::average_200_elements` | 3 855 | listops:4 |
 | `list::binary_search_200_elements` | 2 470 | listops:5 |
 | `list::binary_search_by_200_elements` | 2 186 | listops:6 |
@@ -190,6 +191,7 @@ real; the name needs a home.
 | `list::range_200_elements` | 2 147 | listops:66 |
 | `list::reduce_200_elements` | 1 171 | listops:67 |
 | `list::repeat_200_elements` | 3 462 | listops:68 |
+| `list::repeat_typed` | 10 687 | listops:68 |
 | `list::reverse_200_elements` | 6 836 | listops:69 |
 | `list::rotate_left_200_elements` | 7 956 | listops:70 |
 | `list::rotate_right_200_elements` | 7 748 | listops:71 |

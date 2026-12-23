@@ -290,12 +290,18 @@ public final class SortedMapNatives {
 
     @TruffleBoundary
     public static MezzeMap toMap(MezzeSortedMap sortedMap) {
-        MezzeMap result = MezzeMap.empty();
+        // One bulk build, not a persistent put per entry (MezzeMap.fromEntries): 97 995 ps an
+        // entry at 20 000 (`bench/cases/sorted_mapops` k34, 2026-12-19).
+        Object[] ks = new Object[sortedMap.size()];
+        Object[] vs = new Object[sortedMap.size()];
+        int n = 0;
         for (Object entryObj : sortedMap.rawEntries()) {
             MezzeSortedMap.RawEntry entry = (MezzeSortedMap.RawEntry) entryObj;
-            result = result.putObject(entry.key(), entry.value());
+            ks[n] = entry.key();
+            vs[n] = entry.value();
+            n++;
         }
-        return result;
+        return MezzeMap.fromEntries(ks, vs, n);
     }
 
     @TruffleBoundary
@@ -366,12 +372,12 @@ public final class SortedMapNatives {
      * `FoldToSumRewriter` refuses to rewrite a folder that reads the key.
      */
     public static Object sumValues(MezzeSortedMap map) {
-        long sum = 0;
+        Object sum = 0L;   // exact: the growing Int
         int n = map.size();
         for (int i = 0; i < n; i++) {
             Object v = map.valueAt(i);
-            if (v instanceof Long l) sum += l;
-            else if (v instanceof Number num) sum += num.longValue();
+            if (v instanceof Long || v instanceof java.math.BigInteger) sum = com.mezze.datastructures.util.ExactLong.add(sum, v);
+            else if (v instanceof Number num) sum = com.mezze.datastructures.util.ExactLong.add(sum, num.longValue());
             else throw new IllegalStateException(
                     "sorted_map::sum_values over a non-numeric value: "
                     + (v == null ? "null" : v.getClass().getSimpleName()));
@@ -548,19 +554,24 @@ public final class SortedMapNatives {
         // for the set: `MezzeSortedMap` has no instanceof fast paths, so there
         // is no natural-order flag to preserve and nothing to forfeit.
         var order = map.comparator();
-        MezzeSortedMap passMap = MezzeSortedMap.empty(order);
-        MezzeSortedMap failMap = MezzeSortedMap.empty(order);
+        // Both halves come out in order and unique, so they are built the way `filter`
+        // builds its survivors: straight into sorted arrays, no comparison. Through
+        // `putObject` each entry was an ordered insert — 240 ns an entry against `filter`'s
+        // ~18 (bench/cases/sorted_mapops2 k3).
+        int size = map.size();
+        Object[] pk = new Object[size], pv = new Object[size], fk = new Object[size], fv = new Object[size];
+        int np = 0, nf = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object result = ctx.call2(callNode, entry.key(), entry.value());
             if (result instanceof Boolean && (Boolean) result) {
-                passMap = passMap.putObject(entry.key(), entry.value());
+                pk[np] = entry.key(); pv[np] = entry.value(); np++;
             } else {
-                failMap = failMap.putObject(entry.key(), entry.value());
+                fk[nf] = entry.key(); fv[nf] = entry.value(); nf++;
             }
         }
         return MezzeRecord.fromFields(
             new String[]{"pass", "fail"},
-            new Object[]{passMap, failMap}
+            new Object[]{MezzeSortedMap.ofSorted(pk, pv, np, order), MezzeSortedMap.ofSorted(fk, fv, nf, order)}
         );
     }
 
@@ -569,14 +580,16 @@ public final class SortedMapNatives {
         var order = map.comparator();
         // Use the value class's range method which returns [lo, hi)
         // We need [lo, hi] inclusive, so we filter manually
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // In order and unique: straight into sorted arrays, as `filter` / `partition`.
+        Object[] ks = new Object[map.size()], vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object key = entry.key();
             if (order.compare(key, loKey) >= 0 && order.compare(key, hiKey) <= 0) {
-                result = result.putObject(key, entry.value());
+                ks[n] = key; vs[n] = entry.value(); n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     @TruffleBoundary
@@ -644,39 +657,45 @@ public final class SortedMapNatives {
     @TruffleBoundary
     public static MezzeSortedMap headMap(MezzeSortedMap map, Object toKey) {
         var order = map.comparator();
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // In order and unique: straight into sorted arrays (MezzeSortedMap.ofSorted), as `filter`.
+        Object[] ks = new Object[map.size()], vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             if (order.compare(entry.key(), toKey) < 0) {
-                result = result.putObject(entry.key(), entry.value());
+                ks[n] = entry.key(); vs[n] = entry.value(); n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     @TruffleBoundary
     public static MezzeSortedMap tailMap(MezzeSortedMap map, Object fromKey) {
         var order = map.comparator();
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // In order and unique: straight into sorted arrays (MezzeSortedMap.ofSorted), as `filter`.
+        Object[] ks = new Object[map.size()], vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             if (order.compare(entry.key(), fromKey) >= 0) {
-                result = result.putObject(entry.key(), entry.value());
+                ks[n] = entry.key(); vs[n] = entry.value(); n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     @TruffleBoundary
     public static MezzeSortedMap subMap(MezzeSortedMap map, Object loKey, Object hiKey) {
         var order = map.comparator();
-        MezzeSortedMap result = MezzeSortedMap.empty(order);
+        // In order and unique: straight into sorted arrays (MezzeSortedMap.ofSorted), as `filter`.
+        Object[] ks = new Object[map.size()], vs = new Object[map.size()];
+        int n = 0;
         for (MezzeSortedMap.RawEntry entry : (Iterable<MezzeSortedMap.RawEntry>) map.rawEntries()) {
             Object key = entry.key();
             // subMap is [lo, hi) - lo inclusive, hi exclusive
             if (order.compare(key, loKey) >= 0 && order.compare(key, hiKey) < 0) {
-                result = result.putObject(key, entry.value());
+                ks[n] = key; vs[n] = entry.value(); n++;
             }
         }
-        return result;
+        return MezzeSortedMap.ofSorted(ks, vs, n, order);
     }
 
     /**

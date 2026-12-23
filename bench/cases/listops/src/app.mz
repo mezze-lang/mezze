@@ -828,9 +828,9 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "86 to_deque", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 87 then do
     let pairs = seq::map { xs = base, f = { x } -> { k = x, v = x } }
-    let lpairs = list::from_seq { xs = pairs }
+    let lbasep = list::from_seq { xs = pairs }
     let f = {} -> do
-      let r = list::to_map { xs = lpairs }
+      let r = list::to_map { xs = lbasep }
       map::size { m = r }
     thrice { f = f }
     report { name = "87 to_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
@@ -856,9 +856,9 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     report { name = "89 to_set", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
   else if k == 90 then do
     let pairs = seq::map { xs = base, f = { x } -> { k = x, v = x } }
-    let lpairs = list::from_seq { xs = pairs }
+    let lbasep = list::from_seq { xs = pairs }
     let f = {} -> do
-      let r = list::to_sorted_map { xs = lpairs }
+      let r = list::to_sorted_map { xs = lbasep }
       sorted_map::size { m = r }
     thrice { f = f }
     report { name = "90 to_sorted_map", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }

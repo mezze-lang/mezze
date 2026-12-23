@@ -1,0 +1,3 @@
+for_range	callback {i} -> {}
+for_range1	callback {i} -> {}
+while	callback {} -> Bool

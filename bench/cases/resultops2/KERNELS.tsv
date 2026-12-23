@@ -1,0 +1,3 @@
+1	flat_map	{ result: Result 'a 'e, f: { val: 'a } -> Result 'b 'e <...> } -> Result 'b 'e <...>
+2	if_err	{ result: Result 'a 'e, action: { error: 'e } -> {} <...> } -> {} <...>
+3	if_ok	{ result: Result 'a 'e, action: { val: 'a } -> {} <...> } -> {} <...>

@@ -43,28 +43,22 @@ public final class PrimitiveNatives {
     // node widened to Double — so `+` meant two different things depending on a
     // compilation decision the author cannot see. Both are now the guest-level
     // overflow error. See S-6.
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intAdd(long l, long r) {
-        try {
-            return Math.addExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Addition", l, r);
-        }
+        return Math.addExact(l, r);
     }
 
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intSubtract(long l, long r) {
-        try {
-            return Math.subtractExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Subtraction", l, r);
-        }
+        return Math.subtractExact(l, r);
     }
 
+    /** The long fast path of the GROWING Int: throws ArithmeticException on overflow, and the typed
+     *  CallNative op moves the site to the BigInts form (see TypedNativeHandlers.GrowLLL). */
     public static long intMultiply(long l, long r) {
-        try {
-            return Math.multiplyExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Multiplication", l, r);
-        }
+        return Math.multiplyExact(l, r);
     }
 
     // Guarded here, not just in DirectDivideNode/DirectModuloNode: `a / b`
@@ -74,6 +68,7 @@ public final class PrimitiveNatives {
     // the compiler picks for it.
     public static long intDivide(long l, long r) {
         if (r == 0) throw MezzeGuestException.dividingByZero("Division");
+        if (l == Long.MIN_VALUE && r == -1) throw new ArithmeticException("int_min / -1 grows");
         return l / r;
     }
 
@@ -87,28 +82,20 @@ public final class PrimitiveNatives {
     public static long intPow(long base, long exp) {
         if (exp < 0) return 0;
         long b = base, e = exp, result = 1;
-        try {
-            while (e > 0) {
-                if ((e & 1) == 1) {
-                    result = Math.multiplyExact(result, b);
-                }
-                e >>= 1;
-                // Square only while another bit needs it — squaring past the last bit
-                // can overflow even though the answer itself fits.
-                if (e > 0) b = Math.multiplyExact(b, b);
-            }
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.arithmeticOverflow("Power", base, exp);
+        while (e > 0) {
+            if ((e & 1) == 1) result = Math.multiplyExact(result, b);   // overflow -> the BigInts form
+            e >>= 1;
+            if (e > 0) b = Math.multiplyExact(b, b);
         }
         return result;
     }
 
     public static long intNegate(long n) {
-        return -n;
+        return Math.negateExact(n);   // -(int_min) grows: the BigInts form
     }
 
     public static long intAbs(long n) {
-        return Math.abs(n);
+        return Math.absExact(n);   // abs(int_min) grows: the BigInts form
     }
 
     // Direct implementations for simple intrinsic operations
@@ -489,20 +476,14 @@ public final class PrimitiveNatives {
     // a long, so an unguarded `+` WRAPPED a large Nat to a negative one — a natural
     // number below zero, the one thing the type rules out. Sum and product of two
     // non-negative longs can only leave range upward, so the exact ops suffice.
+    /** EXACT: overflow throws ArithmeticException and the typed site moves to the growing form (BigInts). */
     public static long natAdd(long l, long r) {
-        try {
-            return Math.addExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Addition", l, r);
-        }
+        return Math.addExact(l, r);
     }
 
+    /** EXACT: overflow throws ArithmeticException and the typed site moves to the growing form (BigInts). */
     public static long natMultiply(long l, long r) {
-        try {
-            return Math.multiplyExact(l, r);
-        } catch (ArithmeticException overflow) {
-            throw MezzeGuestException.natOverflow("Multiplication", l, r);
-        }
+        return Math.multiplyExact(l, r);
     }
 
     public static long natDivide(long l, long r) {
@@ -558,5 +539,51 @@ public final class PrimitiveNatives {
     @TruffleBoundary
     public static long structuralHash(Object value) {
         return value == null ? 0L : (long) value.hashCode();
+    }
+
+    // ==================== Parsing without exceptions ====================
+
+    /**
+     * `Long.parseLong` of the trimmed string, or null when it is not one — WITHOUT throwing for the
+     * common invalid inputs. An invalid `int::from_str` threw NumberFormatException, and filling its
+     * stack trace under the interpreter's deep stack cost 2.9 us against ~70 ns for a valid parse
+     * (2026-12-21). A syntax check first (an optional sign, then ASCII digits) refuses what cannot
+     * parse; anything that passes goes to `Long.parseLong` exactly as before (it still throws, rarely,
+     * on overflow), and a non-ASCII character is left to it too (it accepts any Unicode digit).
+     */
+    public static Long parseLongOrNull(String raw) {
+        String s = raw.trim();
+        if (!looksLikeLong(s)) return null;
+        try { return Long.parseLong(s); } catch (NumberFormatException e) { return null; }
+    }
+
+    private static boolean looksLikeLong(String s) {
+        int n = s.length();
+        if (n == 0) return false;
+        int i = (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+        if (i == n) return false;
+        for (; i < n; i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') continue;
+            if (c >= 128) return true;   // let Long.parseLong judge a Unicode digit
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * `Double.parseDouble` of the trimmed string, or null. A string whose first character (after a
+     * sign) cannot start any form `parseDouble` accepts — a digit, `.`, `Infinity`, `NaN` — is refused
+     * without the parse and its exception (3.1 us for `"x12"`); anything else is parsed as before.
+     */
+    public static Double parseDoubleOrNull(String raw) {
+        String s = raw.trim();
+        int n = s.length();
+        if (n == 0) return null;
+        int i = (s.charAt(0) == '-' || s.charAt(0) == '+') ? 1 : 0;
+        if (i == n) return null;
+        char c = s.charAt(i);
+        if (!((c >= '0' && c <= '9') || c == '.' || c == 'I' || c == 'N')) return null;
+        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return null; }
     }
 }

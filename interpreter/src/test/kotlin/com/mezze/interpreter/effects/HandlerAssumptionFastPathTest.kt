@@ -54,6 +54,14 @@ class HandlerAssumptionFastPathTest {
         HandlerChainRegistry.resetStabilityForTests()
     }
 
+    /**
+     * A HANDLER RECORD, distinct per call. These tests used to push `null`: with the rule that a push which
+     * leaves the effect resolving to the handler an assumption was handed out for is not a change
+     * (StabilityAssumption#bound, 2026-12-21), a null pushed over "no handler" is no change at all. A handler
+     * change is what these tests guard, so they push a real, different handler.
+     */
+    private fun handler() = com.mezze.interpreter.values.MezzeRecord.fromFields(arrayOf("id"), arrayOf<Any>(Any()))
+
     private val twoHandlers = """
         effect Pick where { pick: {} -> Int <Pick> }
         impl Pick for Ten where { pick = {} -> 10 }
@@ -83,14 +91,14 @@ class HandlerAssumptionFastPathTest {
 
         // A push for an effect nothing has specialized against yet: the map
         // lookup returns null, and only a guarded memo declines to store it.
-        HandlerChainRegistry.pushSimple(null, hash)
+        HandlerChainRegistry.pushSimple(handler(), hash)
         HandlerChainRegistry.popSimple()
 
         // Now the entry exists, exactly as a specializing perform site makes it.
         val assumption = HandlerChainRegistry.getEffectStableAssumption(hash)
         assertTrue(assumption.isValid, "a freshly handed-out assumption is valid")
 
-        HandlerChainRegistry.pushSimple(null, hash)
+        HandlerChainRegistry.pushSimple(handler(), hash)
         try {
             assertFalse(assumption.isValid,
                 "pushing a handler for this effect must invalidate its assumption")
@@ -169,14 +177,14 @@ class HandlerAssumptionFastPathTest {
         val hash = com.mezze.language.typedast.Hash("5ecc0d" + "0".repeat(58))
 
         val first = HandlerChainRegistry.getEffectStableAssumption(hash)
-        HandlerChainRegistry.pushSimple(null, hash)
+        HandlerChainRegistry.pushSimple(handler(), hash)
         HandlerChainRegistry.popSimple()
         assertFalse(first.isValid, "the first hand-out must be invalidated")
 
         val second = HandlerChainRegistry.getEffectStableAssumption(hash)
         assertTrue(second.isValid, "a fresh hand-out starts valid")
 
-        HandlerChainRegistry.pushSimple(null, hash)
+        HandlerChainRegistry.pushSimple(handler(), hash)
         try {
             assertFalse(second.isValid,
                 "the second hand-out must be invalidated too")
@@ -212,7 +220,7 @@ class HandlerAssumptionFastPathTest {
 
         repeat(16) {
             HandlerChainRegistry.getEffectStableAssumption(hash)
-            HandlerChainRegistry.pushSimple(null, hash)
+            HandlerChainRegistry.pushSimple(handler(), hash)
             HandlerChainRegistry.popSimple()
         }
         assertTrue(HandlerChainRegistry.hasGivenUpForTests(hash),
@@ -223,7 +231,7 @@ class HandlerAssumptionFastPathTest {
         val assumption = HandlerChainRegistry.getEffectStableAssumption(hash)
         assertTrue(assumption.isValid, "a reset effect hands out a valid assumption again")
 
-        HandlerChainRegistry.pushSimple(null, hash)
+        HandlerChainRegistry.pushSimple(handler(), hash)
         try {
             assertFalse(assumption.isValid,
                 "after a reset, a handler push must invalidate again")
@@ -294,4 +302,55 @@ class HandlerAssumptionFastPathTest {
         """.trimIndent())
         assertEquals(2550L, answer)
     }
+
+    // ── the rule that re-installing the SAME handler is not a change (2026-12-21) ──
+
+    @Test
+    fun `re-installing the handler a site holds keeps its assumption, and another handler invalidates it`() {
+        val hash = com.mezze.language.typedast.Hash("5a3e0f" + "0".repeat(58))
+        val h = handler()
+        HandlerChainRegistry.pushSimple(h, hash)
+        val held = HandlerChainRegistry.getEffectStableAssumption(hash)   // a site caches h
+        HandlerChainRegistry.popSimple()                                   // no handler: nothing can perform
+        HandlerChainRegistry.pushSimple(h, hash)                           // the same h again
+        try {
+            assertTrue(held.isValid, "re-installing the handler the site holds changes nothing it can observe")
+        } finally {
+            HandlerChainRegistry.popSimple()
+        }
+        HandlerChainRegistry.pushSimple(handler(), hash)                   // a DIFFERENT handler
+        try {
+            assertFalse(held.isValid, "a different handler must invalidate the cached one")
+        } finally {
+            HandlerChainRegistry.popSimple()
+        }
+    }
+
+    @Test
+    fun `popping back to a different outer handler invalidates`() {
+        val hash = com.mezze.language.typedast.Hash("0a7e40" + "0".repeat(58))
+        HandlerChainRegistry.pushSimple(handler(), hash)                   // outer
+        HandlerChainRegistry.pushSimple(handler(), hash)                   // inner
+        val held = HandlerChainRegistry.getEffectStableAssumption(hash)    // a site caches the inner one
+        HandlerChainRegistry.popSimple()                                   // the outer one is visible again
+        try {
+            assertFalse(held.isValid, "the effect now resolves to the outer handler: the cached inner one is stale")
+        } finally {
+            HandlerChainRegistry.popSimple()
+        }
+    }
+
+    @Test
+    fun `a handler installed per call no longer churns into the slow tier`() {
+        val hash = com.mezze.language.typedast.Hash("ca11ed" + "0".repeat(58))
+        val h = handler()
+        repeat(50) {
+            HandlerChainRegistry.pushSimple(h, hash)
+            HandlerChainRegistry.getEffectStableAssumption(hash)
+            HandlerChainRegistry.popSimple()
+        }
+        assertFalse(HandlerChainRegistry.hasGivenUpForTests(hash),
+            "the same handler re-installed 50 times is never a change, so it never churns")
+    }
 }
+

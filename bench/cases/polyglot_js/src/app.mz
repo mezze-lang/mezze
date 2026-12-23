@@ -59,6 +59,33 @@ let invoke_loop = { o, n, acc } ->
       Err { ... } -> 0
     invoke_loop { o = o, n = n - 1, acc = acc + got }
 
+## 5 — array element read + coercion: `index` IS `Polyglot.read_array` (2026-12-22).
+let array_loop = { a, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match a.index { i = 1 }.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    array_loop { a = a, n = n - 1, acc = acc + got }
+
+## 6 — coercion alone, of a foreign number read once outside the loop.
+let int_loop = { x, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match x.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    int_loop { x = x, n = n - 1, acc = acc + got }
+
+## 7 — function call + coercion: `call` IS `Polyglot.execute` (2026-12-22).
+let call_loop = { fn, n, acc } ->
+  if n <= 0 then acc
+  else do
+    let got = match fn.call { args = [] }.int {} is
+      Ok { val = v } -> v
+      Err { ... } -> 0
+    call_loop { fn = fn, n = n - 1, acc = acc + got }
+
 let say: { label: Str, per: Int, got: Int } -> {} <Log> =
   { label, per, got } ->
     println { msg = "  $(label)  $(int::to_str { n = per }) ns/iter   (got $(int::to_str { n = got }))" }
@@ -104,6 +131,38 @@ pub let main = {} -> perform Console in perform SystemTime in perform SystemArgs
         let c3g = read_loop { o = o, n = iters, acc = 0 }
         let c3b = monotonic {}
         say { label = "property + int (read) pass 3", per = ns_per { n = iters, t0 = c3a, t1 = c3b }, got = c3g }
+      else {}
+
+      if want { sel = sel, row = 5 } then match Js.eval { source = "[3, 7, 9]" } is
+        Err { ... } -> println { msg = "js array eval FAILED" }
+        Ok { val = arr } -> do
+          array_loop { a = arr, n = 3000000, acc = 0 }
+          array_loop { a = arr, n = iters, acc = 0 }
+          let e0 = monotonic {}
+          let eg = array_loop { a = arr, n = iters, acc = 0 }
+          let e1 = monotonic {}
+          say { label = "index + int (array) pass 3", per = ns_per { n = iters, t0 = e0, t1 = e1 }, got = eg }
+      else {}
+
+      if want { sel = sel, row = 6 } then do
+        let x = o.property { name = "v" }
+        int_loop { x = x, n = 3000000, acc = 0 }
+        int_loop { x = x, n = iters, acc = 0 }
+        let f0 = monotonic {}
+        let fg = int_loop { x = x, n = iters, acc = 0 }
+        let f1 = monotonic {}
+        say { label = "int alone pass 3", per = ns_per { n = iters, t0 = f0, t1 = f1 }, got = fg }
+      else {}
+
+      if want { sel = sel, row = 7 } then match Js.eval { source = "(function(){ return 7; })" } is
+        Err { ... } -> println { msg = "js function eval FAILED" }
+        Ok { val = fn } -> do
+          call_loop { fn = fn, n = 3000000, acc = 0 }
+          call_loop { fn = fn, n = iters, acc = 0 }
+          let g0 = monotonic {}
+          let gg = call_loop { fn = fn, n = iters, acc = 0 }
+          let g1 = monotonic {}
+          say { label = "call + int (function) pass 3", per = ns_per { n = iters, t0 = g0, t1 = g1 }, got = gg }
       else {}
 
       if want { sel = sel, row = 4 } then do
