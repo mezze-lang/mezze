@@ -25,6 +25,22 @@ allprojects {
 }
 
 subprojects {
+    // A nightly version changes every minute, so every build wrote its jars under NEW names and left the old ones
+    // behind: 2026-12-23 one worktree held ~40 000 stale jars (139 GB; cli alone 1 330 x 80 MB). Each jar task
+    // now removes its own module's older nightly jars (every classifier) before writing. Release versions
+    // (-Pversion=…) are not touched.
+    tasks.withType<Jar>().configureEach {
+        doFirst {
+            val dir = destinationDirectory.get().asFile
+            val base = archiveBaseName.get()
+            val current = "$base-${project.version}"
+            if (project.version.toString().startsWith("nightly-")) {
+                dir.listFiles { f -> f.name.startsWith("$base-nightly-") && f.name.endsWith(".jar") &&
+                    !f.name.startsWith(current) }?.forEach { it.delete() }
+            }
+        }
+    }
+
     apply(plugin = "org.jetbrains.kotlin.jvm")
     apply(plugin = "java") // required for java { toolchain { ... } }
     apply(plugin = "io.gitlab.arturbosch.detekt")
