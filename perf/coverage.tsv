@@ -4322,3 +4322,7 @@ log	jul_level_name	31990	1	100000	miscops:19	2026-12-24
 reader	with_reader	107405	1	100000	miscops:20 with_reader + ask	2026-12-24
 async	on_cancellation	276118	1	100000	alias of on_cancel: asyncmore:16 (LoomAsync)	2026-12-24
 async	throw_if_cancelled	1913	1	1	alias of check_cancelled: asynccancel:2	2026-12-24
+filesystem	with_write	27106219	1	20000	fsstream:1 open (Write) + write_chunk 16 B + close, real file	2026-12-24
+filesystem	with_read	4865820	1	20000	fsstream:2 open + read_chunk 16 B + close, real file	2026-12-24
+filesystem	with_lines	46623	1	1000000	fsstream:3 per line, 64 KiB chunks; was 1748035 (substring per line)	2026-12-24
+filesystem	lines	44694	1	1000000	fsstream:4 per line inside with_read; was 1739885	2026-12-24

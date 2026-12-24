@@ -562,33 +562,38 @@ pub let lines
   : { handle: FileHandle, chunk_bytes: Int, init: 'acc, f: { acc: 'acc, x: Str } -> 'acc <...> }
   -> 'acc <FileStreaming, ...>
   = { handle, chunk_bytes, init, f } ->
-    lines_loop { handle = handle, chunk_bytes = chunk_bytes, buf = "", acc = init, f = f }
+    lines_loop { handle = handle, chunk_bytes = chunk_bytes, buf = bytes::empty {}, acc = init, f = f }
 
-# `buf` carries the unfinished tail across chunk boundaries; a last line with no trailing \n still counts.
+# `buf` carries the unfinished tail across chunk boundaries AS BYTES; a last line with no trailing \n still counts.
+# It decoded each CHUNK to a Str and cut lines with index_of + substring: a substring per line copied the rest
+# of the chunk (1.75 us a line over 64 KiB chunks, fsstream k3/k4, 2026-12-24), and a multi-byte character cut
+# by a chunk boundary failed the decode and silently ended the fold. Lines are now cut from the bytes in one
+# pass (as net's `delimited`) and each complete line is decoded; one that is not UTF-8 ends the fold.
 let lines_loop
-  : { handle: FileHandle, chunk_bytes: Int, buf: Str, acc: 'acc, f: { acc: 'acc, x: Str } -> 'acc <...> }
+  : { handle: FileHandle, chunk_bytes: Int, buf: Bytes, acc: 'acc, f: { acc: 'acc, x: Str } -> 'acc <...> }
   -> 'acc <FileStreaming, ...>
   = { handle, chunk_bytes, buf, acc, f } ->
     match FileStreaming.read_chunk { handle = handle, max_bytes = chunk_bytes } is
       Err { ... } -> acc
       Ok { val = b } -> if bytes::size { b = b } == 0 then
-          if str::size { s = buf } > 0 then f { acc = acc, x = buf } else acc
-        else match bytes::to_str { b = b } is
-          Err { ... } -> acc
-          Ok { val = chunk } -> do
-            let step = fold_lines { buf = "$(buf)$(chunk)", acc = acc, f = f }
-            lines_loop { handle = handle, chunk_bytes = chunk_bytes, buf = step.buf, acc = step.acc, f = f }
+          if bytes::size { b = buf } > 0 then (match bytes::to_str { b = buf } is
+            Ok { val = last } -> f { acc = acc, x = last }
+            Err { ... } -> acc)
+          else acc
+        else do
+          let cut = split_lines { b = bytes::concat { b1 = buf, b2 = b }, pattern = newline }
+          let step = seq::fold { xs = cut.frames, init = { acc = acc, ok = True }, f = { acc, x } ->
+            if acc.ok then (match bytes::to_str { b = x } is
+              Ok { val = line } -> { acc = f { acc = acc.acc, x = line }, ok = True }
+              Err { ... } -> { acc = acc.acc, ok = False })
+            else acc }
+          if step.ok then lines_loop { handle = handle, chunk_bytes = chunk_bytes, buf = cut.rest, acc = step.acc, f = f }
+          else step.acc
 
-# Fold every complete line in `buf`; answer the accumulator and the unfinished tail.
-let fold_lines
-  : { buf: Str, acc: 'acc, f: { acc: 'acc, x: Str } -> 'acc <...> } -> { buf: Str, acc: 'acc } <...>
-  = { buf, acc, f } -> match str::index_of { s = buf, sub = "\n" } is
-    None -> { buf = buf, acc = acc }
-    Some { val = i } -> fold_lines {
-      buf = str::substring { s = buf, start = i + 1, end = str::size { s = buf } },
-      acc = f { acc = acc, x = str::substring { s = buf, start = 0, end = i } },
-      f = f,
-    }
+let newline: Bytes = bytes::from_str { s = "\n" }
+
+let split_lines: { b: Bytes, pattern: Bytes } -> { frames: [Bytes], rest: Bytes } = { b, pattern } ->
+  __native_bytes_split_all { b = b, pattern = pattern }
 
 
 ## Open `path`, fold `f` over its lines, then close the handle.

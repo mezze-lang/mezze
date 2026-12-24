@@ -56,6 +56,19 @@ class IterSourcesTest {
 
     // ==================== with_lines ====================
 
+    /** A multi-byte character cut by a chunk boundary: each CHUNK was decoded on its own, so the decode
+     *  failed and the fold silently stopped (2026-12-24). Lines are now cut from the bytes, then decoded. */
+    @Test
+    fun `with_lines keeps a character split across chunks`() {
+        val code = prog(
+            """
+            write_text { path = "/f", text = "café\nüber\n日本\n" }
+            join_lines { path = "/f", chunk_bytes = 1 }
+            """,
+        )
+        assertEquals("[café][über][日本]", eval(code))
+    }
+
     @Test
     fun `with_lines folds over every line`() {
         val code = prog(
