@@ -4,18 +4,18 @@
 
 # fiber
 
-`std::effects::async::fiber` · 10 operations · 0 with a bench row · 0 with a number
+`std::effects::async::fiber` · 10 operations · 0 with a bench row · 5 with a number · walk floor `fiber::fifo` = 598 ps/elem
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `cancel_promise` | **UNMEASURED** | | | | |
-| `fifo` | **UNMEASURED** | | | | |
+| `fifo` | 598 269 | 1000 | 598 | 1.0x walk | fiberloop:9 (FifoCoop fan-out: per task, m spawned then all awaited; Java CoopAsync spawn+await ~180 000) |
 | `fifo_native` | **UNMEASURED** | | | | |
 | `fifo_workers` | **UNMEASURED** | | | | |
-| `new_fiber` | **UNMEASURED** | | | | |
-| `run_fibers` | **UNMEASURED** | | | | |
-| `step` | **UNMEASURED** | | | | |
-| `take_one` | **UNMEASURED** | | | | |
+| `new_fiber` | 1 567 078 | 1000 | 1 567 | 2.6x walk | fiberloop:2 (FifoCoop spawn + await per element: new_fiber, step, take_one, one park and resume; Java CoopAsync spawn+await ~180 000) |
+| `run_fibers` | 1 567 078 | 1000 | 1 567 | 2.6x walk | fiberloop:2 (= the spawn+await kernel (the FifoCoop scheduler runs under run_fibers); Java CoopAsync spawn+await ~180 000) |
+| `step` | 650 227 | 1000 | 650 | 1.1x walk | fiberloop:3 (FifoCoop yield_now per element: one step (suspend + resume) through the Mezze scheduler; Java CoopAsync spawn+await ~180 000) |
+| `take_one` | 650 227 | 1000 | 650 | 1.1x walk | fiberloop:3 (= the yield_now kernel's pick; Java CoopAsync spawn+await ~180 000) |
 | `take_ready` | **UNMEASURED** | | | | |
 | `wait_for_ready` | **UNMEASURED** | | | | |
 

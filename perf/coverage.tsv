@@ -4158,3 +4158,8 @@ net	addr_to_str	41411	1	1000000	effectmisc:12 (local + addr_to_str)	2026-12-24
 net	local	41411	1	1000000	effectmisc:12 (= addr_to_str kernel)	2026-12-24
 net	frame	52729	1	1000000	effectmisc:13 (8-byte payload)	2026-12-24
 stdin	read_line	125558	1	1000000	effectmisc:14 (SystemStdin, 5M 8-char lines piped from a file; 1e6 single cold pass 317 608)	2026-12-24
+fiber	new_fiber	1567078	1	1000	fiberloop:2 (FifoCoop spawn + await per element: new_fiber, step, take_one, one park and resume; Java CoopAsync spawn+await ~180 000)	2026-12-24
+fiber	step	650227	1	1000	fiberloop:3 (FifoCoop yield_now per element: one step (suspend + resume) through the Mezze scheduler; Java CoopAsync spawn+await ~180 000)	2026-12-24
+fiber	take_one	650227	1	1000	fiberloop:3 (= the yield_now kernel's pick; Java CoopAsync spawn+await ~180 000)	2026-12-24
+fiber	fifo	598269	1	1000	fiberloop:9 (FifoCoop fan-out: per task, m spawned then all awaited; Java CoopAsync spawn+await ~180 000)	2026-12-24
+fiber	run_fibers	1567078	1	1000	fiberloop:2 (= the spawn+await kernel (the FifoCoop scheduler runs under run_fibers); Java CoopAsync spawn+await ~180 000)	2026-12-24

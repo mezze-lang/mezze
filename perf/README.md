@@ -70,7 +70,7 @@ was reverted.
 | [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 6 | 82% |
 | [agent](effects/effects-async-agent.md) | 10 | 8 | 7 | 80% |
 | [channel](effects/effects-async-channel.md) | 10 | 6 | 6 | 60% |
-| [fiber](effects/effects-async-fiber.md) | 10 | 0 | 0 | 0% |
+| [fiber](effects/effects-async-fiber.md) | 10 | 0 | 5 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 3 | 0% |
 | [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
 | [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
@@ -91,7 +91,7 @@ was reverted.
 | [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
 | [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
 | [threads](effects/effects-threads.md) | 0 | 0 | 0 | — |
-| **subtotal** | **573** | **355** | **347** | **62%** |
+| **subtotal** | **573** | **355** | **352** | **62%** |
 
 ## Codecs
 
@@ -148,12 +148,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 620 | 618 | 98% |
-| Effects | 573 | 355 | 347 | 62% |
+| Effects | 573 | 355 | 352 | 62% |
 | Numbers and math | 102 | 96 | 96 | 94% |
 | Core types | 98 | 97 | 97 | 99% |
 | Abilities, meta and tooling | 50 | 7 | 7 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1183** | **1173** | **80%** |
+| **TOTAL** | **1481** | **1183** | **1178** | **80%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
