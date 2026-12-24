@@ -4390,3 +4390,5 @@ http	json_result	509478	1	100000	httpstream:6 of an Ok response	2026-12-24
 http	json_or	574530	1	100000	httpstream:7 of an Ok response	2026-12-24
 http	messages	207412	1	100000	httpstream:8 per message: send on a socket_pair end + fold on the other (NativeWebSocket)	2026-12-24
 http	or_throw	185157	1	100000	= httpmock:25 (catching dispatches a handler whose or_throw meets an Ok)	2026-12-24
+iter	cursor	14952	1	1000000	miscops:23 cursor over iter::from_seq of 1e6, drained by cursor_next (per element)	2026-12-24
+iter	cursor_next	14952	1	1000000	miscops:23 (per call)	2026-12-24

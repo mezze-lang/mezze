@@ -9,7 +9,9 @@
 ##   16 sample resize 3 + choose             17 log default_formatter           18 log color_formatter
 ##   19 log jul_level_name                   20 reader with_reader + ask
 ##   21 net mock_network                     22 net udp_port of a bound loopback socket (NativeUdp)
+##   23 iter cursor over an n-element range, drained with cursor_next (ps per element)
 use std::collections::seq
+use std::collections::iter
 use std::collections::list
 use std::collections::deque
 use std::collections::set
@@ -62,6 +64,10 @@ let nat_of = { x } -> match nat::from_int { n = x } is
   Some { val } -> val
   None -> 0n
 
+let drain = { c, acc } -> match iter::cursor_next { c = c } is
+  Some { val } -> drain { c = c, acc = acc + val }
+  None -> acc
+
 ## The timed thunk for kernel k, its input built first.
 let kernel = { k, n } -> do
   let xs = seq::range { start = 0, end = n }
@@ -106,6 +112,7 @@ let kernel = { k, n } -> do
   else if k == 18 then {} -> walk { n = n, one = { x } -> str::size { s = color_formatter { level = Warn, msg = "m" } } + x }
   else if k == 19 then {} -> walk { n = n, one = { x } -> str::size { s = jul_level_name { level = Debug } } + x }
   else if k == 20 then {} -> walk { n = n, one = { x } -> with_reader { val = x, body = {} -> ask {} } }
+  else if k == 23 then {} -> drain { c = iter::cursor { it = iter::from_seq { xs = xs } }, acc = 0 }
   else if k == 21 then {} -> walk { n = n, one = { x } -> do
     let net = mock_network {}
     x }

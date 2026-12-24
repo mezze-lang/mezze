@@ -4,7 +4,7 @@
 
 # iter
 
-`std::collections::iter` · 31 operations · 29 with a bench row · 28 with a number
+`std::collections::iter` · 31 operations · 31 with a bench row · 30 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -12,8 +12,8 @@
 | `any` | 7 119 | 20000 | 0 | — | iterops:2 |
 | `chain` | 883 | 20000 | 0 | — | iterops:3 |
 | `count` | 120 |  |  | — | iter_perf_compare:4 |
-| `cursor` | **UNMEASURED** | | | | |
-| `cursor_next` | **UNMEASURED** | | | | |
+| `cursor` | 14 952 | 1000000 | 0 | — | miscops:23 cursor over iter::from_seq of 1e6, drained by cursor_next (per element) |
+| `cursor_next` | 14 952 | 1000000 | 0 | — | miscops:23 (per call) |
 | `drop` | 657 | 20000 | 0 | — | iterops:5 |
 | `drop_while` | 9 629 | 20000 | 0 | — | iterops:6 |
 | `empty` | 4 | 20000 | 0 | — | iterops:7 (not converged) |
@@ -40,9 +40,9 @@
 | `unfold` | — | | | | called in iterremit, recfields, no number |
 | `zip` | 11 499 | 20000 | 0 | — | iterops:26 |
 
-## Unmeasured (2 of 31)
+## Unmeasured (0 of 31)
 
-`cursor`, `cursor_next`
+none
 
 ## Rows that bind to no declared op (35)
 

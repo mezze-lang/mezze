@@ -24,12 +24,12 @@ was reverted.
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 46 | 46 | 100% |
 | [sorted_map](datastructures/collections-sorted_map.md) | 38 | 38 | 38 | 100% |
 | [str](datastructures/str.md) | 32 | 32 | 32 | 100% |
-| [iter](datastructures/collections-iter.md) | 31 | 29 | 28 | 94% |
+| [iter](datastructures/collections-iter.md) | 31 | 31 | 30 | 100% |
 | [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 29 | 29 | 100% |
 | [bytes](datastructures/collections-bytes.md) | 26 | 26 | 26 | 100% |
 | [char](datastructures/char.md) | 14 | 14 | 14 | 100% |
 | [buffer](datastructures/collections-buffer.md) | 9 | 9 | 8 | 100% |
-| **subtotal** | **631** | **628** | **626** | **100%** |
+| **subtotal** | **631** | **630** | **628** | **100%** |
 
 ## Core types
 
@@ -147,13 +147,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 628 | 626 | 100% |
+| Data structures | 631 | 630 | 628 | 100% |
 | Effects | 573 | 356 | 552 | 62% |
 | Numbers and math | 102 | 98 | 98 | 96% |
 | Core types | 98 | 98 | 98 | 100% |
 | Abilities, meta and tooling | 50 | 7 | 8 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1195** | **1390** | **81%** |
+| **TOTAL** | **1481** | **1197** | **1392** | **81%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a
