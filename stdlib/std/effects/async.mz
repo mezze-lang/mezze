@@ -734,7 +734,7 @@ pub let par_filter
 ## `await` with a deadline of `ms` milliseconds; on expiry `p` is cancelled.
 ## Errs with `AsyncTimedOut { ms }` on timeout, else `p`'s own error. Performs no `Time`.
 pub let with_timeout: { ms: Int, p: Promise 'a } -> Result 'a AsyncError <Async, ...> = { ms, p } ->
-  match park_until { predicate = {} -> is_done { p = p }, ms = ms } is
+  match park_until { predicate = wait_on { on = p, test = {} -> is_done { p = p } }, ms = ms } is
     True -> match inspect { p = p } is
       PromiseCompleted { val = v } -> Ok { val = v }
       PromiseFailed { err = e } -> Err { error = e }
@@ -889,15 +889,22 @@ pub let scope_is_cancelled: { sc: Scope 'a } -> Bool <Async, ...> = { sc } ->
 pub let scope_join_until
   : { sc: Scope 'a, ps: [Promise 'b], ms: Int }
   -> Bool <Async, ...>
-  = { sc, ps, ms } ->
-    match park_until {
-      predicate = {} -> seq::all { xs = ps, p = { x } -> is_done { p = x } },
-      ms = ms,
-    } is
-      True -> True
-      False -> do
-        scope_cancel_all { sc = sc }
-        False
+  = { sc, ps, ms } -> match join_by { ps = ps, due = deadline_after { ms = ms } } is
+    True -> True
+    False -> do
+      scope_cancel_all { sc = sc }
+      False
+
+# Each pending promise in turn, woken by ITS settlement, against one deadline. One park on "all done" had a
+# plain predicate, which the machine polls at 1 ms: ~1 ms a call when the tasks finished at once (asyncscope k3).
+let join_by: { ps: [Promise 'b], due: {} -> Bool } -> Bool <Async, ...> = { ps, due } ->
+  match seq::find { xs = ps, p = { x } -> (is_done { p = x }).not {} } is
+    None -> True
+    Some { val = p } -> match park_until { predicate = wait_on { on = p, test = {} -> is_done { p = p } }, ms = deadline_ms_left { due = due } } is
+      True -> join_by { ps = ps, due = due }
+      False -> False
+
+let deadline_ms_left: { due: {} -> Bool } -> Int = { due } -> __native_deadline_ms_left { due = due }
 
 
 ## Method forms of the `scope_*` functions, e.g. `sc.spawn { f }`.

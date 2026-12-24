@@ -4,7 +4,7 @@
 
 # agent
 
-`std::effects::async::agent` · 10 operations · 8 with a bench row · 9 with a number
+`std::effects::async::agent` · 10 operations · 8 with a bench row · 10 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -17,7 +17,7 @@
 | `restart_agent` | 18 395 | 20000 | 0 | — | agentops:6 |
 | `send` | 165 896 | 20000 | 8 | — | agentops:7 |
 | `send_off` | 6 183 593 | 100000 | 61 | — | syncmisc:18 send_off + await_agent_timeout; await was its whole 1 s timeout on a fiber |
-| `set_error_handler` | **UNMEASURED** | | | | |
+| `set_error_handler` | 250 571 | 20000 | 12 | — | asyncscope:11 agent + set_error_handler |
 
 ## Unmeasured (2 of 10)
 

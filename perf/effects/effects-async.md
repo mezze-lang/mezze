@@ -4,7 +4,7 @@
 
 # async
 
-`std::effects::async` · 75 operations · 33 with a bench row · 62 with a number
+`std::effects::async` · 75 operations · 34 with a bench row · 71 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,11 +13,11 @@
 | `await` | 26 101 | 2000 | 13 | — | asyncops:1 |
 | `blocking` | 78 023 | 2000 | 39 | — | asyncops:2 (LoomAsync: a virtual thread per task) |
 | `cancel` | 2 157 236 | 20000 | 107 | — | asyncmore:23 (LoomAsync) |
-| `cancel_default` | **UNMEASURED** | | | | |
+| `cancel_default` | 108 426 | 20000 | 5 | — | asyncscope:7 token + cancel_default |
 | `cancel_token` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `check_cancelled` | — | | | | called in asynccancel, no number |
 | `create_child` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
-| `deadline_after` | **UNMEASURED** | | | | |
+| `deadline_after` | 281 730 | 20000 | 14 | — | asyncscope:6 + one call (not due) |
 | `fold_concurrent_ordered` | 2 103 450 | 20000 | 105 | — | asyncmore:25 (LoomAsync) |
 | `for_each_concurrent` | 990 867 | 2000 | 495 | — | asyncops:3 (LoomAsync: a virtual thread per task) |
 | `get_reason` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
@@ -30,8 +30,8 @@
 | `is_token_cancelled` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `join` | 5 188 832 | 20000 | 259 | — | asyncmore:6 (LoomAsync) |
 | `join3` | 7 968 632 | 20000 | 398 | — | asyncmore:7 (LoomAsync) |
-| `join_on_failure` | **UNMEASURED** | | | | |
-| `join_on_first` | **UNMEASURED** | | | | |
+| `join_on_failure` | 6 346 482 | 20000 | 317 | — | asyncscope:1 scoped + 2 scope_spawn + join |
+| `join_on_first` | 9 261 715 | 20000 | 463 | — | asyncscope:2 scoped + 2 scope_spawn + join |
 | `join_on_success` | 9 636 655 | 20000 | 481 | — | asyncmore:26 (LoomAsync) |
 | `map_concurrent` | 1 011 607 | 2000 | 505 | — | asyncops:9 (LoomAsync: a virtual thread per task) |
 | `map_ok` | 1 759 748 | 2000 | 879 | — | asyncops:10 (LoomAsync: a virtual thread per task) |
@@ -55,19 +55,19 @@
 | `recover` | 5 338 649 | 20000 | 266 | — | asyncmore:9 (LoomAsync) |
 | `remove_callback` | 276 118 | 20000 | 13 | — | asyncmore:16 (LoomAsync; = the on_cancel kernel) |
 | `run` | 4 366 882 | 2000 | 2 183 | — | asyncops:17 (LoomAsync: a virtual thread per task) |
-| `scope_cancel_all` | **UNMEASURED** | | | | |
-| `scope_eq` | **UNMEASURED** | | | | |
+| `scope_cancel_all` | 313 425 | 20000 | 15 | — | asyncscope:4 scoped + cancel_all |
+| `scope_eq` | 60 063 | 20000 | 3 | — | asyncscope:5 scope_eq + scope_neq |
 | `scope_get_token` | — | | | | called in asynccancel, no number |
 | `scope_is_cancelled` | — | | | | called in asynccancel, no number |
-| `scope_join_until` | **UNMEASURED** | | | | |
-| `scope_neq` | **UNMEASURED** | | | | |
+| `scope_join_until` | 12 312 724 | 20000 | 615 | — | asyncscope:3 scoped + 2 scope_spawn + join; was ~1 ms (1 ms poll of a plain predicate) |
+| `scope_neq` | 60 063 | 20000 | 3 | — | asyncscope:5 pair with scope_eq |
 | `scope_spawn` | 6 053 055 | 20000 | 302 | — | asyncmore:12 (LoomAsync; = the scoped kernel) |
 | `scoped` | 6 053 055 | 20000 | 302 | — | asyncmore:12 (LoomAsync) |
 | `scoped_with` | 7 251 061 | 20000 | 362 | — | asyncmore:13 (LoomAsync) |
 | `select` | 3 220 485 | 20000 | 161 | — | asyncmore:20 (LoomAsync) |
 | `settle` | 9 144 874 | 20000 | 457 | — | asyncmore:3 (LoomAsync) |
 | `settled_result` | 13 775 | 2000 | 6 | — | asyncops:17 |
-| `sleep` | **UNMEASURED** | | | | |
+| `sleep` | 152 344 | 20000 | 7 | — | asyncscope:12 async::sleep 0 ms |
 | `spawn_task` | 4 588 975 | 20000 | 229 | — | asyncmore:24 (LoomAsync) |
 | `throw_if_cancelled` | 1 913 |  |  | — | alias of check_cancelled: asynccancel:2 |
 | `token` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
@@ -84,9 +84,9 @@
 | `with_timeout` | 76 257 | 2000 | 38 | — | asyncops:24 |
 | `yield_now` | 556 974 | 2000 | 278 | — | asyncops:25 |
 
-## Unmeasured (42 of 75)
+## Unmeasured (41 of 75)
 
-`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `deadline_after`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `scope_cancel_all`, `scope_eq`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped_with`, `select`, `settle`, `sleep`, `spawn_task`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
+`all`, `and_then`, `cancel`, `cancel_default`, `cancel_token`, `create_child`, `deadline_after`, `fold_concurrent_ordered`, `inspect`, `join`, `join3`, `join_on_failure`, `join_on_first`, `join_on_success`, `new`, `on_cancel`, `on_cancellation`, `on_complete`, `park`, `park_any`, `park_until`, `promise_failed`, `promise_from`, `promise_id`, `race`, `recover`, `remove_callback`, `scope_cancel_all`, `scope_eq`, `scope_join_until`, `scope_neq`, `scope_spawn`, `scoped_with`, `select`, `settle`, `spawn_task`, `throw_if_cancelled`, `try_all`, `try_any`, `wait_on`, `with_cancellation`
 
 ## Rows that bind to no declared op (49)
 

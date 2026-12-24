@@ -4326,3 +4326,16 @@ filesystem	with_write	27106219	1	20000	fsstream:1 open (Write) + write_chunk 16 
 filesystem	with_read	4865820	1	20000	fsstream:2 open + read_chunk 16 B + close, real file	2026-12-24
 filesystem	with_lines	46623	1	1000000	fsstream:3 per line, 64 KiB chunks; was 1748035 (substring per line)	2026-12-24
 filesystem	lines	44694	1	1000000	fsstream:4 per line inside with_read; was 1739885	2026-12-24
+async	scope_join_until	12312724	1	20000	asyncscope:3 scoped + 2 scope_spawn + join; was ~1 ms (1 ms poll of a plain predicate)	2026-12-24
+async	join_on_failure	6346482	1	20000	asyncscope:1 scoped + 2 scope_spawn + join	2026-12-24
+async	join_on_first	9261715	1	20000	asyncscope:2 scoped + 2 scope_spawn + join	2026-12-24
+async	scope_cancel_all	313425	1	20000	asyncscope:4 scoped + cancel_all	2026-12-24
+async	scope_eq	60063	1	20000	asyncscope:5 scope_eq + scope_neq	2026-12-24
+async	scope_neq	60063	1	20000	asyncscope:5 pair with scope_eq	2026-12-24
+async	deadline_after	281730	1	20000	asyncscope:6 + one call (not due)	2026-12-24
+async	cancel_default	108426	1	20000	asyncscope:7 token + cancel_default	2026-12-24
+time	sleep	167698	1	20000	asyncscope:8 sleep 0 ms (SystemTime)	2026-12-24
+async	sleep	152344	1	20000	asyncscope:12 async::sleep 0 ms	2026-12-24
+fiber	cancel_promise	5441517	1	20000	asyncscope:9 spawn + await + cancel_promise of the settled promise	2026-12-24
+atom	add_watch_validated	457966	1	20000	asyncscope:10 atom_validated + add_watch_validated	2026-12-24
+agent	set_error_handler	250571	1	20000	asyncscope:11 agent + set_error_handler	2026-12-24

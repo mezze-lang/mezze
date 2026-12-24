@@ -1,0 +1,94 @@
+## THE SCOPE / CANCEL / SLEEP OPERATIONS WITHOUT A NUMBER (2026-12-24), under LoomAsync. One operation per
+## element of 0..n; ps per element. Args: <k> <n>.
+##   1 scoped + 2 scope_spawn + join_on_failure    2 scoped + 2 scope_spawn + join_on_first
+##   3 scoped + 2 scope_spawn + scope_join_until   4 scoped + scope_cancel_all
+##   5 scope_eq + scope_neq (one scope)           6 deadline_after + call it (not yet due)
+##   7 token + cancel_default                      8 time sleep 0 ms (SystemTime)
+##   9 fiber cancel_promise of a settled promise   10 atom_validated + add_watch_validated
+##   11 agent + set_error_handler                12 async sleep 0 ms (std::effects::async)
+use std::effects::async::{ Async, LoomAsync, scoped, scope_spawn, join_on_failure, join_on_first, scope_join_until, scope_cancel_all, scope_eq, scope_neq, deadline_after, token, cancel_default, await, CancelReason }
+use std::effects::async::fiber::{ cancel_promise }
+use std::effects::async as async
+use std::effects::async::atom::{ atom_validated, add_watch_validated }
+use std::effects::async::agent::{ agent, set_error_handler }
+use std::effects::time::{ Time, SystemTime, monotonic, sleep }
+use std::datetime::{ duration_to_nanos, sub_duration, duration_millis }
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::args::{ SystemArgs, argv }
+use std::option
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let kernel: { k: Int, n: Int } -> Int <Async, Time> = { k, n } ->
+  if k <= 3 then walk { n = n, one = { x } -> scoped { f = { sc } -> do
+    let a = scope_spawn { sc = sc, f = {} -> x }
+    let b = scope_spawn { sc = sc, f = {} -> 0 }
+    if k == 1 then do
+      join_on_failure { sc = sc, ps = [a, b] }
+      x
+    else if k == 2 then do
+      join_on_first { sc = sc, ps = [a, b] }
+      x
+    else if scope_join_until { sc = sc, ps = [a, b], ms = 1000 } then x else 0 - 1 } }
+  else if k == 4 then walk { n = n, one = { x } -> scoped { f = { sc } -> do
+    scope_cancel_all { sc = sc }
+    x } }
+  else if k == 5 then scoped { f = { sc } -> walk { n = n, one = { x } -> if scope_eq { l = sc, r = sc } && (scope_neq { l = sc, r = sc }).not {} then x else 0 - 1 } }
+  else if k == 6 then walk { n = n, one = { x } -> do
+    let due = deadline_after { ms = 60000 }
+    if due {} then 0 - 1 else x }
+  else if k == 7 then walk { n = n, one = { x } -> do
+    let t = token {}
+    cancel_default { token = t }
+    x }
+  else if k == 8 then walk { n = n, one = { x } -> do
+    sleep { d = duration_millis { n = 0 } }
+    x }
+  else if k == 9 then walk { n = n, one = { x } -> do
+    let p = Async.spawn { f = {} -> x }
+    await { p = p }
+    cancel_promise { p = p, reason = CancelUserRequested { msg = "done" } }
+    x }
+  else if k == 10 then walk { n = n, one = { x } -> match atom_validated { val = x, validator = { val } -> True } is
+    Ok { val } -> do
+      add_watch_validated { atom = val, key = "w", f = { key, old, new } -> {} }
+      x
+    Err { ... } -> 0 - 1 }
+  else if k == 12 then walk { n = n, one = { x } -> do
+    async::sleep { ms = 0 }
+    x }
+  else walk { n = n, one = { x } -> do
+    let ag = agent { val = x }
+    set_error_handler { agent = ag, handler = { agent, error } -> {} }
+    x }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 100000 }
+  run { name = "$(int::to_str { n = k }) scope", n = n, f = {} -> perform SystemTime in perform LoomAsync in kernel { k = k, n = n } }

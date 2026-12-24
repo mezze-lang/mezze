@@ -4,12 +4,12 @@
 
 # atom
 
-`std::effects::async::atom` · 18 operations · 15 with a bench row · 17 with a number
+`std::effects::async::atom` · 18 operations · 15 with a bench row · 18 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add_watch` | 148 893 | 100000 | 1 | — | syncmisc:10 add_watch + reset (fires) + remove_watch |
-| `add_watch_validated` | **UNMEASURED** | | | | |
+| `add_watch_validated` | 457 966 | 20000 | 22 | — | asyncscope:10 atom_validated + add_watch_validated |
 | `atom` | 13 916 | 20000 | 0 | — | atomops:1 |
 | `atom_validated` | 57 906 | 20000 | 2 | — | atomops:2 |
 | `compare_and_set` | 20 271 | 20000 | 1 | — | atomops:3 |

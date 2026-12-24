@@ -3340,6 +3340,12 @@ public final class NativeDispatch extends MezzeNode {
         reg("__native_fiber_fifo_workers", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.fifoWorkers(r));
         reg("__native_cancelled_while_waiting", (r, c) -> { throw new com.mezze.interpreter.nodes.continuation.TaskMachine.TaskCancelled(r.getField("reason")); });
         reg("__native_deadline_after", (r, c) -> com.mezze.interpreter.nodes.continuation.ContBinding.deadlineAfterMillis((Long) r.getField("ms")));
+        // The whole milliseconds left before a `deadline_after` predicate is due (rounded up, never negative).
+        reg("__native_deadline_ms_left", (r, c) -> {
+            long at = com.mezze.interpreter.nodes.continuation.ContBinding.deadlineOf(r.getField("due"));
+            long left = at - System.nanoTime();
+            return left <= 0 ? 0L : (left + 999_999L) / 1_000_000L;
+        });
         reg("__native_fiber_take_ready", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.takeReady(r));
         reg("__native_fiber_take_one", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.takeOne(r));
         reg("__native_fiber_wait_for_ready", (r, c) -> com.mezze.interpreter.nodes.builtin.effects.TaskNatives.waitForReady(r));

@@ -963,8 +963,11 @@ public final class ConcurrencyNatives {
         else if (on instanceof MezzeWaitGroup w) q = w.waitQueue;
         else if (on instanceof MezzeChannel c) q = c.waitQueue;
         else if (on instanceof com.mezze.interpreter.nodes.continuation.WaitQueue wq) q = wq;
+        // A promise: woken by its settlement (the queue `await` parks on). A timed wait on a promise had
+        // only a plain predicate, which the machine polls at 1 ms — scope_join_until took ~1 ms a call.
+        else if (on instanceof com.mezze.interpreter.nodes.builtin.effects.AsyncNatives.MezzePromise p) q = p.taskWaiters();
         else throw new com.mezze.interpreter.values.MezzeGuestException(
-            "wait_on: `on` must be a channel, mutex, semaphore, latch, wait group or the STM; got " + on);
+            "wait_on: `on` must be a channel, mutex, semaphore, latch, wait group, promise or the STM; got " + on);
         if (!(test instanceof com.mezze.interpreter.values.MezzeFunction f)) throw new com.mezze.interpreter.values.MezzeGuestException("wait_on: `test` must be a function");
         return com.mezze.interpreter.nodes.continuation.ContBinding.waitOn(q, f);
     }

@@ -59,18 +59,18 @@ was reverted.
 |---|---|---|---|---|
 | [mutation](effects/effects-mutation.md) | 123 | 117 | 123 | 95% |
 | [http](effects/effects-http.md) | 115 | 47 | 68 | 41% |
-| [async](effects/effects-async.md) | 75 | 33 | 62 | 44% |
+| [async](effects/effects-async.md) | 75 | 34 | 71 | 45% |
 | [stm](effects/effects-stm.md) | 34 | 24 | 33 | 71% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 14 | 18 | 74% |
 | [parallel](effects/effects-parallel.md) | 19 | 19 | 19 | 100% |
-| [atom](effects/effects-async-atom.md) | 18 | 15 | 17 | 83% |
+| [atom](effects/effects-async-atom.md) | 18 | 15 | 18 | 83% |
 | [random](effects/effects-random.md) | 18 | 18 | 18 | 100% |
 | [net](effects/effects-net.md) | 15 | 0 | 12 | 0% |
-| [time](effects/effects-time.md) | 12 | 10 | 11 | 83% |
+| [time](effects/effects-time.md) | 12 | 10 | 12 | 83% |
 | [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 11 | 82% |
-| [agent](effects/effects-async-agent.md) | 10 | 8 | 9 | 80% |
+| [agent](effects/effects-async-agent.md) | 10 | 8 | 10 | 80% |
 | [channel](effects/effects-async-channel.md) | 10 | 6 | 10 | 60% |
-| [fiber](effects/effects-async-fiber.md) | 10 | 0 | 5 | 0% |
+| [fiber](effects/effects-async-fiber.md) | 10 | 0 | 6 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 9 | 0% |
 | [log](effects/effects-log.md) | 10 | 7 | 10 | 70% |
 | [sample](effects/effects-sample.md) | 10 | 5 | 8 | 50% |
@@ -91,7 +91,7 @@ was reverted.
 | [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
 | [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
 | [threads](effects/effects-threads.md) | 0 | 0 | 0 | — |
-| **subtotal** | **573** | **355** | **489** | **62%** |
+| **subtotal** | **573** | **356** | **502** | **62%** |
 
 ## Codecs
 
@@ -148,12 +148,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 628 | 626 | 100% |
-| Effects | 573 | 355 | 489 | 62% |
+| Effects | 573 | 356 | 502 | 62% |
 | Numbers and math | 102 | 98 | 98 | 96% |
 | Core types | 98 | 98 | 98 | 100% |
 | Abilities, meta and tooling | 50 | 7 | 8 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1194** | **1327** | **81%** |
+| **TOTAL** | **1481** | **1195** | **1340** | **81%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

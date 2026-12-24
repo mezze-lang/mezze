@@ -4,7 +4,7 @@
 
 # time
 
-`std::effects::time` · 12 operations · 10 with a bench row · 11 with a number
+`std::effects::time` · 12 operations · 10 with a bench row · 12 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -19,7 +19,7 @@
 | `elapsed_since` | 94 215 | 100000 | 0 | — | syncmisc:20 now + elapsed_since |
 | `monotonic` | 91 652 | 100000 | 0 | — | syncmisc:19 + elapsed_monotonic_since |
 | `now` | 30 269 | 20000 | 1 | — | timeops:10 |
-| `sleep` | **UNMEASURED** | | | | |
+| `sleep` | 167 698 | 20000 | 8 | — | asyncscope:8 sleep 0 ms (SystemTime) |
 
 ## Unmeasured (2 of 12)
 
