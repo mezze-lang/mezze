@@ -4,7 +4,7 @@
 
 # http
 
-`std::effects::http` · 115 operations · 47 with a bench row · 109 with a number
+`std::effects::http` · 115 operations · 47 with a bench row · 110 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -74,7 +74,7 @@
 | `one_decoded` | **UNMEASURED** | | | | |
 | `options_request` | 23 307 | 20000 | 1 | — | httpops:21 |
 | `or_else` | 524 846 | 1000000 | 0 | — | httppure:17 |
-| `or_throw` | **UNMEASURED** | | | | |
+| `or_throw` | 185 157 | 100000 | 1 | — | = httpmock:25 (catching dispatches a handler whose or_throw meets an Ok) |
 | `otherwise` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `patch_request` | 25 950 | 20000 | 1 | — | httpops:22 |
 | `path_of` | 48 441 | 20000 | 2 | — | httpops:2 |

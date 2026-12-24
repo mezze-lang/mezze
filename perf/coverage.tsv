@@ -4389,3 +4389,4 @@ http	with_json	364252	1	100000	httpstream:5 the same object on a request	2026-12
 http	json_result	509478	1	100000	httpstream:6 of an Ok response	2026-12-24
 http	json_or	574530	1	100000	httpstream:7 of an Ok response	2026-12-24
 http	messages	207412	1	100000	httpstream:8 per message: send on a socket_pair end + fold on the other (NativeWebSocket)	2026-12-24
+http	or_throw	185157	1	100000	= httpmock:25 (catching dispatches a handler whose or_throw meets an Ok)	2026-12-24
