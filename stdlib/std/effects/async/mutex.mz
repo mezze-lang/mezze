@@ -37,8 +37,9 @@ pub let with_lock: { mutex: Mutex, f: {} -> 'a <...> } -> 'a <Async, ...> = { mu
 pub let lock: { mutex: Mutex } -> {} <Async> = { mutex } -> __native_mutex_lock { mutex = mutex }
 
 ## Park-aware lock: routes through park.
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
 pub let lock_async: { mutex: Mutex } -> {} <Async, ...> = { mutex } ->
-  park { predicate = wait_on { on = mutex, test = {} -> __native_mutex_try_lock { mutex = mutex } } }
+  if __native_mutex_try_lock { mutex = mutex } then {} else park { predicate = wait_on { on = mutex, test = {} -> __native_mutex_try_lock { mutex = mutex } } }
 
 ## Release the lock. Must be called by the thread that holds it.
 pub let unlock: { mutex: Mutex } -> {} <Async> = { mutex } ->

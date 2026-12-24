@@ -9,7 +9,7 @@
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `await_latch` | 67 269 | 100000 | 0 | — | syncmisc:11 latch 1 + count_down + await |
-| `await_latch_async` | 768 945 | 100000 | 7 | — | syncmisc:13 latch + count_down + await |
+| `await_latch_async` | 85 389 | 100000 | 0 | — | syncmisc:13 latch + count_down + await; was 768945 |
 | `await_latch_timeout` | 90 353 | 100000 | 0 | — | syncmisc:12 latch + count_down + await |
 | `count_down` | 11 671 | 20000 | 0 | — | latchops:1 |
 | `get_count` | 10 462 | 20000 | 0 | — | latchops:2 |

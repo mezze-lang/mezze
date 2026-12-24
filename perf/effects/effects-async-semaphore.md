@@ -9,9 +9,9 @@
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `acquire` | 14 550 | 20000 | 0 | — | semaphoreops:1 |
-| `acquire_async` | 671 124 | 100000 | 6 | — | syncmisc:3 + release |
+| `acquire_async` | 30 229 | 100000 | 0 | — | syncmisc:3 + release; ready fast path, was 671124 |
 | `acquire_n` | 78 557 | 100000 | 0 | — | syncmisc:1 acquire_n 2 + release_n 2 |
-| `acquire_n_async` | 850 159 | 100000 | 8 | — | syncmisc:4 + release_n |
+| `acquire_n_async` | 59 884 | 100000 | 0 | — | syncmisc:4 + release_n; was 850159 |
 | `available` | 12 592 | 20000 | 0 | — | semaphoreops:3 |
 | `release` | 11 059 | 20000 | 0 | — | semaphoreops:4 |
 | `release_n` | 78 557 | 100000 | 0 | — | syncmisc:1 pair with acquire_n |

@@ -4293,3 +4293,10 @@ time	monotonic	91652	1	100000	syncmisc:19 + elapsed_monotonic_since	2026-12-24
 time	elapsed_monotonic_since	91652	1	100000	syncmisc:19 pair with monotonic	2026-12-24
 time	elapsed_since	94215	1	100000	syncmisc:20 now + elapsed_since	2026-12-24
 time	current_datetime	148568	1	100000	syncmisc:21 UTC	2026-12-24
+semaphore	acquire_async	30229	1	100000	syncmisc:3 + release; ready fast path, was 671124	2026-12-24
+semaphore	acquire_n_async	59884	1	100000	syncmisc:4 + release_n; was 850159	2026-12-24
+channel	recv	51714	1	100000	syncmisc:5 send + recv; ready fast path, was 1811490	2026-12-24
+channel	recv_any_timeout	170790	1	100000	syncmisc:7 send + recv_any_timeout; was 1250201	2026-12-24
+latch	await_latch_async	85389	1	100000	syncmisc:13 latch + count_down + await; was 768945	2026-12-24
+mutex	lock_async	58681	1	100000	syncmisc:15 + unlock; was 797300	2026-12-24
+waitgroup	wait_async	48274	1	100000	syncmisc:17 add + done + wait_async; was 829110	2026-12-24

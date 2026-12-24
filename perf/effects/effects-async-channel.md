@@ -12,9 +12,9 @@
 | `chan_bounded` | 1 662 192 | 20000 | 83 | — | channelops:2 |
 | `close` | 70 439 | 100000 | 0 | — | syncmisc:8 new chan + close |
 | `is_closed` | 9 687 | 20000 | 0 | — | channelops:3 |
-| `recv` | 1 811 490 | 100000 | 18 | — | syncmisc:5 send + recv, uncontended |
+| `recv` | 51 714 | 100000 | 0 | — | syncmisc:5 send + recv; ready fast path, was 1811490 |
 | `recv_any` | 154 965 | 100000 | 1 | — | syncmisc:6 try_send + recv_any of one; was a wrong-typed Option |
-| `recv_any_timeout` | 1 250 201 | 100000 | 12 | — | syncmisc:7 send + recv_any_timeout |
+| `recv_any_timeout` | 170 790 | 100000 | 1 | — | syncmisc:7 send + recv_any_timeout; was 1250201 |
 | `send` | 106 161 | 20000 | 5 | — | channelops:4 |
 | `try_recv` | 9 137 | 20000 | 0 | — | channelops:4 |
 | `try_send` | 23 141 | 20000 | 1 | — | channelops:5 |

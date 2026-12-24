@@ -43,12 +43,14 @@ pub let acquire_n: { sem: Semaphore, permits: Int } -> {} <Async> = { sem, permi
   __native_semaphore_acquire_n { sem = sem, permits = permits }
 
 ## Park-aware acquire: routes through park.
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
 pub let acquire_async: { sem: Semaphore } -> {} <Async, ...> = { sem } ->
-  park { predicate = wait_on { on = sem, test = {} -> __native_semaphore_try_acquire { sem = sem } } }
+  if __native_semaphore_try_acquire { sem = sem } then {} else park { predicate = wait_on { on = sem, test = {} -> __native_semaphore_try_acquire { sem = sem } } }
 
 ## Park-aware acquire_n: routes through park.
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
 pub let acquire_n_async: { sem: Semaphore, permits: Int } -> {} <Async, ...> = { sem, permits } ->
-  park { predicate = wait_on { on = sem, test = {} -> __native_semaphore_try_acquire_n { sem = sem, permits = permits } } }
+  if __native_semaphore_try_acquire_n { sem = sem, permits = permits } then {} else park { predicate = wait_on { on = sem, test = {} -> __native_semaphore_try_acquire_n { sem = sem, permits = permits } } }
 
 ## Release one permit.
 pub let release: { sem: Semaphore } -> {} <Async> = { sem } ->

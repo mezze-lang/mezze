@@ -42,8 +42,9 @@ pub let done: { wg: WaitGroup } -> {} <Async> = { wg } -> __native_waitgroup_don
 pub let wait: { wg: WaitGroup } -> {} <Async> = { wg } -> __native_waitgroup_wait { wg = wg }
 
 ## Park-aware wait: routes through park.
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
 pub let wait_async: { wg: WaitGroup } -> {} <Async, ...> = { wg } ->
-  park { predicate = wait_on { on = wg, test = {} -> __native_waitgroup_get_count { wg = wg } == 0 } }
+  if __native_waitgroup_get_count { wg = wg } == 0 then {} else park { predicate = wait_on { on = wg, test = {} -> __native_waitgroup_get_count { wg = wg } == 0 } }
 
 ## Wait with timeout. Returns True if counter reached zero, False on timeout.
 pub let wait_timeout: { wg: WaitGroup, ms: Int } -> Bool <Async> = { wg, ms } ->

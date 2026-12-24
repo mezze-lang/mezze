@@ -12,7 +12,7 @@
 | `done` | 73 655 | 100000 | 0 | — | syncmisc:16 add + done + wait |
 | `get_count_wg` | 8 591 | 20000 | 0 | — | waitgroupops:2 |
 | `wait` | 14 641 | 20000 | 0 | — | waitgroupops:3 |
-| `wait_async` | 829 110 | 100000 | 8 | — | syncmisc:17 add + done + wait_async |
+| `wait_async` | 48 274 | 100000 | 0 | — | syncmisc:17 add + done + wait_async; was 829110 |
 | `wait_group` | 10 381 | 20000 | 0 | — | waitgroupops:4 |
 | `wait_timeout` | 16 754 | 20000 | 0 | — | waitgroupops:5 |
 

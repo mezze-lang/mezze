@@ -33,11 +33,17 @@ pub let chan_bounded: { cap: Int } -> Chan 'a <Async> = { cap } ->
   __native_channel_make_buffered { capacity = cap }
 
 ## Send a value, parking until the channel has capacity.
-pub let send: { ch: Chan 'a, val: 'a } -> {} <Async, ...> = { ch, val } -> do
-  park { predicate = wait_on { on = ch, test = {} -> __native_channel_try_send { ch = ch, val = val } } }
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
+pub let send: { ch: Chan 'a, val: 'a } -> {} <Async, ...> = { ch, val } ->
+  if __native_channel_try_send { ch = ch, val = val } then {} else park { predicate = wait_on { on = ch, test = {} -> __native_channel_try_send { ch = ch, val = val } } }
 
 ## Receive a value, parking until the channel has one.
-pub let recv: { ch: Chan 'a } -> 'a <Async, ...> = { ch } -> do
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
+pub let recv: { ch: Chan 'a } -> 'a <Async, ...> = { ch } -> match __native_channel_try_recv { ch = ch } is
+  Some { val } -> val
+  None -> recv_parked { ch = ch }
+
+let recv_parked: { ch: Chan 'a } -> 'a <Async, ...> = { ch } -> do
   # The predicate stashes the polled value in an atom; a receiver that
   # loses a race keeps None in its slot and retries.
   let slot = atom { val = None }
@@ -48,7 +54,7 @@ pub let recv: { ch: Chan 'a } -> 'a <Async, ...> = { ch } -> do
     None -> False } }
   match deref { atom = slot } is
     Some { val } -> val
-    None -> recv { ch = ch }
+    None -> recv_parked { ch = ch }
 
 
 ## Try to send without blocking. Returns True on success.

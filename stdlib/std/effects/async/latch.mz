@@ -40,8 +40,9 @@ pub let await_latch: { latch: Latch } -> {} <Async> = { latch } ->
   __native_latch_await { latch = latch }
 
 ## Park-aware await: routes through park.
+# Ready fast path: test once before parking (as Rust/Go do); a park costs ~0.7 us even when its test already holds.
 pub let await_latch_async: { latch: Latch } -> {} <Async, ...> = { latch } ->
-  park { predicate = wait_on { on = latch, test = {} -> __native_latch_get_count { latch = latch } == 0 } }
+  if __native_latch_get_count { latch = latch } == 0 then {} else park { predicate = wait_on { on = latch, test = {} -> __native_latch_get_count { latch = latch } == 0 } }
 
 ## Wait for zero or the timeout; True if released.
 pub let await_latch_timeout: { latch: Latch, ms: Int } -> Bool <Async> = { latch, ms } ->

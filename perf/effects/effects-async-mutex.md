@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | `is_held_by_current_thread` | 8 553 | 20000 | 0 | — | mutexops:1 |
 | `lock` | 14 859 | 20000 | 0 | — | mutexops:2 |
-| `lock_async` | 797 300 | 100000 | 7 | — | syncmisc:15 + unlock |
+| `lock_async` | 58 681 | 100000 | 0 | — | syncmisc:15 + unlock; was 797300 |
 | `mutex` | 10 747 | 20000 | 0 | — | mutexops:3 |
 | `try_lock` | 10 504 | 20000 | 0 | — | mutexops:4 |
 | `unlock` | 381 458 | 100000 | 3 | — | syncmisc:14 lock + unlock |
