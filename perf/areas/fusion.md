@@ -531,5 +531,17 @@ every early exit 3.3-5.1 ns/elem -> 0.14-0.16 (the copy was the whole cost), deq
 3.5 / 5.6 -> 2.3 / 2.2. ONE REGRESSION, kept knowingly: a set of Ints filter+any FULL walk 3.9 -> 7.0 — the copy
 reached the vectorised long pipeline, the cursor feeds the generic loop.
 
-STILL OPEN: a long-typed cursor loop (closes that regression); map / sorted_map (two-argument predicates),
-nonemptylist (no CollectionKind) and iter do not use the cursor; `span` is unfused everywhere.
+WHY THAT ONE SHAPE IS SLOWER (measured 2026-12-24): BRANCH PREDICTION, not the cursor. A set yields its
+elements in HASH order, so `val % 2 == 0` is a coin flip per element; deque and sorted_set yield 0, 1, 2, ...
+and the same branch alternates predictably. cursorstages k8 is k1 with an always-true filter: 3 829 against
+6 922 — ~3.1 ns of the 7 is mispredicts, and the remaining +1.1 over a bare scan matches the +0.9 a stage costs
+on deque / sorted_set. The copy only looked faster because it reached the vectorised pipeline, which tests a
+whole vector of lanes with a mask and has no per-element branch.
+TRIED AND NOT KEPT: the cursor as a third source of FusedLongPipeline (beside an array and list cells), to give
+staged chains that loop without the copy. Slower everywhere — bare deque any 1.36 -> 1.9-2.2, sorted_set
+1.29 -> 1.8-2.9, set 2.7 -> 3.1-3.3 — and the set's staged walk only 7.0 -> 6.7: the pipeline's scalar loop is
+one Java loop inside an operation, with the cursor's branches added, and the SIMD path needs an array.
+
+STILL OPEN: a branch-free (vector) filter over the cursor's long chunks would close the set case; map /
+sorted_map (two-argument predicates), nonemptylist (no CollectionKind) and iter do not use the cursor; `span`
+is unfused everywhere.

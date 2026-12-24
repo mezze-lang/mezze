@@ -4095,3 +4095,4 @@ set	any	2643	20	200000	setops:2 (chunked cursor; LongChunkFill for the set)	2026
 set	all	2660	20	200000	setops:1 (chunked cursor; LongChunkFill for the set)	2026-12-23
 set	none	2888	20	200000	setops:35 (chunked cursor; LongChunkFill for the set)	2026-12-23
 set	find	2785	20	200000	setops:13 (chunked cursor; LongChunkFill for the set)	2026-12-23
+set	any_after_filter_full_walk_predictable_branch	3829	300	200000	cursorstages:8 (filter always true; k1's 6 922 is ~3.1 ns of mispredicts on hash order)	2026-12-24
