@@ -4,11 +4,11 @@
 
 # http
 
-`std::effects::http` · 115 operations · 47 with a bench row · 46 with a number
+`std::effects::http` · 115 operations · 47 with a bench row · 68 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `auth_header` | **UNMEASURED** | | | | |
+| `auth_header` | 7 259 | 1000000 | 0 | — | httppure:1 |
 | `bad_request` | 24 776 | 20000 | 1 | — | httpops:1 |
 | `body_bytes` | 33 000 | 20000 | 1 | — | httpops:2 |
 | `body_json` | 103 457 | 20000 | 5 | — | httpops:3 |
@@ -21,30 +21,30 @@
 | `default_http_config` | **UNMEASURED** | | | | |
 | `default_server_config` | **UNMEASURED** | | | | |
 | `delete_request` | 24 984 | 20000 | 1 | — | httpops:6 |
-| `ensure_ok` | **UNMEASURED** | | | | |
+| `ensure_ok` | 13 511 | 1000000 | 0 | — | httppure:7 |
 | `events` | **UNMEASURED** | | | | |
 | `fetch_all` | **UNMEASURED** | | | | |
 | `fetch_all_ok` | **UNMEASURED** | | | | |
-| `format_error` | **UNMEASURED** | | | | |
+| `format_error` | 29 128 | 1000000 | 0 | — | httppure:9 |
 | `from_json_result` | **UNMEASURED** | | | | |
 | `get_content_length` | 29 026 | 20000 | 1 | — | httpops:7 |
 | `get_content_type` | 29 736 | 20000 | 1 | — | httpops:8 |
-| `get_header` | 38 425 | 20000 | 1 | — | httpops:9 |
+| `get_header` | 44 027 | 1000000 | 0 | — | httppure:16 |
 | `get_request` | 26 109 | 20000 | 1 | — | httpops:10 |
 | `head_request` | 23 049 | 20000 | 1 | — | httpops:11 |
 | `helidon_log_level_name` | **UNMEASURED** | | | | |
 | `incoming` | 23 562 | 20000 | 1 | — | httpops:12 |
 | `incoming_streamed` | **UNMEASURED** | | | | |
 | `is_client_error` | 25 206 | 20000 | 1 | — | httpops:13 |
-| `is_client_issue` | **UNMEASURED** | | | | |
+| `is_client_issue` | 4 291 | 1000000 | 0 | — | httppure:8 |
 | `is_redirect` | 24 236 | 20000 | 1 | — | httpops:14 |
-| `is_retryable` | **UNMEASURED** | | | | |
+| `is_retryable` | 4 291 | 1000000 | 0 | — | httppure:8 |
 | `is_server_error` | 25 194 | 20000 | 1 | — | httpops:15 |
-| `is_server_issue` | **UNMEASURED** | | | | |
+| `is_server_issue` | 4 291 | 1000000 | 0 | — | httppure:8 |
 | `is_success` | 24 343 | 20000 | 1 | — | httpops:16 |
 | `json_or` | **UNMEASURED** | | | | |
 | `json_result` | **UNMEASURED** | | | | |
-| `make_full_request` | **UNMEASURED** | | | | |
+| `make_full_request` | 4 242 | 1000000 | 0 | — | httppure:5 |
 | `make_request` | 24 395 | 20000 | 1 | — | httpops:17 |
 | `match_path` | 436 882 | 20000 | 21 | — | httpops:1 |
 | `messages` | **UNMEASURED** | | | | |
@@ -59,13 +59,13 @@
 | `mock_status` | **UNMEASURED** | | | | |
 | `mocks` | **UNMEASURED** | | | | |
 | `no_base_client` | **UNMEASURED** | | | | |
-| `no_content` | — | | | | called in httpops, no number |
+| `no_content` | 23 873 | 1000000 | 0 | — | httppure:6 |
 | `not_found` | 23 663 | 20000 | 1 | — | httpops:20 |
 | `on_delete` | **UNMEASURED** | | | | |
 | `on_err` | **UNMEASURED** | | | | |
-| `on_get` | **UNMEASURED** | | | | |
+| `on_get` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `on_head` | **UNMEASURED** | | | | |
-| `on_method` | **UNMEASURED** | | | | |
+| `on_method` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `on_ok` | **UNMEASURED** | | | | |
 | `on_options` | **UNMEASURED** | | | | |
 | `on_patch` | **UNMEASURED** | | | | |
@@ -73,9 +73,9 @@
 | `on_put` | **UNMEASURED** | | | | |
 | `one_decoded` | **UNMEASURED** | | | | |
 | `options_request` | 23 307 | 20000 | 1 | — | httpops:21 |
-| `or_else` | **UNMEASURED** | | | | |
+| `or_else` | 524 846 | 1000000 | 0 | — | httppure:17 |
 | `or_throw` | **UNMEASURED** | | | | |
-| `otherwise` | **UNMEASURED** | | | | |
+| `otherwise` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `patch_request` | 25 950 | 20000 | 1 | — | httpops:22 |
 | `path_of` | 48 441 | 20000 | 2 | — | httpops:2 |
 | `post_request` | 24 861 | 20000 | 1 | — | httpops:24 |
@@ -85,7 +85,7 @@
 | `query_of` | 51 369 | 20000 | 2 | — | httpops:4 |
 | `query_param` | 827 340 | 20000 | 41 | — | httpops:5 |
 | `query_params` | 686 846 | 20000 | 34 | — | httpops:6 |
-| `redirect` | 20 853 | 20000 | 1 | — | httpops:30 |
+| `redirect` | 28 647 | 1000000 | 0 | — | httppure:15 |
 | `redirect_with` | 19 921 | 20000 | 0 | — | httpops:31 |
 | `request` | 23 538 | 20000 | 1 | — | httpops:32 |
 | `request_header` | 34 201 | 20000 | 1 | — | httpops:33 |
@@ -95,29 +95,29 @@
 | `response_status` | 26 255 | 20000 | 1 | — | httpops:35 |
 | `response_stream` | **UNMEASURED** | | | | |
 | `retry` | **UNMEASURED** | | | | |
-| `route` | **UNMEASURED** | | | | |
+| `route` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `router` | **UNMEASURED** | | | | |
-| `routes` | **UNMEASURED** | | | | |
+| `routes` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `segments` | 96 896 | 20000 | 4 | — | httpops:7 |
 | `server_error` | 26 921 | 20000 | 1 | — | httpops:37 |
 | `socket_pair` | **UNMEASURED** | | | | |
 | `sse` | **UNMEASURED** | | | | |
-| `sse_event` | **UNMEASURED** | | | | |
-| `sse_format` | **UNMEASURED** | | | | |
-| `sse_parse` | **UNMEASURED** | | | | |
-| `text_or` | **UNMEASURED** | | | | |
-| `text_result` | **UNMEASURED** | | | | |
+| `sse_event` | 99 658 | 1000000 | 0 | — | httppure:12 |
+| `sse_format` | 99 658 | 1000000 | 0 | — | httppure:12 |
+| `sse_parse` | 241 256 | 1000000 | 0 | — | httppure:13 |
+| `text_or` | 21 326 | 1000000 | 0 | — | httppure:10 |
+| `text_result` | 148 418 | 1000000 | 0 | — | httppure:11 |
 | `with_accept` | 39 181 | 20000 | 1 | — | httpops:38 |
 | `with_api_key` | 34 667 | 20000 | 1 | — | httpops:39 |
-| `with_auth` | **UNMEASURED** | | | | |
+| `with_auth` | 29 028 | 1000000 | 0 | — | httppure:2 |
 | `with_basic` | 96 839 | 20000 | 4 | — | httpops:40 |
 | `with_bearer` | 49 288 | 20000 | 2 | — | httpops:41 |
-| `with_body` | **UNMEASURED** | | | | |
+| `with_body` | 17 940 | 1000000 | 0 | — | httppure:3 |
 | `with_content_type` | 48 302 | 20000 | 2 | — | httpops:42 |
 | `with_download` | **UNMEASURED** | | | | |
 | `with_graceful_shutdown` | **UNMEASURED** | | | | |
 | `with_header` | 40 714 | 20000 | 2 | — | httpops:43 |
-| `with_headers` | **UNMEASURED** | | | | |
+| `with_headers` | 91 358 | 1000000 | 0 | — | httppure:4 |
 | `with_json` | **UNMEASURED** | | | | |
 | `with_method` | 24 926 | 20000 | 1 | — | httpops:44 |
 | `with_query` | 168 022 | 20000 | 8 | — | httpops:45 |

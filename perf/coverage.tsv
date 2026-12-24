@@ -4221,3 +4221,27 @@ async	cancel	2157236	1	20000	asyncmore:23 (LoomAsync)	2026-12-24
 async	spawn_task	4588975	1	20000	asyncmore:24 (LoomAsync)	2026-12-24
 async	fold_concurrent_ordered	2103450	1	20000	asyncmore:25 (LoomAsync)	2026-12-24
 async	join_on_success	9636655	1	20000	asyncmore:26 (LoomAsync)	2026-12-24
+http	auth_header	7259	1	1000000	httppure:1	2026-12-24
+http	with_auth	29028	1	1000000	httppure:2	2026-12-24
+http	with_body	17940	1	1000000	httppure:3	2026-12-24
+http	with_headers	91358	1	1000000	httppure:4	2026-12-24
+http	make_full_request	4242	1	1000000	httppure:5	2026-12-24
+http	no_content	23873	1	1000000	httppure:6	2026-12-24
+http	ensure_ok	13511	1	1000000	httppure:7	2026-12-24
+http	is_retryable	4291	1	1000000	httppure:8	2026-12-24
+http	is_client_issue	4291	1	1000000	httppure:8	2026-12-24
+http	is_server_issue	4291	1	1000000	httppure:8	2026-12-24
+http	format_error	29128	1	1000000	httppure:9	2026-12-24
+http	text_or	21326	1	1000000	httppure:10	2026-12-24
+http	text_result	148418	1	1000000	httppure:11	2026-12-24
+http	sse_event	99658	1	1000000	httppure:12	2026-12-24
+http	sse_format	99658	1	1000000	httppure:12	2026-12-24
+http	sse_parse	241256	1	1000000	httppure:13	2026-12-24
+http	routes	355711	1	1000000	httppure:14	2026-12-24
+http	on_get	355711	1	1000000	httppure:14	2026-12-24
+http	otherwise	355711	1	1000000	httppure:14	2026-12-24
+http	on_method	355711	1	1000000	httppure:14	2026-12-24
+http	route	355711	1	1000000	httppure:14	2026-12-24
+http	redirect	28647	1	1000000	httppure:15	2026-12-24
+http	get_header	44027	1	1000000	httppure:16	2026-12-24
+http	or_else	524846	1	1000000	httppure:17	2026-12-24

@@ -7,6 +7,7 @@ use std::effects::filesystem::{ FileStreaming, FsError }
 use std::codec::core::{ DecodeError, Decode }
 pub use std::codec::query::{ ToQuery, FromQuery }
 use std::collections::map
+use std::option
 use std::collections::seq
 use std::collections::bytes
 use std::str
@@ -1902,27 +1903,24 @@ let match_prepared
 ## Bind a prepared pattern's segments against an already-extracted path.
 let match_on_path: { ps: [Str], path: Str } -> Option (Map Str Str) = { ps, path } -> do
   let xs = segments { path = path }
-  if seq::size { xs = ps } != seq::size { xs = xs } then None
-  else
-    # zip + fold lazily over pattern and path together, keeping only the bindings
-    iter::fold {
-      it = iter::zip {
-        a = iter::from_seq { xs = ps },
-        b = iter::from_seq { xs = xs },
-      },
-      init = Some { val = map::empty {} },
-      f = { acc, x } -> match acc is
-        None -> None
-        Some { val = bound } ->
-          if str::starts_with { s = x.fst, prefix = ":" } then
-            Some { val = map::insert {
-              m = bound,
-              k = str::substring { s = x.fst, start = 1, end = str::size { s = x.fst } },
-              v = x.snd,
-            } }
-          else
-            if x.fst == x.snd then Some { val = bound } else None
-    }
+  let n = seq::size { xs = ps }
+  if n != seq::size { xs = xs } then None
+  else bind_segments { ps = ps, xs = xs, i = 0, n = n, bound = map::empty {} }
+
+# Pattern and path segments side by side, by index, stopping at the first literal that differs: it was an
+# iter zip + fold, a pair record per segment and no early stop (2026-12-24, httppure k14).
+let bind_segments
+  : { ps: [Str], xs: [Str], i: Int, n: Int, bound: Map Str Str } -> Option (Map Str Str)
+  = { ps, xs, i, n, bound } ->
+  if i >= n then Some { val = bound }
+  else do
+    let p = option::get_or { opt = seq::get { xs = ps, i = i }, def = "" }
+    let x = option::get_or { opt = seq::get { xs = xs, i = i }, def = "" }
+    if str::starts_with { s = p, prefix = ":" } then
+      bind_segments { ps = ps, xs = xs, i = i + 1, n = n,
+        bound = map::insert { m = bound, k = str::substring { s = p, start = 1, end = str::size { s = p } }, v = x } }
+    else if p == x then bind_segments { ps = ps, xs = xs, i = i + 1, n = n, bound = bound }
+    else None
 
 ## One route: a method, a path pattern, and a handler that receives the bound
 ## parameters.

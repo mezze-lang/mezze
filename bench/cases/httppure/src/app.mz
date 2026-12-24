@@ -1,0 +1,87 @@
+## THE PURE HTTP HELPERS THAT HAD NO NUMBER (2026-12-24): request builders, error classification, response readers,
+## SSE format / parse and routing. No I/O: bench/cases/httpio is the real-server case. One call per element of
+## 0..n; ps per element. Args: <k> <n>. Every checksum is a closed form in n.
+##   1 auth_header (Bearer)   2 with_auth            3 with_body            4 with_headers (2)     5 make_full_request
+##   6 no_content             7 ensure_ok of an Ok   8 is_retryable + is_client_issue + is_server_issue
+##   9 format_error           10 text_or of an Ok    11 text_result of an Ok                       12 sse_event + sse_format
+##   13 sse_parse             14 router dispatch: 3 routes, `/b/:id` matched, through `otherwise`
+##   15 redirect              16 get_header          17 or_else of two route tables, dispatched
+use std::effects::http::{ Auth, Request, Response, HttpError, Method, auth_header, with_auth, with_body, with_headers, make_full_request,
+  no_content, ensure_ok, is_retryable, is_client_issue, is_server_issue, format_error, text_or, text_result, sse_event, sse_format,
+  sse_parse, routes, on_get, otherwise, request, redirect, get_header, or_else }
+use std::collections::seq
+use std::collections::map
+use std::collections::bytes
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::option
+use std::int
+use std::str
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let base = request { url = "http://localhost/x" }
+let hdrs = map::insert { m = map::insert { m = map::empty {}, k = "a", v = "1" }, k = "b", v = "2" }
+let table = routes { of = [
+  on_get { path = "/a", handler = { m } -> "a" },
+  on_get { path = "/b/:id", handler = { m } -> option::get_or { opt = map::get { m = m.params, k = "id" }, def = "" } },
+  on_get { path = "/c", handler = { m } -> "c" },
+] }
+let handler = otherwise { routes = table, fallback = { req } -> no_content {} }
+let both = otherwise { routes = or_else { a = routes { of = [on_get { path = "/a", handler = { m } -> "a" }] }, b = table }, fallback = { req } -> no_content {} }
+let paths = ["/b/1", "/b/22", "/b/333", "/b/4444"]
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000000 }
+  if k == 1 then run { name = "1 auth_header", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = (auth_header { auth = Bearer { token = "t" } }).v } } }
+  else if k == 2 then run { name = "2 with_auth", n = n, f = {} -> walk { n = n, one = { x } -> map::size { m = (with_auth { req = base, auth = Bearer { token = "t" } }).headers } } }
+  else if k == 3 then run { name = "3 with_body", n = n, f = {} -> walk { n = n, one = { x } -> match (with_body { req = base, body = bytes::from_str { s = "abc" } }).body is
+    Some { val } -> bytes::size { b = val }
+    None -> 0 } }
+  else if k == 4 then run { name = "4 with_headers", n = n, f = {} -> walk { n = n, one = { x } -> map::size { m = (with_headers { req = base, headers = hdrs }).headers } } }
+  else if k == 5 then run { name = "5 make_full_request", n = n, f = {} -> walk { n = n, one = { x } -> map::size { m = (make_full_request { method = Post, url = "http://h/p", headers = hdrs, body = None, timeout_ms = Some { val = x } }).headers } } }
+  else if k == 6 then run { name = "6 no_content", n = n, f = {} -> walk { n = n, one = { x } -> (no_content {}).status } }
+  else if k == 7 then run { name = "7 ensure_ok", n = n, f = {} -> walk { n = n, one = { x } -> match ensure_ok { resp = Ok { val = no_content {} } } is
+    Ok { val } -> 1
+    Err { ... } -> 0 } }
+  else if k == 8 then run { name = "8 is_retryable+client+server", n = n, f = {} -> walk { n = n, one = { x } -> do
+    let e = HttpTimeout { url = "u", ms = x }
+    (if is_retryable { err = e } then 1 else 0) + (if is_client_issue { err = e } then 10 else 0) + (if is_server_issue { err = e } then 100 else 0) } }
+  else if k == 9 then run { name = "9 format_error", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = format_error { err = HttpTimeout { url = "u", ms = 5 } } } } }
+  else if k == 10 then run { name = "10 text_or", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = text_or { resp = Ok { val = no_content {} }, def = "zz" } } + 1 } }
+  else if k == 11 then run { name = "11 text_result", n = n, f = {} -> walk { n = n, one = { x } -> match text_result { resp = Ok { val = no_content {} } } is
+    Ok { val } -> str::size { s = val } + 1
+    Err { ... } -> 0 } }
+  else if k == 12 then run { name = "12 sse_event+format", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = sse_format { ev = sse_event { data = "hello" } } } } }
+  else if k == 13 then run { name = "13 sse_parse", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = (sse_parse { block = "event: e\ndata: hello" }).data } } }
+  else if k == 14 then run { name = "14 router dispatch", n = n, f = {} -> walk { n = n, one = { x } -> bytes::size { b = (handler { req = request { url = option::get_or { opt = seq::get { xs = paths, i = x % 4 }, def = "/" } } }).body } } }
+  else if k == 15 then run { name = "15 redirect", n = n, f = {} -> walk { n = n, one = { x } -> (redirect { to = "/elsewhere" }).status } }
+  else if k == 16 then run { name = "16 get_header", n = n, f = {} -> walk { n = n, one = { x } -> str::size { s = option::get_or { opt = get_header { resp = redirect { to = "/e" }, name = "Location" }, def = "" } } } }
+  else run { name = "17 or_else dispatch", n = n, f = {} -> walk { n = n, one = { x } -> bytes::size { b = (both { req = request { url = option::get_or { opt = seq::get { xs = paths, i = x % 4 }, def = "/" } } }).body } } }
