@@ -4108,3 +4108,26 @@ map	any_after_filter_full_walk	7975	20	200000	cursorstages:9 (filter stage over 
 map	any_after_filter_early_exit	186	20	200000	cursorstages:10 (was 33 885)	2026-12-24
 set	any_after_filter_full_walk	4083	300	200000	cursorstages:1 (branch-free filter & predicate; was 6 807)	2026-12-24
 set	any_after_filter_modulo_always_true	3862	300	200000	cursorstages:11 (control: the modulo is free)	2026-12-24
+parallel	sum	121	1000000	1000000	parallelops:1 (= row parallel_sum)	2026-12-24
+parallel	fold	883	1000000	1000000	parallelops:7 (= row parallel_fold)	2026-12-24
+parallel	count	1411	1000000	1000000	parallelops:9 (= row parallel_count)	2026-12-24
+parallel	any	527	1000000	1000000	parallelops:11 (= row parallel_any)	2026-12-24
+parallel	chunk_fold	703	1000000	1000000	parallelops:15 (= row parallel_chunk_fold)	2026-12-24
+parallel	filter	10737	1000000	1000000	parallelops:5 (= row parallel_filter)	2026-12-24
+parallel	map	16962	1000000	1000000	parallelops:3 (= row parallel_map_sum)	2026-12-24
+parallel	reduce	7209	1000000	1000000	parallelops:13 (= row parallel_reduce)	2026-12-24
+parallel	both	11608511	20000	1	parallelops:16 (= row parallel_join)	2026-12-24
+async	blocking	78023	1000	2000	asyncops:2 (LoomAsync: a virtual thread per task)	2026-12-24
+async	for_each_concurrent	990867	1000	2000	asyncops:3 (LoomAsync: a virtual thread per task)	2026-12-24
+async	map_concurrent	1011607	1000	2000	asyncops:9 (LoomAsync: a virtual thread per task)	2026-12-24
+async	map_ok	1759748	1000	2000	asyncops:10 (LoomAsync: a virtual thread per task)	2026-12-24
+async	par_filter	639674	1000	2000	asyncops:11 (LoomAsync: a virtual thread per task)	2026-12-24
+async	par_for_each	631005	1000	2000	asyncops:12 (LoomAsync: a virtual thread per task)	2026-12-24
+async	run	4366882	1000	2000	asyncops:17 (LoomAsync: a virtual thread per task)	2026-12-24
+async	try_join	4524416	1000	2000	asyncops:20 (LoomAsync: a virtual thread per task)	2026-12-24
+async	try_join3	5242863	1000	2000	asyncops:21 (LoomAsync: a virtual thread per task)	2026-12-24
+async	try_par_filter	698222	1000	2000	asyncops:22 (LoomAsync: a virtual thread per task)	2026-12-24
+async	try_par_for_each	610929	1000	2000	asyncops:23 (LoomAsync: a virtual thread per task)	2026-12-24
+async	try_par_map	622622	1000	2000	asyncops:24 (LoomAsync: a virtual thread per task)	2026-12-24
+async	go	498278	1000	2000	asyncops:4 (LoomAsync: a virtual thread per task)	2026-12-24
+async	par_map	586197	1000	2000	asyncops:13 (LoomAsync: a virtual thread per task)	2026-12-24

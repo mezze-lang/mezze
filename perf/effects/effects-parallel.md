@@ -4,29 +4,29 @@
 
 # parallel
 
-`std::effects::parallel` · 19 operations · 9 with a bench row · 0 with a number
+`std::effects::parallel` · 19 operations · 9 with a bench row · 9 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `all` | **UNMEASURED** | | | | |
-| `any` | — | | | | called in parallelops, no number |
-| `both` | — | | | | called in parallelops, no number |
+| `any` | 527 | 1000000 | 0 | — | parallelops:11 (= row parallel_any) |
+| `both` | 11 608 511 |  |  | — | parallelops:16 (= row parallel_join) |
 | `both3` | **UNMEASURED** | | | | |
-| `chunk_fold` | — | | | | called in parallelops, no number |
+| `chunk_fold` | 703 | 1000000 | 0 | — | parallelops:15 (= row parallel_chunk_fold) |
 | `chunk_map` | **UNMEASURED** | | | | |
-| `count` | — | | | | called in parallelops, no number |
-| `filter` | — | | | | called in parallelops, no number |
+| `count` | 1 411 | 1000000 | 0 | — | parallelops:9 (= row parallel_count) |
+| `filter` | 10 737 | 1000000 | 0 | — | parallelops:5 (= row parallel_filter) |
 | `find` | **UNMEASURED** | | | | |
 | `flat_map` | **UNMEASURED** | | | | |
 | `flatten` | **UNMEASURED** | | | | |
-| `fold` | — | | | | called in parallelops, no number |
+| `fold` | 883 | 1000000 | 0 | — | parallelops:7 (= row parallel_fold) |
 | `for_each` | **UNMEASURED** | | | | |
 | `group_by` | **UNMEASURED** | | | | |
-| `map` | — | | | | called in parallelops, no number |
+| `map` | 16 962 | 1000000 | 0 | — | parallelops:3 (= row parallel_map_sum) |
 | `partition` | **UNMEASURED** | | | | |
 | `product` | **UNMEASURED** | | | | |
-| `reduce` | — | | | | called in parallelops, no number |
-| `sum` | — | | | | called in parallelops, no number |
+| `reduce` | 7 209 | 1000000 | 0 | — | parallelops:13 (= row parallel_reduce) |
+| `sum` | 121 | 1000000 | 0 | — | parallelops:1 (= row parallel_sum) |
 
 ## Unmeasured (10 of 19)
 

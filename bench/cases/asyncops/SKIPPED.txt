@@ -1,10 +1,11 @@
 all	argument ps: [Promise 'a]
-and_then	not a function: { p: Promise 'a, f: { val: 'a } -> Promise 'b <Async, ...> }
+and_then	callback {val} -> Promise 'b
 cancel	blocks, retries or raises in a per-element loop
 cancel_default	argument token: CancellationToken
 cancel_token	argument token: CancellationToken
 check_cancelled	argument token: CancellationToken
 create_child	argument token: CancellationToken
+deadline_after	result ({} -> Bool)
 fold_concurrent_ordered	callback parameter type 'acc, Result 'b AsyncError
 get_reason	argument token: CancellationToken
 inspect	result PromiseState 'a
@@ -27,10 +28,6 @@ promise_id	result PromiseId
 race	argument ps: [Promise 'a]
 recover	callback parameter type AsyncError
 remove_callback	argument token: CancellationToken
-runq_at	argument q: RunQueue
-runq_first	argument q: RunQueue
-runq_last	argument q: RunQueue
-runq_len	argument q: RunQueue
 scope_cancel_all	argument sc: Scope 'a
 scope_eq	argument l: Scope 'a
 scope_get_token	argument sc: Scope 'a
@@ -44,7 +41,6 @@ select	argument branches: [SelectBranch 'a]
 settle	argument ps: [Promise 'a]
 sleep	blocks, retries or raises in a per-element loop
 spawn_task	blocks, retries or raises in a per-element loop
-task_id	argument t: Task
 throw_if_cancelled	argument token: CancellationToken
 token	result CancellationToken
 try_all	argument ps: [Promise 'a]
