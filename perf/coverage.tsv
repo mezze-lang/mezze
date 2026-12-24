@@ -4163,3 +4163,14 @@ fiber	step	650227	1	1000	fiberloop:3 (FifoCoop yield_now per element: one step (
 fiber	take_one	650227	1	1000	fiberloop:3 (= the yield_now kernel's pick; Java CoopAsync spawn+await ~180 000)	2026-12-24
 fiber	fifo	598269	1	1000	fiberloop:9 (FifoCoop fan-out: per task, m spawned then all awaited; Java CoopAsync spawn+await ~180 000)	2026-12-24
 fiber	run_fibers	1567078	1	1000	fiberloop:2 (= the spawn+await kernel (the FifoCoop scheduler runs under run_fibers); Java CoopAsync spawn+await ~180 000)	2026-12-24
+db	bind_all	22771	1	1000000	effectmisc:15 (3 values)	2026-12-24
+db	row_count	21103	1	1000000	effectmisc:16 (with is_empty)	2026-12-24
+db	is_empty	21103	1	1000000	effectmisc:16 (with row_count)	2026-12-24
+db	col_index	83463	1	1000000	effectmisc:17 (3 columns, the last)	2026-12-24
+db	first_row	32829	1	1000000	effectmisc:18 (one-row Rows)	2026-12-24
+db	no_rows	3041	1	1000000	effectmisc:19	2026-12-24
+early_return	return_err	174110	1	1000000	effectmisc:20 (an Err: every call aborts)	2026-12-24
+workflow	with_timeout	68985	1	1000000	effectmisc:21 (inside run_local)	2026-12-24
+stdin	read_char	90167	1	1000000	effectmisc:22 (SystemStdin, 5M chars piped from a file)	2026-12-24
+stdin	read_bytes	110901	1	1000000	effectmisc:23 (max = 8, 5M reads piped from a file)	2026-12-24
+stdin	is_tty	25683	1	1000000	effectmisc:24 (stdin not a terminal)	2026-12-24

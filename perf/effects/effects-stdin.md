@@ -4,13 +4,13 @@
 
 # stdin
 
-`std::effects::stdin` · 8 operations · 0 with a bench row · 1 with a number
+`std::effects::stdin` · 8 operations · 0 with a bench row · 4 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `is_tty` | **UNMEASURED** | | | | |
-| `read_bytes` | **UNMEASURED** | | | | |
-| `read_char` | **UNMEASURED** | | | | |
+| `is_tty` | 25 683 | 1000000 | 0 | — | effectmisc:24 (stdin not a terminal) |
+| `read_bytes` | 110 901 | 1000000 | 0 | — | effectmisc:23 (max = 8, 5M reads piped from a file) |
+| `read_char` | 90 167 | 1000000 | 0 | — | effectmisc:22 (SystemStdin, 5M chars piped from a file) |
 | `read_line` | 125 558 | 1000000 | 0 | — | effectmisc:14 (SystemStdin, 5M 8-char lines piped from a file; 1e6 single cold pass 317 608) |
 | `read_password` | **UNMEASURED** | | | | |
 | `set_raw_mode` | **UNMEASURED** | | | | |

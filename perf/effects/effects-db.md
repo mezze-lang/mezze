@@ -4,18 +4,18 @@
 
 # db
 
-`std::effects::db` · 10 operations · 0 with a bench row · 3 with a number
+`std::effects::db` · 10 operations · 0 with a bench row · 9 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `bind` | 18 813 | 1000000 | 0 | — | effectmisc:10 (sql + bind + params size) |
-| `bind_all` | **UNMEASURED** | | | | |
-| `col_index` | **UNMEASURED** | | | | |
-| `first_row` | **UNMEASURED** | | | | |
-| `is_empty` | **UNMEASURED** | | | | |
-| `no_rows` | **UNMEASURED** | | | | |
+| `bind_all` | 22 771 | 1000000 | 0 | — | effectmisc:15 (3 values) |
+| `col_index` | 83 463 | 1000000 | 0 | — | effectmisc:17 (3 columns, the last) |
+| `first_row` | 32 829 | 1000000 | 0 | — | effectmisc:18 (one-row Rows) |
+| `is_empty` | 21 103 | 1000000 | 0 | — | effectmisc:16 (with row_count) |
+| `no_rows` | 3 041 | 1000000 | 0 | — | effectmisc:19 |
 | `row_c` | **UNMEASURED** | | | | |
-| `row_count` | **UNMEASURED** | | | | |
+| `row_count` | 21 103 | 1000000 | 0 | — | effectmisc:16 (with is_empty) |
 | `sql` | 18 813 | 1000000 | 0 | — | effectmisc:10 (sql + bind + params size) |
 | `value_at` | 81 118 | 1000000 | 0 | — | effectmisc:11 (one-row Rows built per element) |
 

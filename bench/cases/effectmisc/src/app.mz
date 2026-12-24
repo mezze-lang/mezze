@@ -8,13 +8,16 @@
 ##   9 workflow steps, 4 steps                                   10 db sql + bind + params size
 ##   11 db value_at on a one-row Rows                            12 net addr_to_str
 ##   13 net frame (4-byte length prefix)                         14 stdin read_line, n lines piped from a file
+##   15 db bind_all (3 values)    16 db row_count + is_empty    17 db col_index (3 columns)    18 db first_row
+##   19 db no_rows                20 return_err of an Err (aborts)                         21 workflow with_timeout
+##   22 stdin read_char (piped)   23 stdin read_bytes max = 8 (piped)                      24 stdin is_tty
 use std::effects::exception::{ ExceptionToResult, throw, unwrap }
-use std::effects::early_return::{ EarlyReturn, return_if, return_some, return_none }
+use std::effects::early_return::{ EarlyReturn, return_if, return_some, return_none, return_err }
 use std::effects::condition::{ UseFallback, FirstErr, signal }
-use std::effects::workflow::{ run_local, retry, steps }
-use std::effects::db::{ DbValue, sql, bind, value_at }
+use std::effects::workflow::{ run_local, retry, steps, with_timeout }
+use std::effects::db::{ DbValue, sql, bind, bind_all, value_at, row_count, is_empty, col_index, first_row, no_rows }
 use std::effects::net::{ local, addr_to_str, frame }
-use std::effects::stdin::{ SystemStdin, read_line }
+use std::effects::stdin::{ SystemStdin, read_line, read_char, read_bytes, is_tty }
 use std::collections::bytes
 use std::collections::seq
 use std::effects::log::{ println, Console }
@@ -91,6 +94,44 @@ let k_addr = { n } -> walk { n = n, one = { x } -> str::size { s = addr_to_str {
 
 let k_frame = { n } -> walk { n = n, one = { x } -> bytes::size { b = frame { data = bytes::from_str { s = "abcdefgh" } } } }
 
+let rows3 = { x } -> { cols = ["a", "b", "c"], rows = [[DbInt { val = x }, DbInt { val = 1 }, DbInt { val = 2 }]] }
+
+let k_bind_all = { n } -> walk { n = n, one = { x } -> seq::size { xs = (bind_all { q = sql { text = "select ?, ?, ?" }, vs = [DbInt { val = x }, DbInt { val = 1 }, DbInt { val = 2 }] }).params } }
+
+let k_row_count = { n } -> walk { n = n, one = { x } -> do
+  let r = rows3 { x = x }
+  row_count { rows = r } + (if is_empty { rows = r } then 1 else 0) }
+
+let k_col_index = { n } -> walk { n = n, one = { x } -> match col_index { rows = rows3 { x = x }, name = "c" } is
+  Some { val } -> val
+  None -> 0 - 1 }
+
+let k_first_row = { n } -> walk { n = n, one = { x } -> match first_row { rows = rows3 { x = x } } is
+  Some { val } -> row_count { rows = val }
+  None -> 0 }
+
+let k_no_rows = { n } -> walk { n = n, one = { x } -> row_count { rows = no_rows {} } + 1 }
+
+let k_return_err = { n } -> walk { n = n, one = { x } -> perform EarlyReturn in return_err { result = Err { error = 0 }, default = x } }
+
+let k_with_timeout = { n } -> walk { n = n, one = { x } -> match run_local { workflow = {} -> with_timeout { name = "t", timeout_ms = 1000, f = {} -> x } } is
+  Some { val } -> val
+  None -> 0 }
+
+let k_read_char = { n } -> perform SystemStdin in do
+  let go = { i, acc } -> if i >= n then acc else match read_char {} is
+    Some { val } -> go { i = i + 1, acc = acc + 1 }
+    None -> acc
+  go { i = 0, acc = 0 }
+
+let k_read_bytes = { n } -> perform SystemStdin in do
+  let go = { i, acc } -> if i >= n then acc else do
+    let b = read_bytes { max = 8 }
+    if bytes::size { b = b } == 0 then acc else go { i = i + 1, acc = acc + bytes::size { b = b } }
+  go { i = 0, acc = 0 }
+
+let k_is_tty = { n } -> perform SystemStdin in walk { n = n, one = { x } -> if is_tty {} then 0 else 1 }
+
 let k_stdin = { n } -> perform SystemStdin in do
   let go = { i, acc } -> if i >= n then acc else match read_line {} is
     Some { val } -> go { i = i + 1, acc = acc + str::size { s = val } }
@@ -114,6 +155,16 @@ pub let main = {} -> perform Console in perform SystemArgs in do
   else if k == 11 then run { name = "11 db value_at      ", n = n, f = {} -> k_value_at { n = n } }
   else if k == 12 then run { name = "12 net addr_to_str  ", n = n, f = {} -> k_addr { n = n } }
   else if k == 13 then run { name = "13 net frame        ", n = n, f = {} -> k_frame { n = n } }
+  else if k == 15 then run { name = "15 db bind_all      ", n = n, f = {} -> k_bind_all { n = n } }
+  else if k == 16 then run { name = "16 db row_count     ", n = n, f = {} -> k_row_count { n = n } }
+  else if k == 17 then run { name = "17 db col_index     ", n = n, f = {} -> k_col_index { n = n } }
+  else if k == 18 then run { name = "18 db first_row     ", n = n, f = {} -> k_first_row { n = n } }
+  else if k == 19 then run { name = "19 db no_rows       ", n = n, f = {} -> k_no_rows { n = n } }
+  else if k == 20 then run { name = "20 return_err       ", n = n, f = {} -> k_return_err { n = n } }
+  else if k == 21 then run { name = "21 with_timeout     ", n = n, f = {} -> k_with_timeout { n = n } }
+  else if k == 22 then report { name = "22 stdin read_char  ", n = n, r = time_it { f = {} -> k_read_char { n = n } } }
+  else if k == 23 then report { name = "23 stdin read_bytes ", n = n, r = time_it { f = {} -> k_read_bytes { n = n } } }
+  else if k == 24 then run { name = "24 stdin is_tty     ", n = n, f = {} -> k_is_tty { n = n } }
   else do
     let r = time_it { f = {} -> k_stdin { n = n } }
     report { name = "14 stdin read_line  ", n = n, r = r }

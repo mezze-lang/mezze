@@ -4,12 +4,12 @@
 
 # early_return
 
-`std::effects::early_return` · 5 operations · 0 with a bench row · 4 with a number
+`std::effects::early_return` · 5 operations · 0 with a bench row · 5 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `return` | 181 391 | 1000000 | 0 | — | effectmisc:4 (= return_some's abort) |
-| `return_err` | **UNMEASURED** | | | | |
+| `return_err` | 174 110 | 1000000 | 0 | — | effectmisc:20 (an Err: every call aborts) |
 | `return_if` | 74 668 | 1000000 | 0 | — | effectmisc:3 (half taken) |
 | `return_none` | 173 320 | 1000000 | 0 | — | effectmisc:5 (every call aborts) |
 | `return_some` | 181 391 | 1000000 | 0 | — | effectmisc:4 (every call aborts) |
