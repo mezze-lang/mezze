@@ -542,6 +542,11 @@ staged chains that loop without the copy. Slower everywhere — bare deque any 1
 1.29 -> 1.8-2.9, set 2.7 -> 3.1-3.3 — and the set's staged walk only 7.0 -> 6.7: the pipeline's scalar loop is
 one Java loop inside an operation, with the cursor's branches added, and the SIMD path needs an array.
 
-STILL OPEN: a branch-free (vector) filter over the cursor's long chunks would close the set case; sorted_map and iter do not use the cursor (nonemptylist any/all do since 2026-12-24: 4.3 -> 1.3; map any/all/none
-through a PAIR cursor: 11.5 -> 3.9); `span`
-is unfused everywhere.
+STILL OPEN (2026-12-24): a branch-free (vector) filter over the cursor's long chunks would close the set case;
+map `find` and map chains WITH stages still run the native (map any/all/none fuse through a PAIR cursor:
+11.5 -> 3.9 ns/elem; nonemptylist any/all through the plain one: 4.3 -> 1.3); `span` is unfused everywhere — it
+fuses only if inlined at its call site, which a two-statement stdlib body is not.
+NOT TO DO: sorted_map has no any / all / none to fuse. ITER must not take the cursor: the cursor reads up to a
+chunk AHEAD, which is invisible for a collection in memory but not for an iterator whose elements are computed —
+an element that errors (or never ends) beyond the point where `any` stops would be computed anyway. A one-element
+chunk would be safe and no better than the native.
