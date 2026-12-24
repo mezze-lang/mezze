@@ -361,10 +361,8 @@ class TypedASTCompiler(
      *  BUILDS otherwise, and measuring one build while believing it is the other
      *  is how two wrong numbers reached PERF-LOG. */
 
-    private data class RecursiveLetInfo(
-        val hash: Hash,
-        val captureKinds: List<SlotKind>
-    )
+    /** `complete`: the let has finished, so its name is an ordinary variable (RecursiveLetFromAnotherLambdaTest). */
+    private data class RecursiveLetInfo(val hash: Hash, val captureKinds: List<SlotKind>, val complete: Boolean = false)
 
     /** File table for source info: each file's index, in order of first mention. */
     private val files = HashMap<String, Int>()
@@ -1454,7 +1452,7 @@ class TypedASTCompiler(
                 // are accessible from inside its own body via ReadCaptureIR.
                 // This avoids the closure-captures-null problem.
                 val recursiveLet = recursiveLetLambdas[expr.name]
-                if (recursiveLet != null && binding.depth > 0) {
+                if (recursiveLet != null && !recursiveLet.complete && binding.depth > 0) {
                     val captures = recursiveLet.captureKinds.mapIndexed { idx, kind ->
                         CaptureIR(idx, kind)
                     }
@@ -2341,7 +2339,7 @@ class TypedASTCompiler(
                         // compileVar resolves via MakeLambdaIR (creating a
                         // closure with correct captures).
                         val recursiveLet = recursiveLetLambdas[fn.name]
-                        if (recursiveLet != null && expr.isTailCall) {
+                        if (recursiveLet != null && !recursiveLet.complete && expr.isTailCall) {
                             census.byHashPlain++
                             return emitCallDirect(calleeMaySuspend, recursiveLet.hash, argIR, true, src)
                         }
@@ -4210,6 +4208,7 @@ class TypedASTCompiler(
                     if (!stmt.isRecursive) localsByName[stmt.name] = slot
                     if (endsAlias) localFnAliases.remove(stmt.name)
                     if (endsRecursive) recursiveLetLambdas.remove(stmt.name)
+                    else recursiveLetLambdas[stmt.name]?.let { recursiveLetLambdas[stmt.name] = it.copy(complete = true) }
                     StmtIR.Let(slot, typeToSlotKind(stmt.type), stmt.name, stmt.contentHash, valueIR, locToSourceInfo(stmt.loc))
                 }
                 is TypedStatement.Expr -> StmtIR.Expr(compileExpr(stmt.expr), locToSourceInfo(stmt.loc))
