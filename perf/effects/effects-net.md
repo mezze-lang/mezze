@@ -4,25 +4,25 @@
 
 # net
 
-`std::effects::net` · 15 operations · 0 with a bench row · 3 with a number
+`std::effects::net` · 15 operations · 0 with a bench row · 11 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `addr_to_str` | 41 411 | 1000000 | 0 | — | effectmisc:12 (local + addr_to_str) |
-| `chunks` | **UNMEASURED** | | | | |
-| `default_tcp_config` | **UNMEASURED** | | | | |
+| `chunks` | 28 466 | 2000 | 14 | — | netio:5 (per 16 bytes) |
+| `default_tcp_config` | 106 983 726 | 2000 | 53 491 | — | netio setup; = netio:2 |
 | `delimited` | **UNMEASURED** | | | | |
 | `frame` | 52 729 | 1000000 | 0 | — | effectmisc:13 (8-byte payload) |
-| `frames` | **UNMEASURED** | | | | |
-| `lines` | **UNMEASURED** | | | | |
-| `listener_port` | **UNMEASURED** | | | | |
+| `frames` | 1 711 768 | 2000 | 855 | — | netio:4 (per 8-byte frame) |
+| `lines` | 1 757 354 | 2000 | 878 | — | netio:3 (per 9-byte line) |
+| `listener_port` | 106 983 726 | 2000 | 53 491 | — | netio setup; = netio:2 |
 | `local` | 41 411 | 1000000 | 0 | — | effectmisc:12 (= addr_to_str kernel) |
 | `mock_network` | **UNMEASURED** | | | | |
-| `send_str` | **UNMEASURED** | | | | |
+| `send_str` | 6 480 291 | 2000 | 3 240 | — | netio:6 (per 16-byte send) |
 | `serve` | **UNMEASURED** | | | | |
-| `serve_on` | **UNMEASURED** | | | | |
+| `serve_on` | 106 983 726 | 2000 | 53 491 | — | netio:2 (accept + handler per connection) |
 | `udp_port` | **UNMEASURED** | | | | |
-| `with_conn` | **UNMEASURED** | | | | |
+| `with_conn` | 106 983 726 | 2000 | 53 491 | — | = netio:2's connect + round trip |
 
 ## Unmeasured (15 of 15)
 

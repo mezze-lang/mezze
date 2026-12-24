@@ -4174,3 +4174,13 @@ workflow	with_timeout	68985	1	1000000	effectmisc:21 (inside run_local)	2026-12-2
 stdin	read_char	90167	1	1000000	effectmisc:22 (SystemStdin, 5M chars piped from a file)	2026-12-24
 stdin	read_bytes	110901	1	1000000	effectmisc:23 (max = 8, 5M reads piped from a file)	2026-12-24
 stdin	is_tty	25683	1	1000000	effectmisc:24 (stdin not a terminal)	2026-12-24
+net_io	tcp_connect_rt	106983726	5	2000	netio:2 (spawn-after-handoff wake fixed; was 830 019 892)	2026-12-24
+net_io	tcp_round_trip	33796426	5	2000	netio:1	2026-12-24
+net	lines	1757354	5	2000	netio:3 (per 9-byte line)	2026-12-24
+net	frames	1711768	5	2000	netio:4 (per 8-byte frame)	2026-12-24
+net	chunks	28466	5	2000	netio:5 (per 16 bytes)	2026-12-24
+net	send_str	6480291	5	2000	netio:6 (per 16-byte send)	2026-12-24
+net	with_conn	106983726	5	2000	= netio:2's connect + round trip	2026-12-24
+net	serve_on	106983726	5	2000	netio:2 (accept + handler per connection)	2026-12-24
+net	listener_port	106983726	5	2000	netio setup; = netio:2	2026-12-24
+net	default_tcp_config	106983726	5	2000	netio setup; = netio:2	2026-12-24

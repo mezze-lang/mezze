@@ -3,7 +3,12 @@
 ## LoomAsync. Args: <k> <n> <reps>; per element:
 ##   1 round trip    send 16 bytes on ONE open connection, receive the echo
 ##   2 connect + rt  connect, one round trip, close — the connection's own cost
-use std::effects::net::{ Tcp, NativeTcp, TcpServer, NativeTcpServer, default_tcp_config, local, listener_port, serve_on }
+##   3 lines         the server writes n 9-byte lines and closes; the client folds `lines` (2026-12-24)
+##   4 frames        the same with n length-prefixed 8-byte frames (`frame` / `frames`)
+##   5 chunks        n x 16 bytes, folded with `chunks` (max_bytes 65536); ps per 16 bytes
+##   6 send_str      n 16-byte `send_str` calls to a server that drains and closes
+## Kernels 3-6 connect once per pass with `with_conn`; n is the element count, reps the passes.
+use std::effects::net::{ Tcp, NativeTcp, TcpServer, NativeTcpServer, default_tcp_config, local, listener_port, serve_on, with_conn, send_str, chunks, lines, frames, frame }
 use std::effects::async::{ Async, LoomAsync }
 use std::collections::seq
 use std::collections::bytes
@@ -51,6 +56,19 @@ let echo = { conn, peer } -> match Tcp.receive { conn = conn, max_bytes = 65536 
 
 let payload = bytes::from_str { s = "0123456789abcdef" }
 
+# The servers for kernels 3-6: write a prepared blob and return (serve_on closes the connection), or drain.
+let writer = { blob } -> { conn, peer } -> do
+  Tcp.send { conn = conn, data = blob }
+  {}
+
+let drain = { conn, peer } -> do
+  chunks { conn = conn, max_bytes = 65536, init = 0, f = { acc, x } -> acc + bytes::size { b = x } }
+  {}
+
+let got = { r } -> match r is
+  Ok { val = Ok { val } } -> val
+  _ -> 0 - 1
+
 let round_trip = { conn } -> do
   Tcp.send { conn = conn, data = payload }
   match Tcp.receive { conn = conn, max_bytes = 65536 } is
@@ -75,7 +93,15 @@ pub let main = {} -> perform Console in perform SystemArgs in do
       Err { ... } -> println { msg = "bind failed" }
       Ok { val = l } -> do
         let addr = local { port = listener_port { listener = l } }
-        Async.spawn { f = {} -> serve_on { listener = l, handler = echo } }
+        let lines_blob = bytes::from_str { s = str::repeat { s = "line0001\n", n = n } }
+        let frames_blob = bytes::repeat { b = frame { data = bytes::from_str { s = "abcdefgh" } }, n = n }
+        let chunks_blob = bytes::repeat { b = payload, n = n }
+        let handler = if k == 3 then writer { blob = lines_blob }
+          else if k == 4 then writer { blob = frames_blob }
+          else if k == 5 then writer { blob = chunks_blob }
+          else if k == 6 then drain
+          else echo
+        Async.spawn { f = {} -> serve_on { listener = l, handler = handler } }
         if k == 1 then match Tcp.connect { addr = addr, config = default_tcp_config } is
           Err { ... } -> println { msg = "connect failed" }
           Ok { val = conn } -> do
@@ -91,5 +117,20 @@ pub let main = {} -> perform Console in perform SystemArgs in do
           report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
           report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
           report { name = "2 connect + rt", n = n, reps = reps, r = time_it { f = {} -> repeat { f = f, k = reps, acc = 0 } } }
+        else if k >= 3 && k <= 6 then do
+          let one = {} -> got { r = with_conn { addr = addr, config = default_tcp_config, f = { conn } ->
+            if k == 3 then lines { conn = conn, init = 0, f = { acc, x } -> acc + str::size { s = x } }
+            else if k == 4 then frames { conn = conn, init = 0, f = { acc, x } -> acc + bytes::size { b = x } }
+            else if k == 5 then chunks { conn = conn, max_bytes = 65536, init = 0, f = { acc, x } -> acc + bytes::size { b = x } }
+            else do
+              let go = { i } -> if i >= n then Ok { val = n } else match send_str { conn = conn, s = "0123456789abcdef" } is
+                Ok { ... } -> go { i = i + 1 }
+                Err { error } -> Err { error = error }
+              go { i = 0 } } }
+          let f = {} -> repeat { f = one, k = reps, acc = 0 }
+          one {}
+          report { name = "$(int::to_str { n = k }) net stream", n = n, reps = reps, r = time_it { f = f } }
+          report { name = "$(int::to_str { n = k }) net stream", n = n, reps = reps, r = time_it { f = f } }
+          report { name = "$(int::to_str { n = k }) net stream", n = n, reps = reps, r = time_it { f = f } }
         else println { msg = "no such kernel" }
         TcpServer.close { listener = l }

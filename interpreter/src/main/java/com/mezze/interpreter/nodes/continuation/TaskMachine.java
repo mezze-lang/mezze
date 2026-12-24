@@ -440,8 +440,11 @@ public final class TaskMachine {
         boolean more;
         try { if (b.userland) b.live++; b.ready.addLast(t); more = b.ready.size() > 1; } finally { unlock(b); }
         // The thread running the spawner takes the next ready fiber itself; another is woken only for a
-        // fiber beyond that one, so a spawn and await stays on one thread.
-        if (b.userland && more && !b.idlers.isEmpty()) wakeOne(b);
+        // fiber beyond that one, so a spawn and await stays on one thread. UNLESS the spawner handed the
+        // scheduler off (it blocked — `serve_on` in `accept` — and keeps this thread for the rest of its
+        // step): then no thread of ours comes back for the new fiber, and it waited out the idle loop's
+        // 1 ms poll. netio connect + round trip: 97 us on the Dec 18 runtime, 830 us here (2026-12-24).
+        if (b.userland && !b.idlers.isEmpty() && (more || (cur != null && cur.handedOff))) wakeOne(b);
         return p;
     }
 
