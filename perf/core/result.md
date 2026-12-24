@@ -4,7 +4,7 @@
 
 # result
 
-`std::result` · 16 operations · 15 with a bench row · 15 with a number
+`std::result` · 16 operations · 16 with a bench row · 16 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -20,14 +20,14 @@
 | `map` | 3 609 | 20000 | 0 | — | resultops:7 |
 | `map2` | 4 250 | 20000 | 0 | — | resultops:8 |
 | `map_err` | 3 696 | 20000 | 0 | — | resultops:9 |
-| `or_else` | **UNMEASURED** | | | | |
+| `or_else` | 15 636 | 100000 | 0 | — | miscops:8 on an Err |
 | `to_list` | 4 310 | 20000 | 0 | — | resultops:10 |
 | `to_option` | 4 617 | 20000 | 0 | — | resultops:11 |
 | `zip` | 4 637 | 20000 | 0 | — | resultops:12 |
 
-## Unmeasured (1 of 16)
+## Unmeasured (0 of 16)
 
-`or_else`
+none
 
 ## Rows that bind to no declared op (12)
 

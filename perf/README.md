@@ -18,18 +18,18 @@ was reverted.
 |---|---|---|---|---|
 | [seq](datastructures/collections-seq.md) | 124 | 124 | 123 | 100% |
 | [list](datastructures/collections-list.md) | 104 | 103 | 104 | 99% |
-| [deque](datastructures/collections-deque.md) | 73 | 72 | 72 | 99% |
-| [map](datastructures/collections-map.md) | 53 | 51 | 51 | 96% |
-| [set](datastructures/collections-set.md) | 52 | 51 | 51 | 98% |
+| [deque](datastructures/collections-deque.md) | 73 | 73 | 73 | 100% |
+| [map](datastructures/collections-map.md) | 53 | 53 | 53 | 100% |
+| [set](datastructures/collections-set.md) | 52 | 52 | 52 | 100% |
 | [sorted_set](datastructures/collections-sorted_set.md) | 46 | 46 | 46 | 100% |
 | [sorted_map](datastructures/collections-sorted_map.md) | 38 | 38 | 38 | 100% |
-| [str](datastructures/str.md) | 32 | 31 | 31 | 97% |
+| [str](datastructures/str.md) | 32 | 32 | 32 | 100% |
 | [iter](datastructures/collections-iter.md) | 31 | 29 | 28 | 94% |
-| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 28 | 28 | 97% |
-| [bytes](datastructures/collections-bytes.md) | 26 | 25 | 25 | 96% |
+| [nonemptylist](datastructures/collections-nonemptylist.md) | 29 | 29 | 29 | 100% |
+| [bytes](datastructures/collections-bytes.md) | 26 | 26 | 26 | 100% |
 | [char](datastructures/char.md) | 14 | 14 | 14 | 100% |
-| [buffer](datastructures/collections-buffer.md) | 9 | 8 | 7 | 89% |
-| **subtotal** | **631** | **620** | **618** | **98%** |
+| [buffer](datastructures/collections-buffer.md) | 9 | 9 | 8 | 100% |
+| **subtotal** | **631** | **628** | **626** | **100%** |
 
 ## Core types
 
@@ -37,8 +37,8 @@ was reverted.
 |---|---|---|---|---|
 | [datetime](core/datetime.md) | 66 | 66 | 66 | 100% |
 | [option](core/option.md) | 16 | 16 | 16 | 100% |
-| [result](core/result.md) | 16 | 15 | 15 | 94% |
-| **subtotal** | **98** | **97** | **97** | **99%** |
+| [result](core/result.md) | 16 | 16 | 16 | 100% |
+| **subtotal** | **98** | **98** | **98** | **100%** |
 
 ## Numbers and math
 
@@ -46,12 +46,12 @@ was reverted.
 |---|---|---|---|---|
 | [int](numbers/int.md) | 19 | 19 | 19 | 100% |
 | [core](numbers/math-core.md) | 19 | 17 | 17 | 89% |
-| [frac](numbers/frac.md) | 18 | 17 | 17 | 94% |
+| [frac](numbers/frac.md) | 18 | 18 | 18 | 100% |
 | [trig](numbers/math-trig.md) | 14 | 12 | 12 | 86% |
-| [float](numbers/float.md) | 13 | 12 | 12 | 92% |
+| [float](numbers/float.md) | 13 | 13 | 13 | 100% |
 | [nat](numbers/nat.md) | 12 | 12 | 12 | 100% |
 | [bool](numbers/bool.md) | 7 | 7 | 7 | 100% |
-| **subtotal** | **102** | **96** | **96** | **94%** |
+| **subtotal** | **102** | **98** | **98** | **96%** |
 
 ## Effects
 
@@ -59,7 +59,7 @@ was reverted.
 |---|---|---|---|---|
 | [mutation](effects/effects-mutation.md) | 123 | 117 | 123 | 95% |
 | [http](effects/effects-http.md) | 115 | 47 | 68 | 41% |
-| [async](effects/effects-async.md) | 75 | 33 | 60 | 44% |
+| [async](effects/effects-async.md) | 75 | 33 | 62 | 44% |
 | [stm](effects/effects-stm.md) | 34 | 24 | 33 | 71% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 14 | 14 | 74% |
 | [parallel](effects/effects-parallel.md) | 19 | 19 | 19 | 100% |
@@ -72,8 +72,8 @@ was reverted.
 | [channel](effects/effects-async-channel.md) | 10 | 6 | 10 | 60% |
 | [fiber](effects/effects-async-fiber.md) | 10 | 0 | 5 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 9 | 0% |
-| [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
-| [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
+| [log](effects/effects-log.md) | 10 | 7 | 10 | 70% |
+| [sample](effects/effects-sample.md) | 10 | 5 | 8 | 50% |
 | [stdin](effects/effects-stdin.md) | 8 | 0 | 4 | 0% |
 | [mutex](effects/effects-async-mutex.md) | 7 | 5 | 7 | 71% |
 | [waitgroup](effects/effects-async-waitgroup.md) | 7 | 5 | 7 | 71% |
@@ -84,14 +84,14 @@ was reverted.
 | [env](effects/effects-env.md) | 2 | 2 | 2 | 100% |
 | [exception](effects/effects-exception.md) | 2 | 0 | 2 | 0% |
 | [process](effects/effects-process.md) | 2 | 1 | 1 | 50% |
-| [reader](effects/effects-reader.md) | 2 | 1 | 1 | 50% |
+| [reader](effects/effects-reader.md) | 2 | 1 | 2 | 50% |
 | [signal](effects/effects-signal.md) | 2 | 0 | 0 | 0% |
 | [args](effects/effects-args.md) | 1 | 1 | 1 | 100% |
 | [condition](effects/effects-condition.md) | 1 | 0 | 1 | 0% |
 | [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
 | [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
 | [threads](effects/effects-threads.md) | 0 | 0 | 0 | — |
-| **subtotal** | **573** | **355** | **476** | **62%** |
+| **subtotal** | **573** | **355** | **485** | **62%** |
 
 ## Codecs
 
@@ -114,7 +114,7 @@ was reverted.
 | [property](meta/property.md) | 4 | 0 | 0 | 0% |
 | [syntax](meta/syntax.md) | 4 | 0 | 0 | 0% |
 | [codebase](meta/codebase.md) | 2 | 0 | 0 | 0% |
-| [compare](meta/abilities-compare.md) | 1 | 0 | 0 | 0% |
+| [compare](meta/abilities-compare.md) | 1 | 0 | 1 | 0% |
 | [comptime](meta/comptime.md) | 1 | 0 | 0 | 0% |
 | [core](meta/polyglot-core.md) | 1 | 0 | 0 | 0% |
 | [convert](meta/abilities-convert.md) | 0 | 0 | 0 | — |
@@ -126,7 +126,7 @@ was reverted.
 | [numeric](meta/abilities-numeric.md) | 0 | 0 | 0 | — |
 | [sized](meta/abilities-sized.md) | 0 | 0 | 0 | — |
 | [tryable](meta/abilities-tryable.md) | 0 | 0 | 0 | — |
-| **subtotal** | **50** | **7** | **7** | **14%** |
+| **subtotal** | **50** | **7** | **8** | **14%** |
 
 ## The two ledgers
 
@@ -147,13 +147,13 @@ drift from the code.
 
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| Data structures | 631 | 620 | 618 | 98% |
-| Effects | 573 | 355 | 476 | 62% |
-| Numbers and math | 102 | 96 | 96 | 94% |
-| Core types | 98 | 97 | 97 | 99% |
-| Abilities, meta and tooling | 50 | 7 | 7 | 14% |
+| Data structures | 631 | 628 | 626 | 100% |
+| Effects | 573 | 355 | 485 | 62% |
+| Numbers and math | 102 | 98 | 98 | 96% |
+| Core types | 98 | 98 | 98 | 100% |
+| Abilities, meta and tooling | 50 | 7 | 8 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1183** | **1302** | **80%** |
+| **TOTAL** | **1481** | **1194** | **1323** | **81%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

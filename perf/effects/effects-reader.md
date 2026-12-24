@@ -4,12 +4,12 @@
 
 # reader
 
-`std::effects::reader` · 2 operations · 1 with a bench row · 1 with a number
+`std::effects::reader` · 2 operations · 1 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `ask` | 13 734 | 20000 | 0 | — | readerops:1 |
-| `with_reader` | **UNMEASURED** | | | | |
+| `with_reader` | 107 405 | 100000 | 1 | — | miscops:20 with_reader + ask |
 
 ## Unmeasured (1 of 2)
 

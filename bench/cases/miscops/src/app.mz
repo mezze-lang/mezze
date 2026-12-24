@@ -1,0 +1,112 @@
+## THE RUNTIME OPERATIONS LEFT WITHOUT A NUMBER (2026-12-24). Whole-collection ops run over a PREBUILT input of n
+## elements (building it is not timed): ps per input element. Per-element ops run once per element of 0..n.
+## Args: <k> <n>.
+##   1 deque flat_map (each x -> [x, x])     2 set flat_map (x -> {x, x + n})   3 map flat_map (k -> {k: v})
+##   4 nonemptylist flat_map (x -> [x, x])   5 map reduce (sum of values)       6 bytes concat_all of n 4-byte chunks
+##   7 buffer empty                          8 result or_else on an Err         9 float from_nat
+##   10 frac from_nat                        11 structural_hash of an Int       12 structural_hash of a record
+##   13 str to_str                           14 sample frequency of 3           15 sample list_of
+##   16 sample resize 3 + choose             17 log default_formatter           18 log color_formatter
+##   19 log jul_level_name                   20 reader with_reader + ask
+use std::collections::seq
+use std::collections::list
+use std::collections::deque
+use std::collections::set
+use std::collections::map
+use std::collections::nonemptylist
+use std::collections::bytes
+use std::collections::buffer
+use std::result
+use std::float
+use std::frac
+use std::str
+use std::nat
+use std::option
+use std::abilities::compare::{ structural_hash }
+use std::effects::sample::{ Sample, SeededSample, frequency, list_of, resize, choose }
+use std::effects::log::{ println, Console, LogLevel, default_formatter, color_formatter, jul_level_name }
+use std::effects::reader::{ Reader, with_reader, ask }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let nat_of = { x } -> match nat::from_int { n = x } is
+  Some { val } -> val
+  None -> 0n
+
+## The timed thunk for kernel k, its input built first.
+let kernel: { k: Int, n: Int } -> ({} -> Int) = { k, n } -> do
+  let xs = seq::range { start = 0, end = n }
+  if k == 1 then do
+    let d = deque::from_seq { xs = xs }
+    {} -> deque::size { d = deque::flat_map { d = d, f = { x } -> deque::from_seq { xs = [x, x] } } }
+  else if k == 2 then do
+    let s = set::from_seq { xs = xs }
+    {} -> set::size { s = set::flat_map { s = s, f = { val } -> set::from_seq { xs = [val, val + n] } } }
+  else if k == 3 then do
+    let m = seq::fold { xs = xs, init = map::empty {}, f = { acc, x } -> map::insert { m = acc, k = x, v = x } }
+    {} -> map::size { m = map::flat_map { m = m, f = { k, v } -> map::singleton { k = k + n, v = v } } }
+  else if k == 4 then do
+    let l = match nonemptylist::from_seq { xs = xs } is
+      Some { val } -> val
+      None -> nonemptylist::singleton { x = 0 }
+    {} -> nonemptylist::size { xs = nonemptylist::flat_map { xs = l, f = { x } -> nonemptylist::cons { x = x, xs = nonemptylist::singleton { x = x } } } }
+  else if k == 5 then do
+    let m = seq::fold { xs = xs, init = map::empty {}, f = { acc, x } -> map::insert { m = acc, k = x, v = x } }
+    {} -> match map::reduce { m = m, f = { acc, entry } -> { k = acc.k, v = acc.v + entry.v } } is
+      Some { val } -> val.v
+      None -> 0
+  else if k == 6 then do
+    let bs = seq::map { xs = xs, f = { x } -> bytes::from_str { s = "abcd" } }
+    {} -> bytes::size { b = bytes::concat_all { bs = bs } }
+  else if k == 7 then {} -> walk { n = n, one = { x } -> buffer::size { buf = buffer::empty {} } + x }
+  else if k == 8 then {} -> walk { n = n, one = { x } -> match result::or_else { result = Err { error = x }, f = { error } -> Ok { val = error } } is
+    Ok { val } -> val
+    Err { error } -> 0 }
+  else if k == 9 then {} -> walk { n = n, one = { x } -> if float::from_nat { n = nat_of { x = x } } >= 0.0 then x else 0 }
+  else if k == 10 then {} -> walk { n = n, one = { x } -> do
+    let f = frac::from_nat { n = nat_of { x = x } }
+    x }
+  else if k == 11 then {} -> walk { n = n, one = { x } -> structural_hash { it = x } % 2 + x }
+  else if k == 12 then {} -> walk { n = n, one = { x } -> structural_hash { it = { a = x, b = "s" } } % 2 + x }
+  else if k == 13 then {} -> walk { n = n, one = { x } -> str::size { s = str::to_str { s = "abc" } } + x }
+  else if k <= 16 then {} -> perform SeededSample { seed = 42 } in walk { n = n, one = { x } ->
+    if k == 14 then frequency { choices = [{ weight = 1, gen = {} -> choose { bound = 1 } + 1 }, { weight = 2, gen = {} -> choose { bound = 1 } + 2 }, { weight = 3, gen = {} -> choose { bound = 1 } + 3 }], def = 0 }
+    else if k == 15 then seq::size { xs = list_of { g = {} -> 1 } }
+    else resize { n = 3n, call = {} -> choose { bound = 10 } } }
+  else if k == 17 then {} -> walk { n = n, one = { x } -> str::size { s = default_formatter { level = Info, msg = "m" } } + x }
+  else if k == 18 then {} -> walk { n = n, one = { x } -> str::size { s = color_formatter { level = Warn, msg = "m" } } + x }
+  else if k == 19 then {} -> walk { n = n, one = { x } -> str::size { s = jul_level_name { level = Debug } } + x }
+  else {} -> walk { n = n, one = { x } -> with_reader { val = x, body = {} -> ask {} } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 100000 }
+  run { name = "$(int::to_str { n = k }) misc", n = n, f = kernel { k = k, n = n } }

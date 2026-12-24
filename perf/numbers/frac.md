@@ -4,7 +4,7 @@
 
 # frac
 
-`std::frac` · 18 operations · 17 with a bench row · 17 with a number
+`std::frac` · 18 operations · 18 with a bench row · 18 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,7 +15,7 @@
 | `equals` | 29 027 | 20000 | 1 | — | fracops:5 |
 | `from_float` | 7 433 | 20000 | 0 | — | fracops:6 |
 | `from_int` | 8 099 | 20000 | 0 | — | fracops:7 |
-| `from_nat` | **UNMEASURED** | | | | |
+| `from_nat` | 26 107 | 100000 | 0 | — | miscops:10 |
 | `greater_than` | 29 958 | 20000 | 1 | — | fracops:8 |
 | `less_than` | 30 465 | 20000 | 1 | — | fracops:9 |
 | `make` | 30 634 | 20000 | 1 | — | fracops:10 |
@@ -27,9 +27,9 @@
 | `to_float` | 13 682 | 20000 | 0 | — | fracops:16 |
 | `to_str` | 24 192 | 20000 | 1 | — | fracops:17 |
 
-## Unmeasured (1 of 18)
+## Unmeasured (0 of 18)
 
-`from_nat`
+none
 
 ## Rows that bind to no declared op (27)
 

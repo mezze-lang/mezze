@@ -4,12 +4,12 @@
 
 # bytes
 
-`std::collections::bytes` · 26 operations · 25 with a bench row · 25 with a number · point floor `bytes::size` = 416 ps
+`std::collections::bytes` · 26 operations · 26 with a bench row · 26 with a number · point floor `bytes::size` = 416 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `concat` | 102 | 20000 | 0 | — | bytesops:1 |
-| `concat_all` | **UNMEASURED** | | | | |
+| `concat_all` | 12 575 | 100000 | 0 | — | miscops:6 n 4-byte chunks |
 | `contains` | 207 | 20000 | 0 | — | bytesops:2 |
 | `drop` | 72 | 20000 | 0 | — | bytesops:3 (not converged) |
 | `empty` | 1 | 20000 | 0 | — | bytesops:4 (not converged) |
@@ -35,9 +35,9 @@
 | `to_seq` | 459 | 20000 | 0 | — | bytesops:24 |
 | `to_str` | 205 | 20000 | 0 | — | bytesops2:1 |
 
-## Unmeasured (1 of 26)
+## Unmeasured (0 of 26)
 
-`concat_all`
+none
 
 ## Rows that bind to no declared op (19)
 

@@ -590,7 +590,15 @@ public final class SetNatives {
         set.walkElems(elem -> {
             Object mapped = ctx.call1(callNode, elem);
             if (mapped instanceof MezzeSet innerSet) {
-                result[0] = result[0].union(innerSet);
+                // A small inner set goes in an element at a time: `union` costs the size of the ACCUMULATED
+                // result, so one per element made flat_map quadratic — 153 us an element at 1e5 (miscops k2).
+                if (innerSet.size() < result[0].size()) {
+                    MezzeSet[] acc = {result[0]};
+                    innerSet.walkElems(e -> acc[0] = acc[0].addObject(e));
+                    result[0] = acc[0];
+                } else {
+                    result[0] = result[0].union(innerSet);
+                }
             }
         });
         return result[0];

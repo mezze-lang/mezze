@@ -4,7 +4,7 @@
 
 # map
 
-`std::collections::map` · 53 operations · 51 with a bench row · 51 with a number · point floor `map::size` = 415 ps
+`std::collections::map` · 53 operations · 53 with a bench row · 53 with a number · point floor `map::size` = 415 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -20,7 +20,7 @@
 | `filter_keys` | 23 020 | 20000 | 1 | — | mapops:10 |
 | `filter_values` | 22 716 | 20000 | 1 | — | mapops:11 |
 | `find` | 3 813 | 20000 | 0 | — | mapops (pair cursor, long pairs) |
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 361 538 | 100000 | 3 | — | miscops:3 k -> {k+n: v}; was quadratic putAll, >2 400 000 000 at 1e5 (timed out) |
 | `fold` | 4 835 | 20000 | 0 | — | mapops2:1 |
 | `from_iter` | 63 622 | 20000 | 3 | — | mapops2:2 |
 | `from_keys` | 80 021 | 20000 | 4 | — | mapops:13 |
@@ -45,7 +45,7 @@
 | `none` | 3 987 | 20000 | 0 | — | mapops (pair cursor, long pairs) |
 | `of` | 55 922 | 20000 | 2 | — | mapops:33 |
 | `partition` | 44 870 | 20000 | 2 | — | mapops2:3 |
-| `reduce` | **UNMEASURED** | | | | |
+| `reduce` | 79 909 | 100000 | 0 | — | miscops:5 sum of values |
 | `reject_keys` | 28 409 | 20000 | 1 | — | mapops:34 |
 | `remove` | 63 996 |  |  | 154.2x | mapsurface:15 |
 | `remove_all` | 31 091 | 20000 | 1 | — | mapops:39 |
@@ -62,9 +62,9 @@
 | `values_seq` | 2 258 | 20000 | 0 | — | mapops:46 |
 | `zip_maps` | 61 608 | 20000 | 3 | — | mapops:47 |
 
-## Unmeasured (2 of 53)
+## Unmeasured (0 of 53)
 
-`flat_map`, `reduce`
+none
 
 ## Rows that bind to no declared op (94)
 

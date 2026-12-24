@@ -4,7 +4,7 @@
 
 # deque
 
-`std::collections::deque` · 73 operations · 72 with a bench row · 72 with a number · point floor `deque::size` = 430 ps
+`std::collections::deque` · 73 operations · 73 with a bench row · 73 with a number · point floor `deque::size` = 430 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -25,7 +25,7 @@
 | `find` | 1 358 | 20000 | 0 | — | dequeops:15 (fused through the chunked cursor, d2deb7275) |
 | `find_index` | 1 494 | 20000 | 0 | — | dequeops:16 (fused through the chunked cursor, d2deb7275) |
 | `first` | 2 147 |  |  | 5.0x | dsmore:9 |
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 100 784 | 100000 | 1 | — | miscops:1 each x -> deque [x, x] |
 | `fold` | 1 489 | 20000 | 0 | — | dequeops:18 |
 | `for_each` | 5 113 | 20000 | 0 | — | dequeops:19 |
 | `from_iter` | 16 953 | 20000 | 0 | — | dequeops2:1 |
@@ -82,9 +82,9 @@
 | `zip` | 11 460 | 20000 | 0 | — | dequeops:67 |
 | `zip_with_index` | 16 383 | 20000 | 0 | — | dequeops:68 |
 
-## Unmeasured (1 of 73)
+## Unmeasured (0 of 73)
 
-`flat_map`
+none
 
 ## Rows that bind to no declared op (63)
 

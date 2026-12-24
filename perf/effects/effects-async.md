@@ -4,7 +4,7 @@
 
 # async
 
-`std::effects::async` · 75 operations · 33 with a bench row · 60 with a number
+`std::effects::async` · 75 operations · 33 with a bench row · 62 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -37,7 +37,7 @@
 | `map_ok` | 1 759 748 | 2000 | 879 | — | asyncops:10 (LoomAsync: a virtual thread per task) |
 | `new` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync) |
 | `on_cancel` | 276 118 | 20000 | 13 | — | asyncmore:16 (LoomAsync) |
-| `on_cancellation` | **UNMEASURED** | | | | |
+| `on_cancellation` | 276 118 | 100000 | 2 | — | alias of on_cancel: asyncmore:16 (LoomAsync) |
 | `on_complete` | 10 119 803 | 20000 | 505 | — | asyncmore:10 (LoomAsync) |
 | `par_filter` | 639 674 | 2000 | 319 | — | asyncops:11 (LoomAsync: a virtual thread per task) |
 | `par_for_each` | 631 005 | 2000 | 315 | — | asyncops:12 (LoomAsync: a virtual thread per task) |
@@ -69,7 +69,7 @@
 | `settled_result` | 13 775 | 2000 | 6 | — | asyncops:17 |
 | `sleep` | **UNMEASURED** | | | | |
 | `spawn_task` | 4 588 975 | 20000 | 229 | — | asyncmore:24 (LoomAsync) |
-| `throw_if_cancelled` | **UNMEASURED** | | | | |
+| `throw_if_cancelled` | 1 913 |  |  | — | alias of check_cancelled: asynccancel:2 |
 | `token` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `try_all` | 10 079 243 | 20000 | 503 | — | asyncmore:2 (LoomAsync) |
 | `try_any` | 7 378 205 | 20000 | 368 | — | asyncmore:5 (LoomAsync) |

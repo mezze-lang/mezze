@@ -1144,7 +1144,15 @@ public final class MapNatives {
         map.walkEntries((k, v) -> {
             Object mapped = ctx.call2(callNode, k, v);
             if (mapped instanceof MezzeMap innerMap) {
-                result[0] = result[0].putAll(innerMap);
+                // As set flat_map: putAll costs the accumulated result's size, so a small inner map is put
+                // entry by entry — it was quadratic, 23 us an entry at 1 000 and past 4 min at 1e5 (miscops k3).
+                if (innerMap.size() < result[0].size()) {
+                    MezzeMap[] acc = {result[0]};
+                    innerMap.walkEntries((ik, iv) -> acc[0] = acc[0].put(ik, iv));
+                    result[0] = acc[0];
+                } else {
+                    result[0] = result[0].putAll(innerMap);
+                }
             }
         });
         return result[0];

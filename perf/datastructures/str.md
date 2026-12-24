@@ -4,7 +4,7 @@
 
 # str
 
-`std::str` · 32 operations · 31 with a bench row · 31 with a number · point floor `str::size` = 509 ps
+`std::str` · 32 operations · 32 with a bench row · 32 with a number · point floor `str::size` = 509 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -34,16 +34,16 @@
 | `to_lower` | 208 | 20000 | 0 | — | strops:22 |
 | `to_screaming_snake_case` | 4 705 | 20000 | 0 | — | strops:23 |
 | `to_snake_case` | 3 585 | 20000 | 0 | — | strops:24 |
-| `to_str` | **UNMEASURED** | | | | |
+| `to_str` | 32 420 | 100000 | 0 | — | miscops:13 + size |
 | `to_upper` | 1 001 | 20000 | 0 | — | strops:25 |
 | `trim` | 9 415 | 20000 | 0 | — | strops:28 |
 | `trim_end` | 9 091 | 20000 | 0 | — | strops:29 |
 | `trim_start` | 8 881 | 20000 | 0 | — | strops:30 |
 | `words` | 1 124 | 20000 | 0 | — | strops:29 |
 
-## Unmeasured (1 of 32)
+## Unmeasured (0 of 32)
 
-`to_str`
+none
 
 ## Rows that bind to no declared op (20)
 

@@ -4,12 +4,22 @@
 
 # compare
 
-`std::abilities::compare` · 1 operations · 0 with a bench row · 0 with a number
+`std::abilities::compare` · 1 operations · 0 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `structural_hash` | **UNMEASURED** | | | | |
+| `structural_hash` | 41 633 | 100000 | 0 | — | miscops:11 an Int |
 
 ## Unmeasured (1 of 1)
 
 `structural_hash`
+
+## Rows that bind to no declared op (1)
+
+Measured, but not a `pub let` of this module — usually a REGIME
+of a neighbouring op rather than an op of its own. The number is
+real; the name needs a home.
+
+| row | ps/op | bench |
+|---|---|---|
+| `compare::structural_hash_record` | 55 066 | miscops:12 a 2-field record |

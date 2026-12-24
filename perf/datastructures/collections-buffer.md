@@ -4,20 +4,20 @@
 
 # buffer
 
-`std::collections::buffer` · 9 operations · 8 with a bench row · 7 with a number · point floor `buffer::size` = 422 ps · walk floor `buffer::write` = 27 ps/elem
+`std::collections::buffer` · 9 operations · 9 with a bench row · 8 with a number · point floor `buffer::size` = 422 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `clear` | 308 |  |  | 0.7x | buffersurface:6 |
-| `empty` | **UNMEASURED** | | | | |
+| `empty` | 40 742 | 100000 | 0 | — | miscops:7 + size |
 | `is_empty` | 326 |  |  | 0.8x | buffersurface:2 |
 | `new` | — | | | | called in buffersurface, no number |
 | `size` | 422 |  |  | 1.0x | buffersurface:1 |
-| `to_bytes` | 51 097 | 1024 | 49 | 1.8x walk | buffersurface:7 |
-| `write` | 28 047 | 1024 | 27 | 1.0x walk | buffersurface:4 |
+| `to_bytes` | 51 097 | 1024 | 49 | — | buffersurface:7 |
+| `write` | 28 047 | 1024 | 27 | — | buffersurface:4 |
 | `write_byte` | 1 682 |  |  | 4.0x | buffersurface:3 |
-| `write_str` | 72 040 | 1024 | 70 | 2.6x walk | buffersurface:5 |
+| `write_str` | 72 040 | 1024 | 70 | — | buffersurface:5 |
 
-## Unmeasured (1 of 9)
+## Unmeasured (0 of 9)
 
-`empty`
+none

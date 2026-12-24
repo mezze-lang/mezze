@@ -4,7 +4,7 @@
 
 # set
 
-`std::collections::set` · 52 operations · 51 with a bench row · 51 with a number
+`std::collections::set` · 52 operations · 52 with a bench row · 52 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@
 | `filter` | 2 678 | 20000 | 0 | — | setops:9 |
 | `filter_map` | 25 746 | 20000 | 1 | — | setops2:3 |
 | `find` | 2 785 | 200000 | 0 | — | setops:13 (chunked cursor; LongChunkFill for the set) |
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 581 353 | 100000 | 5 | — | miscops:2 x -> {x, x+n}; was 152745213 (quadratic union) |
 | `fold` | 1 756 | 20000 | 0 | — | setops:11 |
 | `for_each` | 8 583 | 20000 | 0 | — | setops2:4 |
 | `from_iter` | 38 804 | 20000 | 1 | — | setops2:5 |
@@ -61,9 +61,9 @@
 | `to_sorted_set` | 92 469 | 20000 | 4 | — | setops:44 |
 | `union` | 8 660 089 | 1000 | 8 660 | — | mapsurface:28 |
 
-## Unmeasured (1 of 52)
+## Unmeasured (0 of 52)
 
-`flat_map`
+none
 
 ## Rows that bind to no declared op (51)
 

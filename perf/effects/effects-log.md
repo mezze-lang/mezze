@@ -4,16 +4,16 @@
 
 # log
 
-`std::effects::log` · 10 operations · 7 with a bench row · 7 with a number
+`std::effects::log` · 10 operations · 7 with a bench row · 10 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `color_formatter` | **UNMEASURED** | | | | |
+| `color_formatter` | 59 172 | 100000 | 0 | — | miscops:18 |
 | `debug` | 10 135 | 20000 | 0 | — | logops:1 |
-| `default_formatter` | **UNMEASURED** | | | | |
+| `default_formatter` | 41 954 | 100000 | 0 | — | miscops:17 |
 | `error` | 10 048 | 20000 | 0 | — | logops:2 |
 | `info` | 10 835 | 20000 | 0 | — | logops:3 |
-| `jul_level_name` | **UNMEASURED** | | | | |
+| `jul_level_name` | 31 990 | 100000 | 0 | — | miscops:19 |
 | `print` | 9 635 | 20000 | 0 | — | logops:4 |
 | `println` | 16 703 | 20000 | 0 | — | logops:5 |
 | `trace` | 12 589 | 20000 | 0 | — | logops:6 |

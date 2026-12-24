@@ -4,18 +4,18 @@
 
 # sample
 
-`std::effects::sample` · 10 operations · 5 with a bench row · 5 with a number
+`std::effects::sample` · 10 operations · 5 with a bench row · 8 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `choose` | 17 903 | 20000 | 0 | — | sampleops:1 |
 | `default_config` | **UNMEASURED** | | | | |
 | `default_size` | **UNMEASURED** | | | | |
-| `frequency` | **UNMEASURED** | | | | |
+| `frequency` | 910 710 | 100000 | 9 | — | miscops:14 3 weighted gens (SeededSample) |
 | `int_between` | 11 644 | 20000 | 0 | — | sampleops:2 |
-| `list_of` | **UNMEASURED** | | | | |
+| `list_of` | 454 684 | 100000 | 4 | — | miscops:15 (SeededSample) |
 | `one_of` | 19 270 | 20000 | 0 | — | sampleops:3 |
-| `resize` | **UNMEASURED** | | | | |
+| `resize` | 170 496 | 100000 | 1 | — | miscops:16 resize 3 + choose |
 | `scripted` | 51 644 | 20000 | 2 | — | sampleops:4 |
 | `size` | 9 066 | 20000 | 0 | — | sampleops:5 |
 

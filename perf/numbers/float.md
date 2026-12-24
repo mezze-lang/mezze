@@ -4,14 +4,14 @@
 
 # float
 
-`std::float` · 13 operations · 12 with a bench row · 12 with a number
+`std::float` · 13 operations · 13 with a bench row · 13 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `abs` | 887 | 20000 | 0 | — | floatops:1 |
 | `clamp` | 553 | 20000 | 0 | — | floatops:2 |
 | `from_int` | 841 | 20000 | 0 | — | floatops:3 |
-| `from_nat` | **UNMEASURED** | | | | |
+| `from_nat` | 37 274 | 100000 | 0 | — | miscops:9 |
 | `from_str` | 41 802 | 20000 | 2 | — | floatops:4 |
 | `is_finite` | 767 | 20000 | 0 | — | floatops:5 |
 | `is_infinite` | 733 | 20000 | 0 | — | floatops:6 |
@@ -22,9 +22,9 @@
 | `to_int` | 10 268 | 20000 | 0 | — | floatops:11 |
 | `to_str` | 25 119 | 20000 | 1 | — | floatops:12 |
 
-## Unmeasured (1 of 13)
+## Unmeasured (0 of 13)
 
-`from_nat`
+none
 
 ## Rows that bind to no declared op (16)
 

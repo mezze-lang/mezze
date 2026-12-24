@@ -4300,3 +4300,25 @@ channel	recv_any_timeout	170790	1	100000	syncmisc:7 send + recv_any_timeout; was
 latch	await_latch_async	85389	1	100000	syncmisc:13 latch + count_down + await; was 768945	2026-12-24
 mutex	lock_async	58681	1	100000	syncmisc:15 + unlock; was 797300	2026-12-24
 waitgroup	wait_async	48274	1	100000	syncmisc:17 add + done + wait_async; was 829110	2026-12-24
+deque	flat_map	100784	1	100000	miscops:1 each x -> deque [x, x]	2026-12-24
+set	flat_map	581353	1	100000	miscops:2 x -> {x, x+n}; was 152745213 (quadratic union)	2026-12-24
+map	flat_map	361538	1	100000	miscops:3 k -> {k+n: v}; was quadratic putAll, >2 400 000 000 at 1e5 (timed out)	2026-12-24
+nonemptylist	flat_map	87303	1	100000	miscops:4 x -> [x, x]	2026-12-24
+map	reduce	79909	1	100000	miscops:5 sum of values	2026-12-24
+bytes	concat_all	12575	1	100000	miscops:6 n 4-byte chunks	2026-12-24
+buffer	empty	40742	1	100000	miscops:7 + size	2026-12-24
+result	or_else	15636	1	100000	miscops:8 on an Err	2026-12-24
+float	from_nat	37274	1	100000	miscops:9	2026-12-24
+frac	from_nat	26107	1	100000	miscops:10	2026-12-24
+compare	structural_hash	41633	1	100000	miscops:11 an Int	2026-12-24
+compare	structural_hash_record	55066	1	100000	miscops:12 a 2-field record	2026-12-24
+str	to_str	32420	1	100000	miscops:13 + size	2026-12-24
+sample	frequency	910710	1	100000	miscops:14 3 weighted gens (SeededSample)	2026-12-24
+sample	list_of	454684	1	100000	miscops:15 (SeededSample)	2026-12-24
+sample	resize	170496	1	100000	miscops:16 resize 3 + choose	2026-12-24
+log	default_formatter	41954	1	100000	miscops:17	2026-12-24
+log	color_formatter	59172	1	100000	miscops:18	2026-12-24
+log	jul_level_name	31990	1	100000	miscops:19	2026-12-24
+reader	with_reader	107405	1	100000	miscops:20 with_reader + ask	2026-12-24
+async	on_cancellation	276118	1	100000	alias of on_cancel: asyncmore:16 (LoomAsync)	2026-12-24
+async	throw_if_cancelled	1913	1	1	alias of check_cancelled: asynccancel:2	2026-12-24

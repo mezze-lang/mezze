@@ -4,7 +4,7 @@
 
 # nonemptylist
 
-`std::collections::nonemptylist` · 29 operations · 28 with a bench row · 28 with a number · point floor `nonemptylist::size` = 669 ps
+`std::collections::nonemptylist` · 29 operations · 29 with a bench row · 29 with a number · point floor `nonemptylist::size` = 669 ps
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -14,7 +14,7 @@
 | `append_list` | 18 091 |  |  | 27.0x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `cons` | 216 | 20000 | 0 | — | nonemptylistops:5 |
 | `contains` | 3 422 | 20000 | 0 | — | nonemptylistops:6 |
-| `flat_map` | **UNMEASURED** | | | | |
+| `flat_map` | 87 303 | 100000 | 0 | — | miscops:4 x -> [x, x] |
 | `fold_left` | 8 578 | 20000 | 0 | — | nonemptylistops:7 |
 | `fold_right` | 8 574 | 20000 | 0 | — | nonemptylistops:8 |
 | `from_head_tail` | 11 683 |  |  | 17.5x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
@@ -38,9 +38,9 @@
 | `to_seq` | 213 | 20000 | 0 | — | nonemptylistops:27 |
 | `zip` | 5 281 | 20000 | 0 | — | nonemptylistops:28 |
 
-## Unmeasured (1 of 29)
+## Unmeasured (0 of 29)
 
-`flat_map`
+none
 
 ## Rows that bind to no declared op (24)
 
