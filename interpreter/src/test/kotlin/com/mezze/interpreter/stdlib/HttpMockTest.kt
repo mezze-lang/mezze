@@ -23,6 +23,25 @@ class HttpMockTest {
     // BASIC MOCK SETUP
     // =========================================================================
 
+    /** A rule written as a full URL names its scheme and host: it matches that origin's path, and no other origin.
+     *  It was split as a path, so `mock_get { url = "http://h/a" }` matched nothing (2026-12-24). */
+    @Test
+    fun `a full-URL rule matches its origin and path only`() {
+        val result = eval("""
+            use std::effects::http::{ Response, HttpClient, MockHttpClient, mock_get, mock_otherwise, mocks, request }
+            use std::collections::bytes
+
+            let rules = mocks { of = [mock_get { url = "http://h/a", body = "abc" }, mock_otherwise { status = 404, body = "" }] }
+            let size = { url } -> match request { url = url }.send {} is
+              Ok { val } -> bytes::size { b = val.body } * 1000 + val.status
+              Err { ... } -> 0 - 1
+
+            perform MockHttpClient { rules = rules } in
+              size { url = "http://h/a" } * 1000000 + size { url = "http://other/a" } + size { url = "http://h/a?q=1" } * 0
+        """.trimIndent())
+        assertEquals(3200L * 1000000 + 404L, result)
+    }
+
     @Test
     fun `mock returns configured response for exact match`() {
         val result = eval("""

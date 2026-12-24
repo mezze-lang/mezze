@@ -1078,12 +1078,26 @@ let mock_rule_matches: { rule: MockRule, req: Request } -> Bool = { rule, req } 
 # A glob over the URL's PATH (scheme and host removed, query dropped); `*` and
 # `**` alone match every URL. `*` stays within a path segment, `**` spans any
 # number of segments (zero included).
+# A pattern written as a full URL (`http://h/a`) names its scheme and host too: they must equal the request's,
+# and its path is the glob. It was split as a path, so a full-URL `mock_get` never matched anything and every
+# request fell through to the next rule (2026-12-24, found writing bench/cases/httpmock).
 let mock_glob_matches: { pattern: Str, url: Str } -> Bool = { pattern, url } ->
   if pattern == "*" || pattern == "**" then True
+  else if str::contains { s = pattern, substring = "://" } && mock_origin_of { url = pattern } != mock_origin_of { url = url } then False
   else mock_segments_match {
-    ps = str::split { s = pattern, delimiter = "/" },
+    ps = str::split { s = mock_path_of { url = pattern }, delimiter = "/" },
     us = str::split { s = mock_path_of { url = url }, delimiter = "/" },
   }
+
+# `scheme://host[:port]` of a URL, or "" for a bare path.
+let mock_origin_of: { url: Str } -> Str = { url } ->
+  match str::index_of { s = url, sub = "://" } is
+    None -> ""
+    Some { val = scheme_end } -> do
+      let rest = str::substring { s = url, start = scheme_end + 3, end = str::size { s = url } }
+      match str::index_of { s = rest, sub = "/" } is
+        None -> url
+        Some { val = slash } -> str::substring { s = url, start = 0, end = scheme_end + 3 + slash }
 
 let mock_segments_match: { ps: [Str], us: [Str] } -> Bool = { ps, us } ->
   match seq::head { xs = ps } is

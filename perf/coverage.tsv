@@ -4347,3 +4347,34 @@ net	mock_network	40033	1	100000	miscops:21	2026-12-24
 net	udp_port	40500	1	100000	miscops:22 (a bound NativeUdp loopback socket)	2026-12-24
 net	serve	106983726	1	1	= serve_on after bind: netio:2 (accept + handler per connection)	2026-12-24
 filesystem	watch	690000	1	1000	fsstream:5 minus fsstream:6 (MemoryFileWatch: 1000 writes then drain, 7 984 406 vs 7 293 542 ps a file; NOISY, an estimate; past CAP = 1024 events a watch reports one Overflow)	2026-12-24
+http	mock_get	228829	1	100000	httpmock:1 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_post	683937	1	100000	httpmock:2 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_put	707813	1	100000	httpmock:3 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_delete	401509	1	100000	httpmock:4 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_status	648111	1	100000	httpmock:5 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_otherwise	250808	1	100000	httpmock:6 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_rules	18928	1	100000	httpmock:7	2026-12-24
+http	mocks	816273	1	100000	httpmock:8 2 rule sets (a builder; NOISY 2-8x run to run)	2026-12-24
+http	mock_http_rules	19716	1	100000	httpmock:9	2026-12-24
+http	client	26257	1	100000	httpmock:10	2026-12-24
+http	no_base_client	27704	1	100000	httpmock:11	2026-12-24
+http	on_post	112800	1	100000	httpmock:12 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	on_put	979258	1	100000	httpmock:13 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	on_patch	629315	1	100000	httpmock:14 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	on_delete	967813	1	100000	httpmock:15 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	on_head	102442	1	100000	httpmock:16 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	on_options	128327	1	100000	httpmock:17 (a builder; NOISY 2-8x run to run)	2026-12-24
+http	router	18723	1	100000	httpmock:18	2026-12-24
+http	on_ok	16236	1	100000	httpmock:19	2026-12-24
+http	on_err	19422	1	100000	httpmock:20	2026-12-24
+http	response_stream	73315	1	100000	httpmock:21	2026-12-24
+http	incoming_streamed	58050	1	100000	httpmock:22	2026-12-24
+http	helidon_log_level_name	33968	1	100000	httpmock:23	2026-12-24
+http	socket_pair	156821	1	100000	httpmock:24	2026-12-24
+http	catching	185157	1	100000	httpmock:25 or_throw of an Ok, dispatched	2026-12-24
+http	catching_any	182711	1	100000	httpmock:26 never-thrown Str error, dispatched	2026-12-24
+http	fetch_all	22876525	1	20000	httpmock:27 4 urls on MockHttpClient (LoomAsync); 2 of ~35 runs HUNG at 20 000 calls (with fetch_all_ok), not reproduced since	2026-12-24
+http	fetch_all_ok	24147225	1	20000	httpmock:28 4 urls; see fetch_all	2026-12-24
+http	retry	2175750	1	20000	httpmock:29 answered at once (MockHttpClient)	2026-12-24
+http	default_http_config	19727	1	100000	httpmock:30 + default_server_config	2026-12-24
+http	default_server_config	19727	1	100000	httpmock:30 (read with default_http_config)	2026-12-24

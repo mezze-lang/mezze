@@ -4,7 +4,7 @@
 
 # http
 
-`std::effects::http` · 115 operations · 47 with a bench row · 68 with a number
+`std::effects::http` · 115 operations · 47 with a bench row · 99 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -13,18 +13,18 @@
 | `body_bytes` | 33 000 | 20000 | 1 | — | httpops:2 |
 | `body_json` | 103 457 | 20000 | 5 | — | httpops:3 |
 | `body_str` | 40 346 | 20000 | 2 | — | httpops:4 |
-| `catching` | **UNMEASURED** | | | | |
-| `catching_any` | **UNMEASURED** | | | | |
+| `catching` | 185 157 | 100000 | 1 | — | httpmock:25 or_throw of an Ok, dispatched |
+| `catching_any` | 182 711 | 100000 | 1 | — | httpmock:26 never-thrown Str error, dispatched |
 | `chunks` | **UNMEASURED** | | | | |
-| `client` | **UNMEASURED** | | | | |
+| `client` | 26 257 | 100000 | 0 | — | httpmock:10 |
 | `created` | 24 735 | 20000 | 1 | — | httpops:5 |
-| `default_http_config` | **UNMEASURED** | | | | |
-| `default_server_config` | **UNMEASURED** | | | | |
+| `default_http_config` | 19 727 | 100000 | 0 | — | httpmock:30 + default_server_config |
+| `default_server_config` | 19 727 | 100000 | 0 | — | httpmock:30 (read with default_http_config) |
 | `delete_request` | 24 984 | 20000 | 1 | — | httpops:6 |
 | `ensure_ok` | 13 511 | 1000000 | 0 | — | httppure:7 |
 | `events` | **UNMEASURED** | | | | |
-| `fetch_all` | **UNMEASURED** | | | | |
-| `fetch_all_ok` | **UNMEASURED** | | | | |
+| `fetch_all` | 22 876 525 | 20000 | 1 143 | — | httpmock:27 4 urls on MockHttpClient (LoomAsync); 2 of ~35 runs HUNG at 20 000 calls (with fetch_all_ok), not reproduced since |
+| `fetch_all_ok` | 24 147 225 | 20000 | 1 207 | — | httpmock:28 4 urls; see fetch_all |
 | `format_error` | 29 128 | 1000000 | 0 | — | httppure:9 |
 | `from_json_result` | **UNMEASURED** | | | | |
 | `get_content_length` | 29 026 | 20000 | 1 | — | httpops:7 |
@@ -32,9 +32,9 @@
 | `get_header` | 44 027 | 1000000 | 0 | — | httppure:16 |
 | `get_request` | 26 109 | 20000 | 1 | — | httpops:10 |
 | `head_request` | 23 049 | 20000 | 1 | — | httpops:11 |
-| `helidon_log_level_name` | **UNMEASURED** | | | | |
+| `helidon_log_level_name` | 33 968 | 100000 | 0 | — | httpmock:23 |
 | `incoming` | 23 562 | 20000 | 1 | — | httpops:12 |
-| `incoming_streamed` | **UNMEASURED** | | | | |
+| `incoming_streamed` | 58 050 | 100000 | 0 | — | httpmock:22 |
 | `is_client_error` | 25 206 | 20000 | 1 | — | httpops:13 |
 | `is_client_issue` | 4 291 | 1000000 | 0 | — | httppure:8 |
 | `is_redirect` | 24 236 | 20000 | 1 | — | httpops:14 |
@@ -48,29 +48,29 @@
 | `make_request` | 24 395 | 20000 | 1 | — | httpops:17 |
 | `match_path` | 436 882 | 20000 | 21 | — | httpops:1 |
 | `messages` | **UNMEASURED** | | | | |
-| `mock_delete` | **UNMEASURED** | | | | |
-| `mock_get` | **UNMEASURED** | | | | |
-| `mock_http_rules` | **UNMEASURED** | | | | |
+| `mock_delete` | 401 509 | 100000 | 4 | — | httpmock:4 (a builder; NOISY 2-8x run to run) |
+| `mock_get` | 228 829 | 100000 | 2 | — | httpmock:1 (a builder; NOISY 2-8x run to run) |
+| `mock_http_rules` | 19 716 | 100000 | 0 | — | httpmock:9 |
 | `mock_json` | **UNMEASURED** | | | | |
-| `mock_otherwise` | **UNMEASURED** | | | | |
-| `mock_post` | **UNMEASURED** | | | | |
-| `mock_put` | **UNMEASURED** | | | | |
-| `mock_rules` | **UNMEASURED** | | | | |
-| `mock_status` | **UNMEASURED** | | | | |
-| `mocks` | **UNMEASURED** | | | | |
-| `no_base_client` | **UNMEASURED** | | | | |
+| `mock_otherwise` | 250 808 | 100000 | 2 | — | httpmock:6 (a builder; NOISY 2-8x run to run) |
+| `mock_post` | 683 937 | 100000 | 6 | — | httpmock:2 (a builder; NOISY 2-8x run to run) |
+| `mock_put` | 707 813 | 100000 | 7 | — | httpmock:3 (a builder; NOISY 2-8x run to run) |
+| `mock_rules` | 18 928 | 100000 | 0 | — | httpmock:7 |
+| `mock_status` | 648 111 | 100000 | 6 | — | httpmock:5 (a builder; NOISY 2-8x run to run) |
+| `mocks` | 816 273 | 100000 | 8 | — | httpmock:8 2 rule sets (a builder; NOISY 2-8x run to run) |
+| `no_base_client` | 27 704 | 100000 | 0 | — | httpmock:11 |
 | `no_content` | 23 873 | 1000000 | 0 | — | httppure:6 |
 | `not_found` | 23 663 | 20000 | 1 | — | httpops:20 |
-| `on_delete` | **UNMEASURED** | | | | |
-| `on_err` | **UNMEASURED** | | | | |
+| `on_delete` | 967 813 | 100000 | 9 | — | httpmock:15 (a builder; NOISY 2-8x run to run) |
+| `on_err` | 19 422 | 100000 | 0 | — | httpmock:20 |
 | `on_get` | 355 711 | 1000000 | 0 | — | httppure:14 |
-| `on_head` | **UNMEASURED** | | | | |
+| `on_head` | 102 442 | 100000 | 1 | — | httpmock:16 (a builder; NOISY 2-8x run to run) |
 | `on_method` | 355 711 | 1000000 | 0 | — | httppure:14 |
-| `on_ok` | **UNMEASURED** | | | | |
-| `on_options` | **UNMEASURED** | | | | |
-| `on_patch` | **UNMEASURED** | | | | |
-| `on_post` | **UNMEASURED** | | | | |
-| `on_put` | **UNMEASURED** | | | | |
+| `on_ok` | 16 236 | 100000 | 0 | — | httpmock:19 |
+| `on_options` | 128 327 | 100000 | 1 | — | httpmock:17 (a builder; NOISY 2-8x run to run) |
+| `on_patch` | 629 315 | 100000 | 6 | — | httpmock:14 (a builder; NOISY 2-8x run to run) |
+| `on_post` | 112 800 | 100000 | 1 | — | httpmock:12 (a builder; NOISY 2-8x run to run) |
+| `on_put` | 979 258 | 100000 | 9 | — | httpmock:13 (a builder; NOISY 2-8x run to run) |
 | `one_decoded` | **UNMEASURED** | | | | |
 | `options_request` | 23 307 | 20000 | 1 | — | httpops:21 |
 | `or_else` | 524 846 | 1000000 | 0 | — | httppure:17 |
@@ -93,14 +93,14 @@
 | `response_json` | **UNMEASURED** | | | | |
 | `response_ok_text` | 20 328 | 20000 | 1 | — | httpops:34 |
 | `response_status` | 26 255 | 20000 | 1 | — | httpops:35 |
-| `response_stream` | **UNMEASURED** | | | | |
-| `retry` | **UNMEASURED** | | | | |
+| `response_stream` | 73 315 | 100000 | 0 | — | httpmock:21 |
+| `retry` | 2 175 750 | 20000 | 108 | — | httpmock:29 answered at once (MockHttpClient) |
 | `route` | 355 711 | 1000000 | 0 | — | httppure:14 |
-| `router` | **UNMEASURED** | | | | |
+| `router` | 18 723 | 100000 | 0 | — | httpmock:18 |
 | `routes` | 355 711 | 1000000 | 0 | — | httppure:14 |
 | `segments` | 96 896 | 20000 | 4 | — | httpops:7 |
 | `server_error` | 26 921 | 20000 | 1 | — | httpops:37 |
-| `socket_pair` | **UNMEASURED** | | | | |
+| `socket_pair` | 156 821 | 100000 | 1 | — | httpmock:24 |
 | `sse` | **UNMEASURED** | | | | |
 | `sse_event` | 99 658 | 1000000 | 0 | — | httppure:12 |
 | `sse_format` | 99 658 | 1000000 | 0 | — | httppure:12 |
