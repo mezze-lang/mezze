@@ -4,13 +4,13 @@
 
 # workflow
 
-`std::effects::workflow` · 4 operations · 0 with a bench row · 0 with a number
+`std::effects::workflow` · 4 operations · 0 with a bench row · 3 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `retry` | **UNMEASURED** | | | | |
-| `run_local` | **UNMEASURED** | | | | |
-| `steps` | **UNMEASURED** | | | | |
+| `retry` | 67 902 | 1000000 | 0 | — | effectmisc:8 (inside run_local, succeeds first try) |
+| `run_local` | 67 902 | 1000000 | 0 | — | effectmisc:8 (= the retry kernel) |
+| `steps` | 180 949 | 1000000 | 0 | — | effectmisc:9 (4 steps) |
 | `with_timeout` | **UNMEASURED** | | | | |
 
 ## Unmeasured (4 of 4)

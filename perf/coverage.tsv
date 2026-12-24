@@ -4141,3 +4141,20 @@ parallel	flatten	19019	20	1000000	parallelops:46 (four cores; LoomParallel)	2026
 parallel	chunk_map	9210	20	1000000	parallelops:47 (four cores; LoomParallel)	2026-12-24
 parallel	group_by	36675	20	1000000	parallelops:48 (four cores; LoomParallel)	2026-12-24
 parallel	both3	16404426	3	1	parallelops:49 (per join, n = 20 000 joins)	2026-12-24
+exception	throw	72135	1	1000000	effectmisc:1 (half the elements throw (ExceptionToResult))	2026-12-24
+exception	unwrap	29507	1	1000000	effectmisc:2 (an Ok, no throw)	2026-12-24
+early_return	return_if	74668	1	1000000	effectmisc:3 (half taken)	2026-12-24
+early_return	return_some	181391	1	1000000	effectmisc:4 (every call aborts)	2026-12-24
+early_return	return_none	173320	1	1000000	effectmisc:5 (every call aborts)	2026-12-24
+early_return	return	181391	1	1000000	effectmisc:4 (= return_some's abort)	2026-12-24
+condition	signal	27630	1	1000000	effectmisc:6 (UseFallback; FirstErr (aborts) 105 059)	2026-12-24
+workflow	retry	67902	1	1000000	effectmisc:8 (inside run_local, succeeds first try)	2026-12-24
+workflow	run_local	67902	1	1000000	effectmisc:8 (= the retry kernel)	2026-12-24
+workflow	steps	180949	1	1000000	effectmisc:9 (4 steps)	2026-12-24
+db	sql	18813	1	1000000	effectmisc:10 (sql + bind + params size)	2026-12-24
+db	bind	18813	1	1000000	effectmisc:10 (sql + bind + params size)	2026-12-24
+db	value_at	81118	1	1000000	effectmisc:11 (one-row Rows built per element)	2026-12-24
+net	addr_to_str	41411	1	1000000	effectmisc:12 (local + addr_to_str)	2026-12-24
+net	local	41411	1	1000000	effectmisc:12 (= addr_to_str kernel)	2026-12-24
+net	frame	52729	1	1000000	effectmisc:13 (8-byte payload)	2026-12-24
+stdin	read_line	125558	1	1000000	effectmisc:14 (SystemStdin, 5M 8-char lines piped from a file; 1e6 single cold pass 317 608)	2026-12-24

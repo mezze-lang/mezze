@@ -4,14 +4,14 @@
 
 # stdin
 
-`std::effects::stdin` · 8 operations · 0 with a bench row · 0 with a number
+`std::effects::stdin` · 8 operations · 0 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `is_tty` | **UNMEASURED** | | | | |
 | `read_bytes` | **UNMEASURED** | | | | |
 | `read_char` | **UNMEASURED** | | | | |
-| `read_line` | **UNMEASURED** | | | | |
+| `read_line` | 125 558 | 1000000 | 0 | — | effectmisc:14 (SystemStdin, 5M 8-char lines piped from a file; 1e6 single cold pass 317 608) |
 | `read_password` | **UNMEASURED** | | | | |
 | `set_raw_mode` | **UNMEASURED** | | | | |
 | `term_size` | **UNMEASURED** | | | | |

@@ -1,0 +1,12 @@
+[package]
+name = "effectmisc"
+version = "0.1.0"
+
+[[app]]
+name = "effectmisc"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]

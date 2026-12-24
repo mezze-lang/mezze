@@ -4,12 +4,12 @@
 
 # exception
 
-`std::effects::exception` · 2 operations · 0 with a bench row · 0 with a number
+`std::effects::exception` · 2 operations · 0 with a bench row · 2 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `throw` | **UNMEASURED** | | | | |
-| `unwrap` | **UNMEASURED** | | | | |
+| `throw` | 72 135 | 1000000 | 0 | — | effectmisc:1 (half the elements throw (ExceptionToResult)) |
+| `unwrap` | 29 507 | 1000000 | 0 | — | effectmisc:2 (an Ok, no throw) |
 
 ## Unmeasured (2 of 2)
 

@@ -1,0 +1,119 @@
+## THE SMALL EFFECT MODULES THAT HAD NO NUMBER (2026-12-24): exception, early_return, condition, workflow, the pure
+## db / net helpers, and stdin over a real piped file. One operation per element of 0..n; ps per element.
+## Args: <k> <n>. Every kernel's checksum is a closed form.
+##   1 exception throw, half the elements (ExceptionToResult)   2 exception unwrap of an Ok (no throw)
+##   3 return_if, half taken (EarlyReturn)                       4 return_some of a Some
+##   5 return_none of a None (returns the default)               6 condition signal (UseFallback)
+##   7 condition signal (FirstErr: aborts)                       8 workflow retry inside run_local (first try)
+##   9 workflow steps, 4 steps                                   10 db sql + bind + params size
+##   11 db value_at on a one-row Rows                            12 net addr_to_str
+##   13 net frame (4-byte length prefix)                         14 stdin read_line, n lines piped from a file
+use std::effects::exception::{ ExceptionToResult, throw, unwrap }
+use std::effects::early_return::{ EarlyReturn, return_if, return_some, return_none }
+use std::effects::condition::{ UseFallback, FirstErr, signal }
+use std::effects::workflow::{ run_local, retry, steps }
+use std::effects::db::{ DbValue, sql, bind, value_at }
+use std::effects::net::{ local, addr_to_str, frame }
+use std::effects::stdin::{ SystemStdin, read_line }
+use std::collections::bytes
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::int
+use std::str
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let k_throw = { n } -> walk { n = n, one = { x } -> match perform ExceptionToResult in Ok { val = if x % 2 == 0 then throw { error = x } else x } is
+  Ok { val } -> val
+  Err { error } -> 1 }
+
+let k_unwrap = { n } -> walk { n = n, one = { x } -> match perform ExceptionToResult in Ok { val = unwrap { result = Ok { val = x } } } is
+  Ok { val } -> val
+  Err { error } -> 0 }
+
+let k_return_if = { n } -> walk { n = n, one = { x } -> perform EarlyReturn in do
+  return_if { condition = x % 2 == 0, val = 1 }
+  x }
+
+let k_return_some = { n } -> walk { n = n, one = { x } -> perform EarlyReturn in do
+  return_some { option = Some { val = x } }
+  0 }
+
+let k_return_none = { n } -> walk { n = n, one = { x } -> perform EarlyReturn in return_none { option = None, default = x } }
+
+let k_signal_fallback = { n } -> walk { n = n, one = { x } -> perform UseFallback in signal { ctx = x, fallback = x + 1 } }
+
+let k_signal_abort = { n } -> walk { n = n, one = { x } -> match perform FirstErr in Ok { val = signal { ctx = x, fallback = 0 } } is
+  Ok { val } -> val
+  Err { error } -> error }
+
+let k_retry = { n } -> walk { n = n, one = { x } -> run_local { workflow = {} -> retry { name = "s", max_attempts = 3, f = {} -> x } } }
+
+let k_steps = { n } -> walk { n = n, one = { x } -> seq::size { xs = run_local { workflow = {} -> steps { work = [
+  { name = "a", f = {} -> x }, { name = "b", f = {} -> x }, { name = "c", f = {} -> x }, { name = "d", f = {} -> x },
+] } } } }
+
+let k_sql = { n } -> walk { n = n, one = { x } -> seq::size { xs = (bind { q = sql { text = "select ?" }, v = DbInt { val = x } }).params } }
+
+let k_value_at = { n } -> walk { n = n, one = { x } -> match value_at { rows = { cols = ["a"], rows = [[DbInt { val = x }]] }, row = 0, col = 0 } is
+  Some { val } -> match val is
+    DbInt { val } -> val
+    _ -> 0
+  None -> 0 }
+
+let k_addr = { n } -> walk { n = n, one = { x } -> str::size { s = addr_to_str { addr = local { port = x % 65536 } } } }
+
+let k_frame = { n } -> walk { n = n, one = { x } -> bytes::size { b = frame { data = bytes::from_str { s = "abcdefgh" } } } }
+
+let k_stdin = { n } -> perform SystemStdin in do
+  let go = { i, acc } -> if i >= n then acc else match read_line {} is
+    Some { val } -> go { i = i + 1, acc = acc + str::size { s = val } }
+    None -> acc
+  go { i = 0, acc = 0 }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000000 }
+  if k == 1 then run { name = "1 throw (half)      ", n = n, f = {} -> k_throw { n = n } }
+  else if k == 2 then run { name = "2 unwrap Ok         ", n = n, f = {} -> k_unwrap { n = n } }
+  else if k == 3 then run { name = "3 return_if (half)  ", n = n, f = {} -> k_return_if { n = n } }
+  else if k == 4 then run { name = "4 return_some       ", n = n, f = {} -> k_return_some { n = n } }
+  else if k == 5 then run { name = "5 return_none       ", n = n, f = {} -> k_return_none { n = n } }
+  else if k == 6 then run { name = "6 signal UseFallback", n = n, f = {} -> k_signal_fallback { n = n } }
+  else if k == 7 then run { name = "7 signal FirstErr   ", n = n, f = {} -> k_signal_abort { n = n } }
+  else if k == 8 then run { name = "8 workflow retry    ", n = n, f = {} -> k_retry { n = n } }
+  else if k == 9 then run { name = "9 workflow steps x4 ", n = n, f = {} -> k_steps { n = n } }
+  else if k == 10 then run { name = "10 db sql+bind      ", n = n, f = {} -> k_sql { n = n } }
+  else if k == 11 then run { name = "11 db value_at      ", n = n, f = {} -> k_value_at { n = n } }
+  else if k == 12 then run { name = "12 net addr_to_str  ", n = n, f = {} -> k_addr { n = n } }
+  else if k == 13 then run { name = "13 net frame        ", n = n, f = {} -> k_frame { n = n } }
+  else do
+    let r = time_it { f = {} -> k_stdin { n = n } }
+    report { name = "14 stdin read_line  ", n = n, r = r }

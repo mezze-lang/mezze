@@ -4,11 +4,11 @@
 
 # condition
 
-`std::effects::condition` · 1 operations · 0 with a bench row · 0 with a number
+`std::effects::condition` · 1 operations · 0 with a bench row · 1 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `signal` | **UNMEASURED** | | | | |
+| `signal` | 27 630 | 1000000 | 0 | — | effectmisc:6 (UseFallback; FirstErr (aborts) 105 059) |
 
 ## Unmeasured (1 of 1)
 

@@ -4,19 +4,19 @@
 
 # net
 
-`std::effects::net` · 15 operations · 0 with a bench row · 0 with a number
+`std::effects::net` · 15 operations · 0 with a bench row · 3 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `addr_to_str` | **UNMEASURED** | | | | |
+| `addr_to_str` | 41 411 | 1000000 | 0 | — | effectmisc:12 (local + addr_to_str) |
 | `chunks` | **UNMEASURED** | | | | |
 | `default_tcp_config` | **UNMEASURED** | | | | |
 | `delimited` | **UNMEASURED** | | | | |
-| `frame` | **UNMEASURED** | | | | |
+| `frame` | 52 729 | 1000000 | 0 | — | effectmisc:13 (8-byte payload) |
 | `frames` | **UNMEASURED** | | | | |
 | `lines` | **UNMEASURED** | | | | |
 | `listener_port` | **UNMEASURED** | | | | |
-| `local` | **UNMEASURED** | | | | |
+| `local` | 41 411 | 1000000 | 0 | — | effectmisc:12 (= addr_to_str kernel) |
 | `mock_network` | **UNMEASURED** | | | | |
 | `send_str` | **UNMEASURED** | | | | |
 | `serve` | **UNMEASURED** | | | | |
