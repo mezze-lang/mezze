@@ -89,12 +89,10 @@ let map_at = { xs, f, leaf } ->
     seq::concat { xs = both.l, ys = both.r }
 
 ## Run f on each element in parallel, discarding results.
+# Per chunk, a sequential for_each: it was a `map` to zeros, which built and concatenated a throwaway Seq —
+# 16.4 ns/elem on four cores against 0.66 for `seq::for_each` (parallelops k42, 2026-12-24).
 pub let for_each: { xs: ['a], f: { x: 'a } -> {} <...> } -> {} <Parallel, ...> = { xs, f } ->
-  do
-    map { xs = xs, f = { x } -> do
-      f { x = x }
-      0 }
-    {}
+  chunk_fold { xs = xs, zero = {}, f = { xs } -> seq::for_each { xs = xs, f = f }, combine = { l, r } -> {} }
 
 pub let filter: { xs: ['a], f: { x: 'a } -> Bool <...> } -> ['a] <Parallel, ...> = { xs, f } ->
   filter_at { xs = xs, f = f, leaf = leaf_size { n = seq::size { xs = xs } } }
@@ -252,6 +250,8 @@ pub let count: { xs: ['a], f: { x: 'a } -> Bool <...> } -> Int <Parallel, ...> =
     combine = { l, r } -> l + r,
   }
 
+# Tried (2026-12-24) and not kept: a sequential flatten per chunk, then a concat per join — 28.0 ns/elem
+# against this fold's 19.0 (parallelops k46, n = 1e6 as 250 000 4-element seqs).
 pub let flatten: { xs: [['a]] } -> ['a] <Parallel> = { xs } ->
   fold {
     xs = xs,

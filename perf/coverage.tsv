@@ -4131,3 +4131,13 @@ async	try_par_for_each	610929	1000	2000	asyncops:23 (LoomAsync: a virtual thread
 async	try_par_map	622622	1000	2000	asyncops:24 (LoomAsync: a virtual thread per task)	2026-12-24
 async	go	498278	1000	2000	asyncops:4 (LoomAsync: a virtual thread per task)	2026-12-24
 async	par_map	586197	1000	2000	asyncops:13 (LoomAsync: a virtual thread per task)	2026-12-24
+parallel	all	366	20	1000000	parallelops:40 (four cores; LoomParallel)	2026-12-24
+parallel	find	459	20	1000000	parallelops:41 (four cores; LoomParallel)	2026-12-24
+parallel	for_each	529	20	1000000	parallelops:42 (four cores; LoomParallel)	2026-12-24
+parallel	partition	28961	20	1000000	parallelops:43 (four cores; LoomParallel)	2026-12-24
+parallel	product	430	20	1000000	parallelops:44 (four cores; LoomParallel)	2026-12-24
+parallel	flat_map	36188	20	1000000	parallelops:45 (four cores; LoomParallel)	2026-12-24
+parallel	flatten	19019	20	1000000	parallelops:46 (four cores; LoomParallel)	2026-12-24
+parallel	chunk_map	9210	20	1000000	parallelops:47 (four cores; LoomParallel)	2026-12-24
+parallel	group_by	36675	20	1000000	parallelops:48 (four cores; LoomParallel)	2026-12-24
+parallel	both3	16404426	3	1	parallelops:49 (per join, n = 20 000 joins)	2026-12-24

@@ -4,33 +4,33 @@
 
 # parallel
 
-`std::effects::parallel` · 19 operations · 9 with a bench row · 9 with a number
+`std::effects::parallel` · 19 operations · 19 with a bench row · 19 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
+| `all` | 366 | 1000000 | 0 | — | parallelops:40 (four cores; LoomParallel) |
 | `any` | 527 | 1000000 | 0 | — | parallelops:11 (= row parallel_any) |
 | `both` | 11 608 511 |  |  | — | parallelops:16 (= row parallel_join) |
-| `both3` | **UNMEASURED** | | | | |
+| `both3` | 16 404 426 |  |  | — | parallelops:49 (per join, n = 20 000 joins) |
 | `chunk_fold` | 703 | 1000000 | 0 | — | parallelops:15 (= row parallel_chunk_fold) |
-| `chunk_map` | **UNMEASURED** | | | | |
+| `chunk_map` | 9 210 | 1000000 | 0 | — | parallelops:47 (four cores; LoomParallel) |
 | `count` | 1 411 | 1000000 | 0 | — | parallelops:9 (= row parallel_count) |
 | `filter` | 10 737 | 1000000 | 0 | — | parallelops:5 (= row parallel_filter) |
-| `find` | **UNMEASURED** | | | | |
-| `flat_map` | **UNMEASURED** | | | | |
-| `flatten` | **UNMEASURED** | | | | |
+| `find` | 459 | 1000000 | 0 | — | parallelops:41 (four cores; LoomParallel) |
+| `flat_map` | 36 188 | 1000000 | 0 | — | parallelops:45 (four cores; LoomParallel) |
+| `flatten` | 19 019 | 1000000 | 0 | — | parallelops:46 (four cores; LoomParallel) |
 | `fold` | 883 | 1000000 | 0 | — | parallelops:7 (= row parallel_fold) |
-| `for_each` | **UNMEASURED** | | | | |
-| `group_by` | **UNMEASURED** | | | | |
+| `for_each` | 529 | 1000000 | 0 | — | parallelops:42 (four cores; LoomParallel) |
+| `group_by` | 36 675 | 1000000 | 0 | — | parallelops:48 (four cores; LoomParallel) |
 | `map` | 16 962 | 1000000 | 0 | — | parallelops:3 (= row parallel_map_sum) |
-| `partition` | **UNMEASURED** | | | | |
-| `product` | **UNMEASURED** | | | | |
+| `partition` | 28 961 | 1000000 | 0 | — | parallelops:43 (four cores; LoomParallel) |
+| `product` | 430 | 1000000 | 0 | — | parallelops:44 (four cores; LoomParallel) |
 | `reduce` | 7 209 | 1000000 | 0 | — | parallelops:13 (= row parallel_reduce) |
 | `sum` | 121 | 1000000 | 0 | — | parallelops:1 (= row parallel_sum) |
 
-## Unmeasured (10 of 19)
+## Unmeasured (0 of 19)
 
-`all`, `both3`, `chunk_map`, `find`, `flat_map`, `flatten`, `for_each`, `group_by`, `partition`, `product`
+none
 
 ## Rows that bind to no declared op (14)
 
