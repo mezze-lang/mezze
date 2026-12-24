@@ -177,4 +177,27 @@ class FusedCursorTest {
             assertTrue("FusedLoop(Cursor)" in emitted, "$m n=$n staged chain did not fuse through the cursor: $emitted")
         }
     }
+
+    // NonEmptyList's predicate sinks (`any`, `all`) take the cursor too, across chunk boundaries.
+    @Test
+    fun `nonemptylist any and all`() {
+        for (n in listOf(1, 15, 16, 17, 100, 513, 1500)) {
+            emitted.clear()
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::nonemptylist
+                let main = {} -> do
+                  match nonemptylist::from_seq { xs = seq::range { start = 0, end = $n } } is
+                    Some { val } ->
+                      (if nonemptylist::any { xs = val, p = { x } -> x == ${n - 1} } then 1 else 0) +
+                      (if nonemptylist::any { xs = val, p = { x } -> x < 0 } then 2 else 0) +
+                      (if nonemptylist::all { xs = val, p = { x } -> x >= 0 } then 4 else 0) +
+                      (if nonemptylist::all { xs = val, p = { x } -> x < ${n - 1} } then 8 else 0)
+                    None -> 0 - 1
+                main {}
+            """.trimIndent() + "\n")
+            assertEquals(1L + 4L, got, "nonemptylist n=$n")
+            assertTrue(emitted.any { it.endsWith("(Cursor)") }, "nonemptylist n=$n did not fuse through the cursor: $emitted")
+        }
+    }
 }

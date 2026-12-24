@@ -2103,7 +2103,8 @@ object ChainCanonicalizer {
      */
     private fun cursorSource(source: SourceIR, owner: CollectionKind?, stages: List<StageIR>): SourceIR? =
         if (source is SourceIR.Opaque && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
-            (owner == CollectionKind.SET || owner == CollectionKind.SORTED_SET || owner == CollectionKind.DEQUE))
+            (owner == CollectionKind.SET || owner == CollectionKind.SORTED_SET || owner == CollectionKind.DEQUE ||
+                owner == CollectionKind.NONEMPTYLIST))
             SourceIR.RawCursor(source.expr)
         else null
 

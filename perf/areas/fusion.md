@@ -543,5 +543,5 @@ staged chains that loop without the copy. Slower everywhere — bare deque any 1
 one Java loop inside an operation, with the cursor's branches added, and the SIMD path needs an array.
 
 STILL OPEN: a branch-free (vector) filter over the cursor's long chunks would close the set case; map /
-sorted_map (two-argument predicates), nonemptylist (no CollectionKind) and iter do not use the cursor; `span`
+sorted_map (two-argument predicates) and iter do not use the cursor (nonemptylist any/all do since 2026-12-24: 4.3 -> 1.3); `span`
 is unfused everywhere.

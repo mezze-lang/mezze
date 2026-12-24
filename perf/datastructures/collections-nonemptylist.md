@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 3 959 | 20000 | 0 | — | nonemptylistops:1 |
-| `any` | 3 972 | 20000 | 0 | — | nonemptylistops:2 |
+| `all` | 1 258 | 20000 | 0 | — | nonemptylistops (chunked cursor) |
+| `any` | 1 307 | 20000 | 0 | — | nonemptylistops (chunked cursor) |
 | `append` | 397 | 20000 | 0 | — | nonemptylistops:3 |
 | `append_list` | 18 091 |  |  | 27.0x | nonemptylistops (reps 20; single pass; was TIMEOUT, quadratic walk fixed de63dfac2) |
 | `cons` | 216 | 20000 | 0 | — | nonemptylistops:5 |

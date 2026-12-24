@@ -86,6 +86,13 @@ enum class CollectionKind {
     SORTED_MAP,
     BYTES,
 
+    /**
+     * A NonEmptyList — known to the chain layer for its PREDICATE SINKS only (`any`, `all`), which it walks
+     * through the chunked cursor (SourceIR.RawCursor, 2026-12-23). Its other ops are deliberately not chain
+     * ops: a nonemptylist promoted like a set measured 22x worse (ChainCanonicalizer.promoteOpaqueSource).
+     */
+    NONEMPTYLIST,
+
     /** Not a collection: an Int, a Str, an Option, a record, a function. */
     OTHER,
     ;
@@ -100,7 +107,8 @@ enum class CollectionKind {
      */
     val isElementCollection: Boolean
         get() = this == SEQ || this == ITER || this == LIST ||
-            this == SET || this == SORTED_SET || this == DEQUE
+            this == SET || this == SORTED_SET || this == DEQUE ||
+            this == NONEMPTYLIST   // only its `any` / `all` carry this kind (NativeHofNames)
 }
 
 /**

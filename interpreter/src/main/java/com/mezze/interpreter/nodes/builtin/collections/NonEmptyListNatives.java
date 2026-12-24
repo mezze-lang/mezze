@@ -23,8 +23,35 @@ public final class NonEmptyListNatives {
     /**
      * Wrapper class for NonEmptyList - guarantees non-empty
      */
-    public static final class MezzeNonEmptyList {
+    public static final class MezzeNonEmptyList implements Iterable<Object> {
         private final Object[] elements;
+
+        /** In order, and a chunk at a time (one arraycopy) for the fused loop's chunked cursor (2026-12-23). */
+        @Override
+        public java.util.Iterator<Object> iterator() {
+            return new NelIter(elements);
+        }
+
+        private static final class NelIter implements java.util.Iterator<Object>, com.mezze.datastructures.util.ChunkFill {
+            private final Object[] elements;
+            private int index;
+
+            NelIter(Object[] elements) { this.elements = elements; }
+
+            @Override public boolean hasNext() { return index < elements.length; }
+
+            @Override public Object next() {
+                if (index >= elements.length) throw new java.util.NoSuchElementException();
+                return elements[index++];
+            }
+
+            @Override public int fill(Object[] buf) {
+                int k = Math.min(buf.length, elements.length - index);
+                System.arraycopy(elements, index, buf, 0, k);
+                index += k;
+                return k;
+            }
+        }
 
         private MezzeNonEmptyList(Object[] elements) {
             if (elements.length == 0) {

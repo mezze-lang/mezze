@@ -250,6 +250,9 @@ object NativeHofNames {
                 out[native(prefix, opName)] = kind to op
             }
         }
+        // NonEmptyList: its predicate sinks only (CollectionKind.NONEMPTYLIST says why).
+        out[native("nel", OP_ANY)] = CollectionKind.NONEMPTYLIST to NativeOp.ANY
+        out[native("nel", OP_ALL)] = CollectionKind.NONEMPTYLIST to NativeOp.ALL
         out
     }
 
