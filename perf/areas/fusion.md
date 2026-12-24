@@ -542,11 +542,16 @@ staged chains that loop without the copy. Slower everywhere — bare deque any 1
 1.29 -> 1.8-2.9, set 2.7 -> 3.1-3.3 — and the set's staged walk only 7.0 -> 6.7: the pipeline's scalar loop is
 one Java loop inside an operation, with the cursor's branches added, and the SIMD path needs an array.
 
-CLOSED (2026-12-24): the set case — one inline filter under an inline any/all/none/find is now tested branch-free
-with the predicate (`filter & p`, DirectAnd's boolean case made `&`): k1 6 807 -> 4 083, at the control. STILL OPEN:
-map chains with a FILTER stage fuse too since 2026-12-24 (filter+any 50.3 -> 8.0, early exit 33.9 -> 0.19); entry-changing map stages (map_values) still run the native (map `find` fuses: 12.4 -> 3.8) (map any/all/none fuse through a PAIR cursor:
-11.5 -> 3.9 ns/elem; nonemptylist any/all through the plain one: 4.3 -> 1.3); `seq::span` fuses since 2026-12-24 (a take_while + drop rewrite: 14.0 -> 6.3); list::span is a one-walk
-native (24.1 -> 17.3; the rewrite gave a list nothing), deque::span stays native (no Deque-building sink).
+WHERE THE CURSOR STANDS (2026-12-24, all pushed; ns/elem, n = 20 000 unless noted):
+- set / sorted_set / deque / nonemptylist any-all-none-find: 1.2-2.9 (were 4-9); map any/all/none/find through a
+  PAIR cursor: 3.7-4.0 (were 11.5-12.4); map with filter stages: 8.0 full walk, 0.19 early exit (were 50.3 / 33.9).
+- staged chains over set / sorted_set / deque take the cursor instead of the `to_seq` copy: early exits 0.14-0.16
+  (were 3.3-5.1); one inline filter under an inline sink is tested branch-free with the predicate, which closed
+  the set's hash-order mispredicts (k1 6 807 -> 4 083, at its 3 846 control).
+- `seq::span` = fused take_while + drop (14.0 -> 6.3); list::span a one-walk native (24.1 -> 17.3; the rewrite
+  gave a list nothing); deque::span native (no Deque-building sink).
+NOT DONE, deliberately: map chains with an entry-changing stage (`map_values` before a sink) would need a new
+stage kind ("map the value, keep the key") through every IR pass, for a rare shape.
 NOT TO DO: sorted_map has no any / all / none to fuse. ITER must not take the cursor: the cursor reads up to a
 chunk AHEAD, which is invisible for a collection in memory but not for an iterator whose elements are computed —
 an element that errors (or never ends) beyond the point where `any` stops would be computed anyway. A one-element
