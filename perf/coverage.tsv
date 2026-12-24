@@ -4184,3 +4184,6 @@ net	with_conn	106983726	5	2000	= netio:2's connect + round trip	2026-12-24
 net	serve_on	106983726	5	2000	netio:2 (accept + handler per connection)	2026-12-24
 net	listener_port	106983726	5	2000	netio setup; = netio:2	2026-12-24
 net	default_tcp_config	106983726	5	2000	netio setup; = netio:2	2026-12-24
+net	lines	102923	10	100000	netio:3 (one-pass split; was 1 757 354)	2026-12-24
+net	frames	45576	10	100000	netio:4 (one-pass split; was 1 711 768)	2026-12-24
+net	delimited	102923	10	100000	= netio:3 (lines is delimited + UTF-8)	2026-12-24

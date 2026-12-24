@@ -245,6 +245,61 @@ public final class BytesNatives {
         return MezzeVariant.none();
     }
 
+    private static final String[] FIELD_FRAMES_REST = {"frames", "rest"};
+
+    /**
+     * Every complete frame of `b` between occurrences of `pattern` (excluded), and what follows the last one —
+     * ONE pass (2026-12-24, for net's `delimited` / `lines`). Splitting by repeated `drop` copied the rest of
+     * the buffer at every frame, quadratic in frames per chunk: a 9-byte line cost 1.76 us over loopback
+     * against 28 ns per 16 bytes for the raw read (netio k3 vs k5).
+     */
+    @TruffleBoundary
+    public static MezzeRecord splitAll(MezzeBytes bytes, MezzeBytes pattern) {
+        byte[] d = bytes.getData();
+        int len = bytes.length();
+        int pl = pattern.length();
+        java.util.ArrayList<Object> frames = new java.util.ArrayList<>();
+        int from = 0;
+        if (pl > 0) {
+            byte[] p = pattern.getData();
+            byte first = p[0];
+            int limit = len - pl;
+            int i = 0;
+            scan:
+            while (i <= limit) {
+                if (d[i] != first) { i++; continue; }
+                for (int j = 1; j < pl; j++) if (d[i + j] != p[j]) { i++; continue scan; }
+                frames.add(new MezzeBytes(java.util.Arrays.copyOfRange(d, from, i)));
+                from = i + pl;
+                i = from;
+            }
+        }
+        MezzeBytes rest = from == 0 ? bytes : new MezzeBytes(java.util.Arrays.copyOfRange(d, from, len));
+        return MezzeRecord.fromFields(FIELD_FRAMES_REST, new Object[]{MezzeSeq.fromArray(frames.toArray()), rest});
+    }
+
+    /**
+     * Every complete length-prefixed frame of `b` (4 big-endian length bytes, then that many bytes; net's
+     * `frame` / `frames`) and what follows the last one, in one pass — `frames` split by repeated `drop`,
+     * copying the rest of the buffer per frame (1.7 us an 8-byte frame over loopback, netio k4).
+     */
+    @TruffleBoundary
+    public static MezzeRecord splitPrefixed(MezzeBytes bytes) {
+        byte[] d = bytes.getData();
+        int len = bytes.length();
+        java.util.ArrayList<Object> frames = new java.util.ArrayList<>();
+        int from = 0;
+        while (len - from >= 4) {
+            long n = ((d[from] & 0xFFL) << 24) | ((d[from + 1] & 0xFFL) << 16) | ((d[from + 2] & 0xFFL) << 8) | (d[from + 3] & 0xFFL);
+            if (len - from - 4 < n) break;
+            int start = from + 4;
+            frames.add(new MezzeBytes(java.util.Arrays.copyOfRange(d, start, start + (int) n)));
+            from = start + (int) n;
+        }
+        MezzeBytes rest = from == 0 ? bytes : new MezzeBytes(java.util.Arrays.copyOfRange(d, from, len));
+        return MezzeRecord.fromFields(FIELD_FRAMES_REST, new Object[]{MezzeSeq.fromArray(frames.toArray()), rest});
+    }
+
     private static int indexOfPattern(MezzeBytes bytes, MezzeBytes pattern) {
         if (pattern.length() == 0) return 0;
         if (pattern.length() > bytes.length()) return -1;

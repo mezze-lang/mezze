@@ -1,6 +1,7 @@
 # Raw TCP and UDP: bytes in, bytes out. Framing and protocols are functions over
 # the ops, so the same code runs on real sockets or on an in-memory `Network`.
 use std::collections::bytes
+use std::collections::seq
 use std::int
 use std::option
 use std::result
@@ -166,18 +167,17 @@ pub let chunks
     Ok { val = Some { val = x } } -> chunks { conn = conn, max_bytes = max_bytes, init = f { acc = init, x = x }, f = f }
     Err { error } -> Err { error = error }
 
+# Every complete frame of `b` and the rest, in one pass (a `drop` per frame copied the rest each time).
+let split_all: { b: Bytes, pattern: Bytes } -> { frames: [Bytes], rest: Bytes } = { b, pattern } ->
+  __native_bytes_split_all { b = b, pattern = pattern }
+
 # Folds every complete frame in `buf`; what follows the last delimiter stays buffered.
 let split_delimited
   : { buf: Bytes, delim: Bytes, acc: 'acc, f: { acc: 'acc, x: Bytes } -> 'acc <...> }
   -> { buf: Bytes, acc: 'acc } <...>
-  = { buf, delim, acc, f } -> match bytes::index_of { b = buf, pattern = delim } is
-    None -> { buf = buf, acc = acc }
-    Some { val = i } -> split_delimited {
-      buf = bytes::drop { b = buf, n = i + bytes::size { b = delim } },
-      delim = delim,
-      acc = f { acc = acc, x = bytes::take { b = buf, n = i } },
-      f = f,
-    }
+  = { buf, delim, acc, f } -> do
+    let s = split_all { b = buf, pattern = delim }
+    { buf = s.rest, acc = seq::fold { xs = s.frames, init = acc, f = { acc, x } -> f { acc = acc, x = x } } }
 
 ## Fold `f` over the frames between occurrences of `delim` (excluded), across chunk boundaries.
 ## An unterminated last frame is delivered too, unless empty.
@@ -236,23 +236,17 @@ pub let frame: { data: Bytes } -> Bytes = { data } -> do
     b2 = data,
   }
 
-let byte_at: { b: Bytes, i: Int } -> Int = { b, i } -> option::get_or { opt = bytes::get { b = b, i = i }, def = 0 }
 
 # Folds every complete length-prefixed frame in `buf`; a partial one stays buffered.
+# Every complete length-prefixed frame of `b` and the rest, in one pass (a `drop` per frame copied the rest).
+let split_frames: { b: Bytes } -> { frames: [Bytes], rest: Bytes } = { b } -> __native_bytes_split_prefixed { b = b }
+
 let split_prefixed
   : { buf: Bytes, acc: 'acc, f: { acc: 'acc, x: Bytes } -> 'acc <...> }
   -> { buf: Bytes, acc: 'acc } <...>
-  = { buf, acc, f } ->
-    if bytes::size { b = buf } < 4 then { buf = buf, acc = acc }
-    else do
-      let n = byte_at { b = buf, i = 0 } * 16777216 + byte_at { b = buf, i = 1 } * 65536 +
-        byte_at { b = buf, i = 2 } * 256 + byte_at { b = buf, i = 3 }
-      if bytes::size { b = buf } < n + 4 then { buf = buf, acc = acc }
-      else split_prefixed {
-        buf = bytes::drop { b = buf, n = n + 4 },
-        acc = f { acc = acc, x = bytes::slice { b = buf, start = 4, end = n + 4 } },
-        f = f,
-      }
+  = { buf, acc, f } -> do
+    let s = split_frames { b = buf }
+    { buf = s.rest, acc = seq::fold { xs = s.frames, init = acc, f = { acc, x } -> f { acc = acc, x = x } } }
 
 ## Fold `f` over length-prefixed frames (see `frame`) until the peer closes its side.
 ## A frame the peer cut off makes the result `Err NetIo`.

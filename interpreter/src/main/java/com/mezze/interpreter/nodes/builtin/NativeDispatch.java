@@ -2401,6 +2401,10 @@ public final class NativeDispatch extends MezzeNode {
             BytesNatives.concatAll(getArray(r, "bs")));
         reg("__native_bytes_contains", (r, c) ->
             BytesNatives.contains(getBytes(r, "b"), getBytes(r, "pattern")));
+        reg("__native_bytes_split_prefixed", (r, c) ->
+            BytesNatives.splitPrefixed(getBytes(r, "b")));
+        reg("__native_bytes_split_all", (r, c) ->
+            BytesNatives.splitAll(getBytes(r, "b"), getBytes(r, "pattern")));
         reg("__native_bytes_index_of", (r, c) ->
             BytesNatives.indexOf(getBytes(r, "b"), getBytes(r, "pattern")));
         reg("__native_bytes_starts_with", (r, c) ->
