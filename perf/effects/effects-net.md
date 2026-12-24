@@ -4,7 +4,7 @@
 
 # net
 
-`std::effects::net` · 15 operations · 0 with a bench row · 12 with a number
+`std::effects::net` · 15 operations · 0 with a bench row · 15 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -17,11 +17,11 @@
 | `lines` | 102 923 | 100000 | 1 | — | netio:3 (one-pass split; was 1 757 354) |
 | `listener_port` | 106 983 726 | 2000 | 53 491 | — | netio setup; = netio:2 |
 | `local` | 41 411 | 1000000 | 0 | — | effectmisc:12 (= addr_to_str kernel) |
-| `mock_network` | **UNMEASURED** | | | | |
+| `mock_network` | 40 033 | 100000 | 0 | — | miscops:21 |
 | `send_str` | 6 480 291 | 2000 | 3 240 | — | netio:6 (per 16-byte send) |
-| `serve` | **UNMEASURED** | | | | |
+| `serve` | 106 983 726 |  |  | — | = serve_on after bind: netio:2 (accept + handler per connection) |
 | `serve_on` | 106 983 726 | 2000 | 53 491 | — | netio:2 (accept + handler per connection) |
-| `udp_port` | **UNMEASURED** | | | | |
+| `udp_port` | 40 500 | 100000 | 0 | — | miscops:22 (a bound NativeUdp loopback socket) |
 | `with_conn` | 106 983 726 | 2000 | 53 491 | — | = netio:2's connect + round trip |
 
 ## Unmeasured (15 of 15)

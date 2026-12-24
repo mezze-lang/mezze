@@ -8,6 +8,7 @@
 ##   13 str to_str                           14 sample frequency of 3           15 sample list_of
 ##   16 sample resize 3 + choose             17 log default_formatter           18 log color_formatter
 ##   19 log jul_level_name                   20 reader with_reader + ask
+##   21 net mock_network                     22 net udp_port of a bound loopback socket (NativeUdp)
 use std::collections::seq
 use std::collections::list
 use std::collections::deque
@@ -30,6 +31,7 @@ use std::effects::time::{ SystemTime, monotonic }
 use std::datetime::{ duration_to_nanos, sub_duration }
 use std::effects::args::{ SystemArgs, argv }
 use std::int
+use std::effects::net::{ Udp, NativeUdp, mock_network, udp_port, local }
 
 let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
   Some { val } -> match int::from_str { s = val } is
@@ -61,7 +63,7 @@ let nat_of = { x } -> match nat::from_int { n = x } is
   None -> 0n
 
 ## The timed thunk for kernel k, its input built first.
-let kernel: { k: Int, n: Int } -> ({} -> Int) = { k, n } -> do
+let kernel = { k, n } -> do
   let xs = seq::range { start = 0, end = n }
   if k == 1 then do
     let d = deque::from_seq { xs = xs }
@@ -103,7 +105,15 @@ let kernel: { k: Int, n: Int } -> ({} -> Int) = { k, n } -> do
   else if k == 17 then {} -> walk { n = n, one = { x } -> str::size { s = default_formatter { level = Info, msg = "m" } } + x }
   else if k == 18 then {} -> walk { n = n, one = { x } -> str::size { s = color_formatter { level = Warn, msg = "m" } } + x }
   else if k == 19 then {} -> walk { n = n, one = { x } -> str::size { s = jul_level_name { level = Debug } } + x }
-  else {} -> walk { n = n, one = { x } -> with_reader { val = x, body = {} -> ask {} } }
+  else if k == 20 then {} -> walk { n = n, one = { x } -> with_reader { val = x, body = {} -> ask {} } }
+  else if k == 21 then {} -> walk { n = n, one = { x } -> do
+    let net = mock_network {}
+    x }
+  else do
+    let sock = perform NativeUdp in Udp.bind { addr = local { port = 0 }, receive_timeout_ms = 0 }
+    match sock is
+      Ok { val } -> {} -> walk { n = n, one = { x } -> if udp_port { sock = val } > 0 then x else 0 - 1 }
+      Err { ... } -> {} -> 0 - 1
 
 pub let main = {} -> perform Console in perform SystemArgs in do
   let args = argv {}

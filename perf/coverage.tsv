@@ -4339,3 +4339,10 @@ async	sleep	152344	1	20000	asyncscope:12 async::sleep 0 ms	2026-12-24
 fiber	cancel_promise	5441517	1	20000	asyncscope:9 spawn + await + cancel_promise of the settled promise	2026-12-24
 atom	add_watch_validated	457966	1	20000	asyncscope:10 atom_validated + add_watch_validated	2026-12-24
 agent	set_error_handler	250571	1	20000	asyncscope:11 agent + set_error_handler	2026-12-24
+fiber	fifo_workers	1135000	1	1000000	parscale (ParallelFibers 4 workers: per task spawn + park on a gate + wake, one cold pass; JVM)	2026-12-24
+fiber	fifo_native	1135000	1	1000000	parscale (= each worker's native fifo loop under ParallelFibers)	2026-12-24
+fiber	take_ready	1567078	1	1	fiberloop:2 (FifoCoop's Mezze loop takes ready fibers every step: spawn + await per element)	2026-12-24
+fiber	wait_for_ready	1567078	1	1	fiberloop:2 (FifoCoop's idle wait, same loop)	2026-12-24
+net	mock_network	40033	1	100000	miscops:21	2026-12-24
+net	udp_port	40500	1	100000	miscops:22 (a bound NativeUdp loopback socket)	2026-12-24
+net	serve	106983726	1	1	= serve_on after bind: netio:2 (accept + handler per connection)	2026-12-24
