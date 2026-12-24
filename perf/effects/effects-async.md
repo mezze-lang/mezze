@@ -4,56 +4,56 @@
 
 # async
 
-`std::effects::async` · 75 operations · 33 with a bench row · 26 with a number
+`std::effects::async` · 75 operations · 33 with a bench row · 60 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | **UNMEASURED** | | | | |
-| `and_then` | **UNMEASURED** | | | | |
+| `all` | 6 768 183 | 20000 | 338 | — | asyncmore:1 (LoomAsync) |
+| `and_then` | 9 925 798 | 20000 | 496 | — | asyncmore:8 (LoomAsync) |
 | `await` | 26 101 | 2000 | 13 | — | asyncops:1 |
 | `blocking` | 78 023 | 2000 | 39 | — | asyncops:2 (LoomAsync: a virtual thread per task) |
-| `cancel` | **UNMEASURED** | | | | |
+| `cancel` | 2 157 236 | 20000 | 107 | — | asyncmore:23 (LoomAsync) |
 | `cancel_default` | **UNMEASURED** | | | | |
-| `cancel_token` | **UNMEASURED** | | | | |
+| `cancel_token` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `check_cancelled` | — | | | | called in asynccancel, no number |
-| `create_child` | **UNMEASURED** | | | | |
+| `create_child` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `deadline_after` | **UNMEASURED** | | | | |
-| `fold_concurrent_ordered` | **UNMEASURED** | | | | |
+| `fold_concurrent_ordered` | 2 103 450 | 20000 | 105 | — | asyncmore:25 (LoomAsync) |
 | `for_each_concurrent` | 990 867 | 2000 | 495 | — | asyncops:3 (LoomAsync: a virtual thread per task) |
-| `get_reason` | — | | | | called in asynccancel, no number |
+| `get_reason` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
 | `go` | 498 278 | 2000 | 249 | — | asyncops:4 (LoomAsync: a virtual thread per task) |
-| `inspect` | **UNMEASURED** | | | | |
+| `inspect` | 4 646 286 | 20000 | 232 | — | asyncmore:11 (LoomAsync) |
 | `is_cancelled` | 9 600 | 2000 | 4 | — | asyncops:4 |
 | `is_done` | 10 103 | 2000 | 5 | — | asyncops:5 |
 | `is_failed` | 9 792 | 2000 | 4 | — | asyncops:6 |
 | `is_pending` | 9 019 | 2000 | 4 | — | asyncops:7 |
-| `is_token_cancelled` | — | | | | called in asynccancel, no number |
-| `join` | **UNMEASURED** | | | | |
-| `join3` | **UNMEASURED** | | | | |
+| `is_token_cancelled` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
+| `join` | 5 188 832 | 20000 | 259 | — | asyncmore:6 (LoomAsync) |
+| `join3` | 7 968 632 | 20000 | 398 | — | asyncmore:7 (LoomAsync) |
 | `join_on_failure` | **UNMEASURED** | | | | |
 | `join_on_first` | **UNMEASURED** | | | | |
-| `join_on_success` | **UNMEASURED** | | | | |
+| `join_on_success` | 9 636 655 | 20000 | 481 | — | asyncmore:26 (LoomAsync) |
 | `map_concurrent` | 1 011 607 | 2000 | 505 | — | asyncops:9 (LoomAsync: a virtual thread per task) |
 | `map_ok` | 1 759 748 | 2000 | 879 | — | asyncops:10 (LoomAsync: a virtual thread per task) |
-| `new` | **UNMEASURED** | | | | |
-| `on_cancel` | **UNMEASURED** | | | | |
+| `new` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync) |
+| `on_cancel` | 276 118 | 20000 | 13 | — | asyncmore:16 (LoomAsync) |
 | `on_cancellation` | **UNMEASURED** | | | | |
-| `on_complete` | **UNMEASURED** | | | | |
+| `on_complete` | 10 119 803 | 20000 | 505 | — | asyncmore:10 (LoomAsync) |
 | `par_filter` | 639 674 | 2000 | 319 | — | asyncops:11 (LoomAsync: a virtual thread per task) |
 | `par_for_each` | 631 005 | 2000 | 315 | — | asyncops:12 (LoomAsync: a virtual thread per task) |
 | `par_map` | 586 197 | 2000 | 293 | — | asyncops:13 (LoomAsync: a virtual thread per task) |
-| `park` | **UNMEASURED** | | | | |
-| `park_any` | **UNMEASURED** | | | | |
-| `park_until` | **UNMEASURED** | | | | |
+| `park` | 2 190 027 | 20000 | 109 | — | asyncmore:17 (LoomAsync) |
+| `park_any` | 3 691 236 | 20000 | 184 | — | asyncmore:19 (LoomAsync) |
+| `park_until` | 2 251 668 | 20000 | 112 | — | asyncmore:18 (LoomAsync) |
 | `promise_eq` | 588 | 2000 | 0 | — | asyncops:13 |
-| `promise_failed` | **UNMEASURED** | | | | |
-| `promise_from` | **UNMEASURED** | | | | |
-| `promise_id` | **UNMEASURED** | | | | |
+| `promise_failed` | 356 464 | 20000 | 17 | — | asyncmore:21 (LoomAsync) |
+| `promise_from` | 483 394 | 20000 | 24 | — | asyncmore:22 (LoomAsync) |
+| `promise_id` | 4 646 286 | 20000 | 232 | — | asyncmore:11 (LoomAsync; = the inspect kernel) |
 | `promise_neq` | 584 | 2000 | 0 | — | asyncops:14 |
 | `promise_of` | 13 727 | 2000 | 6 | — | asyncops:15 |
-| `race` | **UNMEASURED** | | | | |
-| `recover` | **UNMEASURED** | | | | |
-| `remove_callback` | **UNMEASURED** | | | | |
+| `race` | 6 048 730 | 20000 | 302 | — | asyncmore:4 (LoomAsync) |
+| `recover` | 5 338 649 | 20000 | 266 | — | asyncmore:9 (LoomAsync) |
+| `remove_callback` | 276 118 | 20000 | 13 | — | asyncmore:16 (LoomAsync; = the on_cancel kernel) |
 | `run` | 4 366 882 | 2000 | 2 183 | — | asyncops:17 (LoomAsync: a virtual thread per task) |
 | `scope_cancel_all` | **UNMEASURED** | | | | |
 | `scope_eq` | **UNMEASURED** | | | | |
@@ -61,18 +61,18 @@
 | `scope_is_cancelled` | — | | | | called in asynccancel, no number |
 | `scope_join_until` | **UNMEASURED** | | | | |
 | `scope_neq` | **UNMEASURED** | | | | |
-| `scope_spawn` | **UNMEASURED** | | | | |
-| `scoped` | — | | | | called in asynccancel, no number |
-| `scoped_with` | **UNMEASURED** | | | | |
-| `select` | **UNMEASURED** | | | | |
-| `settle` | **UNMEASURED** | | | | |
+| `scope_spawn` | 6 053 055 | 20000 | 302 | — | asyncmore:12 (LoomAsync; = the scoped kernel) |
+| `scoped` | 6 053 055 | 20000 | 302 | — | asyncmore:12 (LoomAsync) |
+| `scoped_with` | 7 251 061 | 20000 | 362 | — | asyncmore:13 (LoomAsync) |
+| `select` | 3 220 485 | 20000 | 161 | — | asyncmore:20 (LoomAsync) |
+| `settle` | 9 144 874 | 20000 | 457 | — | asyncmore:3 (LoomAsync) |
 | `settled_result` | 13 775 | 2000 | 6 | — | asyncops:17 |
 | `sleep` | **UNMEASURED** | | | | |
-| `spawn_task` | **UNMEASURED** | | | | |
+| `spawn_task` | 4 588 975 | 20000 | 229 | — | asyncmore:24 (LoomAsync) |
 | `throw_if_cancelled` | **UNMEASURED** | | | | |
-| `token` | — | | | | called in asynccancel, no number |
-| `try_all` | **UNMEASURED** | | | | |
-| `try_any` | **UNMEASURED** | | | | |
+| `token` | 213 263 | 20000 | 10 | — | asyncmore:14 (LoomAsync; = the new kernel) |
+| `try_all` | 10 079 243 | 20000 | 503 | — | asyncmore:2 (LoomAsync) |
+| `try_any` | 7 378 205 | 20000 | 368 | — | asyncmore:5 (LoomAsync) |
 | `try_await` | 28 966 | 2000 | 14 | — | asyncops:18 |
 | `try_join` | 4 524 416 | 2000 | 2 262 | — | asyncops:20 (LoomAsync: a virtual thread per task) |
 | `try_join3` | 5 242 863 | 2000 | 2 621 | — | asyncops:21 (LoomAsync: a virtual thread per task) |
@@ -80,7 +80,7 @@
 | `try_par_for_each` | 610 929 | 2000 | 305 | — | asyncops:23 (LoomAsync: a virtual thread per task) |
 | `try_par_map` | 622 622 | 2000 | 311 | — | asyncops:24 (LoomAsync: a virtual thread per task) |
 | `wait_on` | **UNMEASURED** | | | | |
-| `with_cancellation` | **UNMEASURED** | | | | |
+| `with_cancellation` | 95 493 | 20000 | 4 | — | asyncmore:15 (LoomAsync) |
 | `with_timeout` | 76 257 | 2000 | 38 | — | asyncops:24 |
 | `yield_now` | 556 974 | 2000 | 278 | — | asyncops:25 |
 

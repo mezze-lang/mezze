@@ -358,6 +358,12 @@ object PrecompiledStdlib {
                 val dictDrift = mutableListOf<String>()
                 // A constrained value is lowered where its uses are; this lowering has none to ask.
                 for ((_, typedMod) in allModulesForPrelower) com.mezze.language.typechecker.compiler.ConstrainedValues.refusePrecompiled(typedMod, typedMod.path)
+                // Every stdlib lambda's hash, so a reference to a zero-argument function is read as the function,
+                // not auto-evaluated as if it were a value thunk (TypedModuleEmitter.setLambdaHashes says why;
+                // `async::new = token` handed back a token and `new {}` crashed).
+                val stdlibLambdaHashes = allModulesForPrelower.values.flatMap { m ->
+                    m.decls.filterIsInstance<com.mezze.language.typedast.TypedLetDecl>().filter { it.isLambda }.map { it.hash }
+                }.toSet()
                 for ((modHash, typedMod) in allModulesForPrelower) {
                     try {
                         val compiler = TypedASTCompiler(
@@ -365,6 +371,7 @@ object PrecompiledStdlib {
                             abilityOpNames = allAbilityOpNames,
                             preloweredDictMethods = preDictMethods,
                         )
+                        compiler.setLambdaHashes(stdlibLambdaHashes)
                         // Each impl op is lowered ONCE, by the module that declares
                         // the impl, in that module's context. `abilityImpls` is still
                         // every module's impls — that is the resolution index — but

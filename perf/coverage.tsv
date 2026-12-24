@@ -4187,3 +4187,37 @@ net	default_tcp_config	106983726	5	2000	netio setup; = netio:2	2026-12-24
 net	lines	102923	10	100000	netio:3 (one-pass split; was 1 757 354)	2026-12-24
 net	frames	45576	10	100000	netio:4 (one-pass split; was 1 711 768)	2026-12-24
 net	delimited	102923	10	100000	= netio:3 (lines is delimited + UTF-8)	2026-12-24
+async	all	6768183	1	20000	asyncmore:1 (LoomAsync)	2026-12-24
+async	try_all	10079243	1	20000	asyncmore:2 (LoomAsync)	2026-12-24
+async	settle	9144874	1	20000	asyncmore:3 (LoomAsync)	2026-12-24
+async	race	6048730	1	20000	asyncmore:4 (LoomAsync)	2026-12-24
+async	try_any	7378205	1	20000	asyncmore:5 (LoomAsync)	2026-12-24
+async	join	5188832	1	20000	asyncmore:6 (LoomAsync)	2026-12-24
+async	join3	7968632	1	20000	asyncmore:7 (LoomAsync)	2026-12-24
+async	and_then	9925798	1	20000	asyncmore:8 (LoomAsync)	2026-12-24
+async	recover	5338649	1	20000	asyncmore:9 (LoomAsync)	2026-12-24
+async	on_complete	10119803	1	20000	asyncmore:10 (LoomAsync)	2026-12-24
+async	inspect	4646286	1	20000	asyncmore:11 (LoomAsync)	2026-12-24
+async	promise_id	4646286	1	20000	asyncmore:11 (LoomAsync; = the inspect kernel)	2026-12-24
+async	scoped	6053055	1	20000	asyncmore:12 (LoomAsync)	2026-12-24
+async	scope_spawn	6053055	1	20000	asyncmore:12 (LoomAsync; = the scoped kernel)	2026-12-24
+async	scoped_with	7251061	1	20000	asyncmore:13 (LoomAsync)	2026-12-24
+async	new	213263	1	20000	asyncmore:14 (LoomAsync)	2026-12-24
+async	token	213263	1	20000	asyncmore:14 (LoomAsync; = the new kernel)	2026-12-24
+async	create_child	213263	1	20000	asyncmore:14 (LoomAsync; = the new kernel)	2026-12-24
+async	cancel_token	213263	1	20000	asyncmore:14 (LoomAsync; = the new kernel)	2026-12-24
+async	is_token_cancelled	213263	1	20000	asyncmore:14 (LoomAsync; = the new kernel)	2026-12-24
+async	get_reason	213263	1	20000	asyncmore:14 (LoomAsync; = the new kernel)	2026-12-24
+async	with_cancellation	95493	1	20000	asyncmore:15 (LoomAsync)	2026-12-24
+async	on_cancel	276118	1	20000	asyncmore:16 (LoomAsync)	2026-12-24
+async	remove_callback	276118	1	20000	asyncmore:16 (LoomAsync; = the on_cancel kernel)	2026-12-24
+async	park	2190027	1	20000	asyncmore:17 (LoomAsync)	2026-12-24
+async	park_until	2251668	1	20000	asyncmore:18 (LoomAsync)	2026-12-24
+async	park_any	3691236	1	20000	asyncmore:19 (LoomAsync)	2026-12-24
+async	select	3220485	1	20000	asyncmore:20 (LoomAsync)	2026-12-24
+async	promise_failed	356464	1	20000	asyncmore:21 (LoomAsync)	2026-12-24
+async	promise_from	483394	1	20000	asyncmore:22 (LoomAsync)	2026-12-24
+async	cancel	2157236	1	20000	asyncmore:23 (LoomAsync)	2026-12-24
+async	spawn_task	4588975	1	20000	asyncmore:24 (LoomAsync)	2026-12-24
+async	fold_concurrent_ordered	2103450	1	20000	asyncmore:25 (LoomAsync)	2026-12-24
+async	join_on_success	9636655	1	20000	asyncmore:26 (LoomAsync)	2026-12-24

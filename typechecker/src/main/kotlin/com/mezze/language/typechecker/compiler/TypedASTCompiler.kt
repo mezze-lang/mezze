@@ -1302,7 +1302,7 @@ class TypedASTCompiler(
      * stdlib value thunks — needs a sharper signal.
      */
     private fun isLambdaHash(hash: com.mezze.language.typedast.Hash, decl: com.mezze.language.typedast.TypedLetDecl?): Boolean {
-        return decl != null && decl.isLambda
+        return if (decl != null) decl.isLambda else hash in lambdaDeclHashes
     }
 
     /**
@@ -4519,6 +4519,8 @@ class TypedASTCompiler(
      *  call-site lookup paths that need to find a referenced decl. */
     private var declIndex: Map<Hash, TypedLetDecl>? = null
     fun setDeclIndex(decls: Map<Hash, TypedLetDecl>) { declIndex = decls }
+    private var lambdaDeclHashes: Set<Hash> = emptySet()
+    fun setLambdaHashes(hashes: Set<Hash>) { lambdaDeclHashes = hashes }
 
     /** #394: declared type NAME → resolved underlying MezzeType (newtype
      *  underlying, record body, variant body, alias target). Lets the

@@ -1,0 +1,125 @@
+## THE ASYNC OPERATIONS THE GENERATOR SKIPS (2026-12-24): they take promises, scopes, tokens or callbacks it cannot
+## synthesise. One operation (or one small fan) per element of 0..n, under LoomAsync as asyncops is; ps per element.
+## Args: <k> <n>. Every checksum is a closed form in n.
+##   1 all of 4 spawned      2 try_all of 4          3 settle of 4           4 race of 4            5 try_any of 4
+##   6 join (2 thunks)       7 join3                 8 and_then + await      9 recover + await      10 on_complete + await
+##   11 inspect + promise_id of a settled promise    12 scoped, 2 scope_spawn + await               13 scoped_with OnAllSettled, 2
+##   14 token: new, create_child, cancel_token, is_token_cancelled, get_reason                       15 with_cancellation
+##   16 on_cancel + remove_callback                  17 park on True         18 park_until True     19 park_any [True]
+##   20 select, 2 branches   21 promise_failed + await                       22 promise_from (completes at once) + await
+##   23 cancel a spawned promise                     24 spawn_task + await   25 fold_concurrent_ordered (per element, 8 in flight)
+##   26 join_on_success inside scoped, 2 spawned
+use std::effects::async::{ Async, LoomAsync, await, all, try_all, settle, race, try_any, join, join3, and_then, recover, on_complete,
+  inspect, promise_id, scoped, scope_spawn, scoped_with, JoinPolicy, JoinOutcome, PromiseState, CancelReason, AsyncError, new, create_child, cancel_token, is_token_cancelled, get_reason,
+  with_cancellation, on_cancel, remove_callback, park, park_until, park_any, select, promise_failed, promise_from, cancel, spawn_task,
+  fold_concurrent_ordered, join_on_success }
+use std::collections::seq
+use std::collections::iter
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::result
+use std::option
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let ok = { r } -> result::get_or { result = r, def = 0 }
+let oks = { rs } -> seq::fold { xs = rs, init = 0, f = { acc, x } -> acc + ok { r = x } }
+let four = { x } -> [Async.spawn { f = {} -> x }, Async.spawn { f = {} -> 1 }, Async.spawn { f = {} -> 1 }, Async.spawn { f = {} -> 1 }]
+
+let walk: { n: Int, one: { x: Int } -> Int <Async> } -> Int <Async> = { n, one } ->
+  seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let kernel: { k: Int, n: Int } -> Int <Async> = { k, n } ->
+  if k == 1 then walk { n = n, one = { x } -> oks { rs = all { ps = four { x = x } } } }
+  else if k == 2 then walk { n = n, one = { x } -> match try_all { ps = four { x = x } } is
+    Ok { val } -> seq::fold { xs = val, init = 0, f = { acc, x } -> acc + x }
+    Err { ... } -> 0 }
+  else if k == 3 then walk { n = n, one = { x } -> oks { rs = settle { ps = four { x = x } } } }
+  else if k == 4 then walk { n = n, one = { x } -> if ok { r = race { ps = four { x = x } } } >= 0 then 1 else 0 }
+  else if k == 5 then walk { n = n, one = { x } -> if ok { r = try_any { ps = four { x = x } } } >= 0 then 1 else 0 }
+  else if k == 6 then walk { n = n, one = { x } -> do
+    let r = join { l = {} -> x, r = {} -> 1 }
+    ok { r = r.l } + ok { r = r.r } }
+  else if k == 7 then walk { n = n, one = { x } -> do
+    let r = join3 { a = {} -> x, b = {} -> 1, c = {} -> 1 }
+    ok { r = r.a } + ok { r = r.b } + ok { r = r.c } }
+  else if k == 8 then walk { n = n, one = { x } -> ok { r = await { p = and_then { p = Async.spawn { f = {} -> x }, f = { val } -> Async.spawn { f = {} -> val + 1 } } } } }
+  else if k == 9 then walk { n = n, one = { x } -> ok { r = await { p = recover { p = Async.spawn { f = {} -> x }, f = { err } -> 0 } } } }
+  else if k == 10 then walk { n = n, one = { x } -> ok { r = await { p = on_complete { p = Async.spawn { f = {} -> x }, f = { result } -> {} } } } }
+  else if k == 11 then walk { n = n, one = { x } -> do
+    let p = Async.spawn { f = {} -> x }
+    let v = ok { r = await { p = p } }
+    let id = promise_id { p = p }
+    match inspect { p = p } is
+      PromiseCompleted { val } -> val
+      _ -> 0 - 1 }
+  else if k == 12 then walk { n = n, one = { x } -> scoped { f = { sc } -> do
+    let a = scope_spawn { sc = sc, f = {} -> x }
+    let b = scope_spawn { sc = sc, f = {} -> 1 }
+    ok { r = await { p = a } } + ok { r = await { p = b } } } }
+  else if k == 13 then walk { n = n, one = { x } -> match scoped_with { policy = OnAllSettled, body = { sc } ->
+      [scope_spawn { sc = sc, f = {} -> x }, scope_spawn { sc = sc, f = {} -> 1 }] } is
+    OnAllOutcome { results } -> oks { rs = results }
+    _ -> 0 - 1 }
+  else if k == 14 then walk { n = n, one = { x } -> do
+    let t = new {}
+    let c = create_child { token = t }
+    cancel_token { token = t, reason = "stop" }
+    let r = option::get_or { opt = get_reason { token = c }, def = "" }
+    (if is_token_cancelled { token = c } then 1 else 0) + (if r == "stop" then x else 0 - 1000000) }
+  else if k == 15 then walk { n = n, one = { x } -> option::get_or { opt = with_cancellation { token = new {}, f = {} -> x }, def = 0 - 1 } }
+  else if k == 16 then walk { n = n, one = { x } -> do
+    let t = new {}
+    let id = on_cancel { token = t, callback = {} -> {} }
+    remove_callback { token = t, id = id }
+    x }
+  else if k == 17 then walk { n = n, one = { x } -> do
+    park { predicate = {} -> True }
+    x }
+  else if k == 18 then walk { n = n, one = { x } -> if park_until { predicate = {} -> True, ms = 10 } then x else 0 - 1 }
+  else if k == 19 then walk { n = n, one = { x } -> option::get_or { opt = park_any { predicates = [{} -> True] }, def = 0 - 1 } + x }
+  else if k == 20 then walk { n = n, one = { x } -> option::get_or { opt = select { branches = [{ when = {} -> False, run = {} -> 0 }, { when = {} -> True, run = {} -> x }] }, def = 0 - 1 } }
+  else if k == 21 then walk { n = n, one = { x } -> match await { p = promise_failed { err = AsyncFailed { msg = "no" } } } is
+    Ok { ... } -> 0 - 1
+    Err { ... } -> x }
+  else if k == 22 then walk { n = n, one = { x } -> ok { r = await { p = promise_from { setup = { complete, fail, on_cancel } -> complete { val = x } } } } }
+  else if k == 23 then walk { n = n, one = { x } -> do
+    let p = Async.spawn { f = {} -> x }
+    cancel { p = p, reason = CancelUserRequested { msg = "x" } }
+    x }
+  else if k == 24 then walk { n = n, one = { x } -> ok { r = await { p = spawn_task { f = {} -> x } } } }
+  else if k == 25 then fold_concurrent_ordered { it = iter::from_seq { xs = seq::range { start = 0, end = n } }, f = { x } -> x, max_in_flight = 8,
+    init = 0, step = { acc, r } -> acc + ok { r = r } }
+  else walk { n = n, one = { x } -> scoped { f = { sc } -> match join_on_success { sc = sc, ps = [scope_spawn { sc = sc, f = {} -> x }, scope_spawn { sc = sc, f = {} -> x }] } is
+    OnSuccessOutcome { winner, losers_cancelled } -> winner
+    _ -> 0 - 1 } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 20000 }
+  run { name = "$(int::to_str { n = k }) async", n = n, f = {} -> perform LoomAsync in kernel { k = k, n = n } }

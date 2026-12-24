@@ -424,6 +424,14 @@ private fun compileModule(
         .flatMap { m -> m.decls.asSequence().filterIsInstance<TypedLetDecl>().map { it.loc.file } }.distinct().toList()
     fun configured(c: TypedASTCompiler) = c.apply {
         setDeclIndex(declIndex)
+        // EVERY top-level lambda's hash, imported and stdlib modules too (2026-12-24). `declIndex` holds this
+        // module's declarations only, yet imported modules' bodies are lowered here as well: inside one, a
+        // reference to a zero-argument function of its own module (`pub let alias = mk`, `mk = {} -> 5`) found no
+        // decl, so it was read with the AUTO-EVALUATING form — and a zero-argument function is indistinguishable
+        // from a value thunk at run time (its unit parameter is erased), so `alias` held 5 and `alias {}` crashed
+        // (`CallIndirect ... [5, ...]`). The stdlib's own `async::new = token` broke the same way.
+        setLambdaHashes((listOf(wrapped) + importedModules + stdlibModulesForMono)
+            .flatMap { m -> m.decls.filterIsInstance<TypedLetDecl>().filter { it.isLambda }.map { it.hash } }.toSet())
         setPrintTypeDefs(printTypes.defs, printTypes.params, printTypes.byIdentity)
         this.fileOrder = fileOrder
     }
