@@ -7,11 +7,14 @@
 ##   3 deque filter+any full  4 deque filter+any early
 ##   5 sorted filter+any full 6 sorted filter+any early
 ##   7 deque map+all full
+##   9 map filter+any full        10 map filter+any early (2026-12-24: map filter stages over the pair cursor)
 ##   8 set filter(always true)+any full — k1 with a predictable filter branch (hash order makes k1's parity random)
 use std::collections::seq
 use std::collections::set
 use std::collections::deque
 use std::collections::sorted_set
+use std::collections::map
+use std::collections::list
 use std::effects::log::{ println, Console }
 use std::effects::time::{ SystemTime, monotonic }
 use std::datetime::{ duration_to_nanos, sub_duration }
@@ -54,11 +57,14 @@ pub let main = {} -> perform Console in perform SystemArgs in do
   let s = set::from_seq { xs = base }
   let d = deque::from_seq { xs = base }
   let ss = sorted_set::from_seq { xs = base }
+  let m = map::from_list { xs = list::from_seq { xs = seq::map { xs = base, f = { x } -> { k = x, v = x } } } }
   if k == 1 then run { name = "1 set full   ", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val % 2 == 0 }, p = { val } -> val < 0 } } }
   else if k == 2 then run { name = "2 set early  ", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val % 2 == 0 }, p = { val } -> val >= 0 } } }
   else if k == 3 then run { name = "3 deque full ", n = n, reps = reps, f = {} -> b { v = deque::any { d = deque::filter { d = d, p = { x } -> x % 2 == 0 }, p = { x } -> x < 0 } } }
   else if k == 4 then run { name = "4 deque early", n = n, reps = reps, f = {} -> b { v = deque::any { d = deque::filter { d = d, p = { x } -> x % 2 == 0 }, p = { x } -> x >= 0 } } }
   else if k == 5 then run { name = "5 sorted full", n = n, reps = reps, f = {} -> b { v = sorted_set::any { s = sorted_set::filter { s = ss, p = { val } -> val % 2 == 0 }, p = { val } -> val < 0 } } }
   else if k == 6 then run { name = "6 sorted early", n = n, reps = reps, f = {} -> b { v = sorted_set::any { s = sorted_set::filter { s = ss, p = { val } -> val % 2 == 0 }, p = { val } -> val >= 0 } } }
+  else if k == 9 then run { name = "9 map full   ", n = n, reps = reps, f = {} -> b { v = map::any { m = map::filter { m = m, p = { k, v } -> v % 2 == 0 }, p = { k, v } -> v < 0 } } }
+  else if k == 10 then run { name = "10 map early ", n = n, reps = reps, f = {} -> b { v = map::any { m = map::filter { m = m, p = { k, v } -> v % 2 == 0 }, p = { k, v } -> v >= 0 } } }
   else if k == 8 then run { name = "8 set full, filter always true", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val >= 0 }, p = { val } -> val < 0 } } }
   else run { name = "7 deque map+all", n = n, reps = reps, f = {} -> b { v = deque::all { d = deque::map { d = d, f = { x } -> x + 1 }, p = { x } -> x > 0 } } }

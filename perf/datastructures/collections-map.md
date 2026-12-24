@@ -66,7 +66,7 @@
 
 `flat_map`, `reduce`
 
-## Rows that bind to no declared op (92)
+## Rows that bind to no declared op (94)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -76,6 +76,8 @@ real; the name needs a home.
 |---|---|---|
 | `map::all_200_entries` | 226 | mapops:1 |
 | `map::any_200_entries` | 10 323 | mapops:2 |
+| `map::any_after_filter_early_exit` | 186 | cursorstages:10 (was 33 885) |
+| `map::any_after_filter_full_walk` | 7 975 | cursorstages:9 (filter stage over the pair cursor; was 50 292) |
 | `map::contains_value_200_entries` | 3 026 | mapops:4 |
 | `map::count_200_entries` | 5 434 | mapops:5 |
 | `map::count_200k` | 2 707 177 430 | mapsurface:23 |

@@ -285,4 +285,35 @@ class FusedCursorTest {
             assertTrue(emitted.any { it.endsWith("(Cursor)") }, "map find n=$n did not fuse through the cursor: $emitted")
         }
     }
+
+    // A FILTER STAGE over a map (`map::any { m = map::filter {...} }`) runs as a `{ k, v }` filter in the same
+    // pair-cursor loop; chained filters too. Values against Kotlin at several sizes.
+    private fun target(n: Int) = (n / 2) / 5 * 5 + 4
+
+    @Test
+    fun `map filter stages then a predicate sink`() {
+        for (n in listOf(1, 9, 33, 100, 1500)) {
+            emitted.clear()
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::map
+                use std::collections::list
+                let main = {} -> do
+                  let m = map::from_list { xs = list::from_seq { xs = seq::map { xs = seq::range { start = 0, end = $n }, f = { x } -> { k = x, v = x * 2 } } } }
+                  let ev = map::filter { m = m, p = { k, v } -> k % 3 == 0 }
+                  let a = if map::any { m = map::filter { m = m, p = { k, v } -> k % 3 == 0 }, p = { k, v } -> v == ${2 * ((n - 1) / 3 * 3)} } then 1 else 0
+                  let b = if map::all { m = map::filter { m = m, p = { k, v } -> k % 3 == 0 }, p = { k, v } -> k % 3 == 0 && v == k * 2 } then 2 else 0
+                  let c = if map::none { m = map::filter { m = map::filter { m = m, p = { k, v } -> k % 3 == 0 }, p = { k, v } -> v % 4 == 0 }, p = { k, v } -> k % 6 != 0 } then 4 else 0
+                  let d = match map::find { m = map::filter { m = m, p = { k, v } -> k % 5 == 4 }, p = { k, v } -> k == ${target(n)} } is
+                    Some { val } -> val.v
+                    None -> 0 - 1
+                  a + b + c + d * 8
+                main {}
+            """.trimIndent() + "\n")
+            // A unique match: a map's find answers the first match in its OWN walk order (trie order past 32).
+            val t = target(n)
+            assertEquals(1L + 2L + 4L + (if (t < n && t % 5 == 4) t * 2L else -1L) * 8, got, "map n=$n")
+            assertTrue(emitted.any { it.endsWith("(Cursor)") }, "map n=$n did not fuse through the cursor: $emitted")
+        }
+    }
 }

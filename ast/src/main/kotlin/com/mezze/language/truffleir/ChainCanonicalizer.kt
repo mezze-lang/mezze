@@ -2160,8 +2160,22 @@ object ChainCanonicalizer {
     private fun buildMapPairPredicate(mr: MakeRecordIR, node: CallNativeIR): FusedChainIR? {
         var m: NodeIR? = null; var p: NodeIR? = null
         for (fld in mr.fields) when (fld.name) { NativeHofNames.M -> m = fld.value; NativeHofNames.P -> p = fld.value }
-        val src = m ?: return null
+        var src = m ?: return null
         val pLambda = asMakeLambda(p) ?: return null
+        // A FILTER STAGE (or several) over the map: `map::any { m = map::filter { m, p = q } }` walks the entries
+        // once with `q` as a `{ k, v }` filter — the emitter's zip-pair filter — instead of building the filtered
+        // map first (2026-12-24). Outer-to-inner, as peelSource orders stages.
+        val stages = mutableListOf<StageIR>()
+        while (true) {
+            val inner = src as? CallNativeIR ?: break
+            if (inner.name != NativeHofNames.native(NativeHofNames.MAP, NativeHofNames.OP_FILTER) || inner.args.isNotEmpty()) break
+            val imr = inner.arg as? MakeRecordIR ?: break
+            var im: NodeIR? = null; var ip: NodeIR? = null
+            for (fld in imr.fields) when (fld.name) { NativeHofNames.M -> im = fld.value; NativeHofNames.P -> ip = fld.value }
+            val q = asMakeLambda(ip) ?: break
+            stages.add(StageIR.Filter(q))
+            src = im ?: break
+        }
         val sink = when (node.opKind) {
             NativeOp.ANY -> SinkIR.Any(pLambda)
             NativeOp.ALL -> SinkIR.All(pLambda)
@@ -2169,7 +2183,7 @@ object ChainCanonicalizer {
             NativeOp.FIND -> SinkIR.Find(pLambda)   // the emitter answers the `{ k, v }` entry for a pair cursor
             else -> return null
         }
-        return FusedChainIR(SourceIR.RawCursor(src, pairs = true), emptyList(), sink, node.src)
+        return FusedChainIR(SourceIR.RawCursor(src, pairs = true), stages, sink, node.src)
     }
 
     /**
