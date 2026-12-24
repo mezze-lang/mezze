@@ -117,7 +117,7 @@ object ChainCanonicalizer {
         private val baseSlot = fn.captureSlots.size + fn.paramSlots.size + fn.localSlots.size
         private val names = mutableListOf<String>()
         private val kinds = mutableListOf<SlotKind>()
-        private val lets = mutableListOf<StmtIR.Let>()
+        private val lets = mutableListOf<StmtIR.Let?>()
 
         val addedNames: List<String> get() = names
         val addedKinds: List<SlotKind> get() = kinds
@@ -134,7 +134,16 @@ object ChainCanonicalizer {
         }
 
         /** The bindings created since [mark], to wrap that attempt's result. */
-        fun letsSince(mark: Int): List<StmtIR> = lets.subList(mark, lets.size).toList()
+        fun letsSince(mark: Int): List<StmtIR> = lets.subList(mark, lets.size).filterNotNull()
+
+        /** A fresh local with NO binding here — for a rewrite that writes its own `let` (trySpanAsTakeWhile). */
+        fun reserve(kind: SlotKind, prefix: String): Int {
+            val slot = baseSlot + names.size
+            names.add("$prefix$slot")
+            kinds.add(kind)
+            lets.add(null)
+            return slot
+        }
 
         fun materialize(value: NodeIR, kind: SlotKind, src: SourceInfo): Int {
             val slot = baseSlot + names.size
@@ -362,6 +371,8 @@ object ChainCanonicalizer {
             // halves are ordinary chains and this walk fuses each.
             val sequenced = trySequenceChainFold(descended)
             if (sequenced != null) return rewrite(sequenced, classifier, allFunctions, ext, scope)
+            val spanned = trySpanAsTakeWhile(descended, ext)
+            if (spanned != null) return rewrite(spanned, classifier, allFunctions, ext, scope)
             return descended
         }
         // Preserve the original node as fallback. FusedChainIR replaces
@@ -2087,6 +2098,52 @@ object ChainCanonicalizer {
             ?: promoteOpaqueSource(source, owner, stages.isNotEmpty()) ?: return null
         val candidate = FusedChainIR(effectiveSource, stages, wrap(pLambda), src)
         return if (isEffectSafe(candidate, allFunctions)) candidate else null
+    }
+
+    /**
+     * `seq::span { xs, p }` IS `take_while`, then the rest by count — and `take_while` fuses, where the span
+     * native called `p` through an indirect call per element (15 081 ps/elem, seqops, against 668 for
+     * take_while). Rewritten at the call site, where `p` is a lambda literal, into
+     *     let l = __native_seq_take_while { xs, p }
+     *     { l = l, r = __native_seq_drop { xs, n = __native_seq_size { xs = l } } }
+     * with the take_while built as the fused chain (`RawSeq` -> TakeWhile -> ToSeq), the native as its fallback. `p` runs exactly as the native ran it: on each
+     * prefix element and the first failure, once. Only for a source that is a plain read (it is read twice) and a
+     * record-ABI call. 2026-12-24. MEZZE_NO_SPAN_REWRITE=1 turns it off.
+     */
+    private fun trySpanAsTakeWhile(node: NodeIR, ext: FrameExtender): NodeIR? {
+        if (node !is CallNativeIR || node.args.isNotEmpty()) return null
+        if (node.name != NativeHofNames.native(NativeHofNames.SEQ, "span")) return null
+        if (System.getenv("MEZZE_NO_SPAN_REWRITE") != null) return null
+        val mr = node.arg as? MakeRecordIR ?: return null
+        var xs: NodeIR? = null; var p: NodeIR? = null
+        for (fld in mr.fields) when (fld.name) { NativeHofNames.XS -> xs = fld.value; NativeHofNames.P -> p = fld.value }
+        val src = xs ?: return null
+        if (src !is ReadLocalIR && src !is ReadArgIR && src !is ReadCaptureIR) return null
+        val pred = p ?: return null
+        val pLambda = asMakeLambda(pred) ?: return null
+        fun nat(op: String, vararg fields: Pair<String, NodeIR>): CallNativeIR {
+            val name = NativeHofNames.native(NativeHofNames.SEQ, op)
+            return CallNativeIR(
+                name = name,
+                arg = MakeRecordIR(fields.map { FieldIR(it.first, it.second) }, node.src),
+                src = node.src,
+                ownerKind = NativeHofNames.ownerOf(name),
+                opKind = NativeHofNames.opOf(name),
+            )
+        }
+        val slot = ext.reserve(SlotKind.OBJECT, "__span_l")
+        val l = ReadLocalIR(slot, SlotKind.OBJECT, node.src)
+        // The prefix is the fused chain itself: a BARE take_while (materialising, no sink after it) is not
+        // something this walk fuses on its own — `size(take_while(...))` is, as a count — so it is built here.
+        val takeWhileNative = nat(NativeHofNames.OP_TAKE_WHILE, NativeHofNames.XS to src, NativeHofNames.P to pred)
+        val takeWhile = FusedChainIR(SourceIR.RawSeq(src), listOf(StageIR.TakeWhile(pLambda)), SinkIR.ToSeq, node.src)
+            .copy(fallback = takeWhileNative)
+        val rest = nat(NativeHofNames.OP_DROP, NativeHofNames.XS to src, "n" to nat("size", NativeHofNames.XS to l))
+        return BlockIR(
+            listOf(StmtIR.Let(slot, SlotKind.OBJECT, "__span_l$slot", Hash.ZERO, takeWhile, node.src)),
+            MakeRecordIR(listOf(FieldIR("l", l), FieldIR("r", rest)), node.src),
+            node.src,
+        )
     }
 
     /**

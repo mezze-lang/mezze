@@ -103,7 +103,7 @@
 | `sort` | 805 | 20000 | 0 | — | seqops:91 |
 | `sort_by` | 13 809 | 20000 | 0 | — | seqops:92 |
 | `sort_by_key` | 26 919 | 20000 | 1 | — | seqops:93 |
-| `span` | 15 081 | 20000 | 0 | — | seqops:96 |
+| `span` | 6 359 | 20000 | 0 | — | seqops:96 (fused take_while + drop; was 14 035) |
 | `split` | 14 318 | 20000 | 0 | — | seqops:95 |
 | `split_at` | 50 | 20000 | 0 | — | seqops:96 |
 | `starts_with` | 1 147 | 20000 | 0 | — | seqops:97 |
