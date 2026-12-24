@@ -65,7 +65,7 @@
 
 `flat_map`
 
-## Rows that bind to no declared op (50)
+## Rows that bind to no declared op (51)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -75,8 +75,9 @@ real; the name needs a home.
 |---|---|---|
 | `set::all_200_elements` | 298 | setops:1 |
 | `set::any_after_filter_early_exit` | 163 | cursorstages:2 (chunked cursor; LongChunkFill for the set) |
-| `set::any_after_filter_full_walk` | 7 036 | cursorstages:1 (chunked cursor; LongChunkFill for the set) |
+| `set::any_after_filter_full_walk` | 4 083 | cursorstages:1 (branch-free filter & predicate; was 6 807) |
 | `set::any_after_filter_full_walk_predictable_branch` | 3 829 | cursorstages:8 (filter always true; k1's 6 922 is ~3.1 ns of mispredicts on hash order) |
+| `set::any_after_filter_modulo_always_true` | 3 862 | cursorstages:11 (control: the modulo is free) |
 | `set::any_full_scan_NOT_promoted` | 8 428 | setprobe:7 |
 | `set::contains_with_evidence_200_elements` | 38 127 | setops:4 |
 | `set::count_200_elements` | 2 153 | setops:5 |

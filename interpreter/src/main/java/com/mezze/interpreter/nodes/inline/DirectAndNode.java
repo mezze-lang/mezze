@@ -22,7 +22,10 @@ public abstract class DirectAndNode extends MezzeNode {
     @Specialization
     @ForceQuickening
     public static boolean andBooleans(boolean left, boolean right) {
-        return left && right;
+        // `&`, not `&&`: both operands are already evaluated (an operation proxy evaluates every child), so the
+        // answer is the same, and `&` carries no branch — the fused loop's branch-free filter relies on it
+        // (2026-12-24: `&&` kept a per-element branch that mispredicts on a set's hash order).
+        return left & right;
     }
 
     @Fallback

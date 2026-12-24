@@ -4106,3 +4106,5 @@ seq	span	6359	1200	20000	seqops:96 (fused take_while + drop; was 14 035)	2026-12
 list	span	17337	1200	20000	listops:82 (one-walk native; stdlib body was ~24 100)	2026-12-24
 map	any_after_filter_full_walk	7975	20	200000	cursorstages:9 (filter stage over the pair cursor; was 50 292)	2026-12-24
 map	any_after_filter_early_exit	186	20	200000	cursorstages:10 (was 33 885)	2026-12-24
+set	any_after_filter_full_walk	4083	300	200000	cursorstages:1 (branch-free filter & predicate; was 6 807)	2026-12-24
+set	any_after_filter_modulo_always_true	3862	300	200000	cursorstages:11 (control: the modulo is free)	2026-12-24

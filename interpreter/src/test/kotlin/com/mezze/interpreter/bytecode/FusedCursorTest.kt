@@ -316,4 +316,35 @@ class FusedCursorTest {
             assertTrue(emitted.any { it.endsWith("(Cursor)") }, "map n=$n did not fuse through the cursor: $emitted")
         }
     }
+
+    // ONE inline filter under an inline sink is tested branch-free with the sink's predicate (filter & p, or
+    // filter & !p for all). Cases where the filter and the predicate disagree, `all` failing, `none` both ways.
+    @Test
+    fun `a filter and a sink predicate tested together`() {
+        for (c in colls) for (n in listOf(0, 1, 17, 100, 1500)) {
+            val m = c.mod; val s = c.src; val p = c.p
+            fun lit(v: Int) = if (v < 0) "(0 - ${-v})" else "$v"
+            val f3 = "$m::filter { $s = xs, p = { $p } -> $p % 3 == 0 }"
+            val lim = n / 2
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::$m
+                let main = {} -> do
+                  let xs = $m::from_seq { xs = seq::range { start = 0, end = $n } }
+                  let a = if $m::all { $s = $f3, p = { $p } -> $p < ${lit(lim)} } then 1 else 0
+                  let b = if $m::any { $s = $f3, p = { $p } -> $p % 2 == 1 } then 2 else 0
+                  let c = if $m::none { $s = $f3, p = { $p } -> $p == ${lit(n - 1)} } then 4 else 0
+                  let d = if $m::none { $s = $f3, p = { $p } -> $p == 1 } then 8 else 0
+                  let e = match $m::find { $s = $f3, p = { $p } -> $p > ${lit(lim)} } is
+                    Some { val } -> if val % 3 == 0 && val > ${lit(lim)} then 16 else 0 - 1000
+                    None -> 0
+                  a + b + c + d + e
+                main {}
+            """.trimIndent() + "\n")
+            val m3 = (0 until n).filter { it % 3 == 0 }
+            val want = (if (m3.all { it < lim }) 1L else 0L) + (if (m3.any { it % 2 == 1 }) 2L else 0L) +
+                (if (m3.none { it == n - 1 }) 4L else 0L) + 8L + (if (m3.any { it > lim }) 16L else 0L)
+            assertEquals(want, got, "$m n=$n")
+        }
+    }
 }

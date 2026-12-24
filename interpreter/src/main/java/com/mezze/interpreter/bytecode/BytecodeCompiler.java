@@ -8866,7 +8866,25 @@ public final class BytecodeCompiler {
         var openScopes = new java.util.ArrayList<FusedScope>();
         int filterDepth = 0;
         int takeDropIdx = 0;
+        // BRANCH-FREE FILTER (2026-12-24): ONE inline filter under an inline any / all / none / find is tested
+        // together with the sink's predicate, `filter & p` (or `filter & !p` for all), both evaluated — so the
+        // loop's only branch is the sink's exit, which is predictable. As a nested IfThen the filter was its own
+        // branch, a coin flip per element over a set's hash order: cursorstages k1 (filter `v % 2 == 0`)
+        // measured 6 922 ps/elem against 3 829 with an always-true filter. Not find_index (its counter counts
+        // only elements the filter passes). MEZZE_NO_BRANCHFREE_FILTER=1 turns it off.
+        ClassifiedStage.FilterStep sinkFilter = null;
+        if (mode instanceof FusedSinkMode.ShortCircuit sc0
+                && sc0.kind() != FusedSinkMode.ShortCircuitKind.FIND_INDEX
+                && sc0.predPeel().zipPair() == null && sc0.predPeel().callHash() == null
+                && stages.size() == 1 && stages.get(0) instanceof ClassifiedStage.FilterStep fs0
+                && fs0.peel().zipPair() == null && fs0.peel().callHash() == null
+                && System.getenv("MEZZE_NO_BRANCHFREE_FILTER") == null) {
+            sinkFilter = fs0;
+            if (System.getenv("MEZZE_CHAIN_CANON_EMIT_DEBUG") != null)
+                System.err.println("[chain-canon-emit] branch-free filter in the sink");
+        }
         for (var stage : stages) {
+            if (stage == sinkFilter) continue;   // tested in the sink (above)
             switch (stage) {
                 case ClassifiedStage.FilterStep fs -> {
                     b.beginIfThen();
@@ -9183,6 +9201,8 @@ public final class BytecodeCompiler {
                 // The Branch jumps past the While to exitLabel, eliminating
                 // the per-iteration !found check entirely.
                 b.beginIfThen();
+                if (sinkFilter != null) b.beginDirectAnd();
+                if (sinkFilter != null) emitPredicateCheck(b, xSlot, sinkFilter.peel(), argCount, localMap);
                 if (sc.kind() == FusedSinkMode.ShortCircuitKind.ALL) {
                     b.beginDirectNot();
                       emitSinkPredicate(b, xSlot, zipSndLocal, sc.predPeel(), argCount, localMap);
@@ -9190,6 +9210,7 @@ public final class BytecodeCompiler {
                 } else {
                     emitSinkPredicate(b, xSlot, zipSndLocal, sc.predPeel(), argCount, localMap);
                 }
+                if (sinkFilter != null) b.endDirectAnd();
                   b.beginBlock();
                     b.beginStoreLocal(foundSlot);
                       b.emitLoadObjectConstant(Boolean.TRUE);

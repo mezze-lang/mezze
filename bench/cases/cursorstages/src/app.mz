@@ -8,6 +8,7 @@
 ##   5 sorted filter+any full 6 sorted filter+any early
 ##   7 deque map+all full
 ##   9 map filter+any full        10 map filter+any early (2026-12-24: map filter stages over the pair cursor)
+##   11 set filter(val % 2 < 2: a modulo, always true)+any full — k1's cost without its unpredictable branch
 ##   8 set filter(always true)+any full — k1 with a predictable filter branch (hash order makes k1's parity random)
 use std::collections::seq
 use std::collections::set
@@ -66,5 +67,6 @@ pub let main = {} -> perform Console in perform SystemArgs in do
   else if k == 6 then run { name = "6 sorted early", n = n, reps = reps, f = {} -> b { v = sorted_set::any { s = sorted_set::filter { s = ss, p = { val } -> val % 2 == 0 }, p = { val } -> val >= 0 } } }
   else if k == 9 then run { name = "9 map full   ", n = n, reps = reps, f = {} -> b { v = map::any { m = map::filter { m = m, p = { k, v } -> v % 2 == 0 }, p = { k, v } -> v < 0 } } }
   else if k == 10 then run { name = "10 map early ", n = n, reps = reps, f = {} -> b { v = map::any { m = map::filter { m = m, p = { k, v } -> v % 2 == 0 }, p = { k, v } -> v >= 0 } } }
+  else if k == 11 then run { name = "11 set full, modulo always true", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val % 2 < 2 }, p = { val } -> val < 0 } } }
   else if k == 8 then run { name = "8 set full, filter always true", n = n, reps = reps, f = {} -> b { v = set::any { s = set::filter { s = s, p = { val } -> val >= 0 }, p = { val } -> val < 0 } } }
   else run { name = "7 deque map+all", n = n, reps = reps, f = {} -> b { v = deque::all { d = deque::map { d = d, f = { x } -> x + 1 }, p = { x } -> x > 0 } } }
