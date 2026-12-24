@@ -1,0 +1,138 @@
+## THE SYNC-PRIMITIVE AND TIME OPERATIONS THAT HAD NO NUMBER (2026-12-24). One UNCONTENDED operation (or pair) per
+## element of 0..n under LoomAsync — what an operation costs when nothing waits; ps per element. Args: <k> <n>.
+##   1 semaphore acquire_n 2 + release_n 2      2 try_acquire_n + release_n       3 acquire_async + release
+##   4 acquire_n_async + release_n              5 channel send + recv             6 try_send + recv_any of one channel
+##   7 send + recv_any_timeout                  8 a new channel + close           9 atom get_and_swap
+##   10 atom add_watch (fires on reset) + reset + remove_watch                    11 latch 1, count_down, await_latch
+##   12 count_down + await_latch_timeout        13 count_down + await_latch_async 14 mutex lock + unlock
+##   15 lock_async + unlock                     16 wait group add + done + wait   17 add + done + wait_async
+##   18 agent send_off + await_agent_timeout    19 time monotonic + elapsed_monotonic_since
+##   20 time now + elapsed_since                21 current_datetime (UTC)
+use std::effects::async::{ Async, LoomAsync }
+use std::effects::async::semaphore::{ semaphore, acquire_n, release_n, try_acquire_n, acquire_async, acquire_n_async, release }
+use std::effects::async::channel::{ chan, send, recv, try_send, recv_any, recv_any_timeout, close }
+use std::effects::async::atom::{ atom, get_and_swap, add_watch, reset, remove_watch, deref }
+use std::effects::async::latch::{ latch, count_down, await_latch, await_latch_timeout, await_latch_async }
+use std::effects::async::mutex::{ mutex, lock, unlock, lock_async }
+use std::effects::async::waitgroup::{ wait_group, add, done, wait, wait_async }
+use std::effects::async::agent::{ agent, send_off, await_agent_timeout, deref_agent }
+use std::effects::time::{ Time, SystemTime, monotonic, now, elapsed_since, elapsed_monotonic_since, current_datetime }
+use std::datetime::{ duration_to_nanos, sub_duration, utc }
+use std::collections::seq
+use std::effects::log::{ println, Console }
+use std::effects::args::{ SystemArgs, argv }
+use std::option
+use std::int
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let kernel: { k: Int, n: Int } -> Int <Async, Time> = { k, n } ->
+  if k <= 4 then do
+    let s = semaphore { permits = 4 }
+    if k == 1 then walk { n = n, one = { x } -> do
+      acquire_n { sem = s, permits = 2 }
+      release_n { sem = s, permits = 2 }
+      x }
+    else if k == 2 then walk { n = n, one = { x } -> if try_acquire_n { sem = s, permits = 1 } then do
+      release_n { sem = s, permits = 1 }
+      x
+    else 0 - 1 }
+    else if k == 3 then walk { n = n, one = { x } -> do
+      acquire_async { sem = s }
+      release { sem = s }
+      x }
+    else walk { n = n, one = { x } -> do
+      acquire_n_async { sem = s, permits = 2 }
+      release_n { sem = s, permits = 2 }
+      x }
+  else if k <= 8 then do
+    let ch = chan {}
+    if k == 5 then walk { n = n, one = { x } -> do
+      send { ch = ch, val = x }
+      recv { ch = ch } }
+    else if k == 6 then walk { n = n, one = { x } -> if try_send { ch = ch, val = x } then (recv_any { channels = [ch] }).val else 0 - 1 }
+    else if k == 7 then walk { n = n, one = { x } -> do
+      send { ch = ch, val = x }
+      match recv_any_timeout { channels = [ch], ms = 10 } is
+        Some { val } -> val.val
+        None -> 0 - 1 }
+    else walk { n = n, one = { x } -> do
+      let c = chan {}
+      close { ch = c }
+      x }
+  else if k <= 10 then do
+    let a = atom { val = 0 }
+    if k == 9 then walk { n = n, one = { x } -> (get_and_swap { atom = a, f = { current } -> x }).new }
+    else walk { n = n, one = { x } -> do
+      add_watch { atom = a, key = "w", f = { key, old, new } -> {} }
+      reset { atom = a, val = x }
+      remove_watch { atom = a, key = "w" }
+      deref { atom = a } }
+  else if k <= 13 then walk { n = n, one = { x } -> do
+    let l = latch { count = 1 }
+    count_down { latch = l }
+    if k == 11 then do
+      await_latch { latch = l }
+      x
+    else if k == 12 then (if await_latch_timeout { latch = l, ms = 10 } then x else 0 - 1)
+    else do
+      await_latch_async { latch = l }
+      x }
+  else if k <= 15 then do
+    let m = mutex {}
+    walk { n = n, one = { x } -> do
+      if k == 14 then lock { mutex = m } else lock_async { mutex = m }
+      unlock { mutex = m }
+      x }
+  else if k <= 17 then do
+    let wg = wait_group {}
+    walk { n = n, one = { x } -> do
+      add { wg = wg, delta = 1 }
+      done { wg = wg }
+      if k == 16 then wait { wg = wg } else wait_async { wg = wg }
+      x }
+  else if k == 18 then do
+    let ag = agent { val = 0 }
+    walk { n = n, one = { x } -> do
+      send_off { agent = ag, f = { current } -> x }
+      if await_agent_timeout { agent = ag, timeout_ms = 1000 } then deref_agent { agent = ag } else 0 - 1 }
+  else if k == 19 then walk { n = n, one = { x } -> do
+    let t = monotonic {}
+    let d = elapsed_monotonic_since { s = t }
+    if duration_to_nanos { d = d } >= 0 then x else 0 - 1 }
+  else if k == 20 then walk { n = n, one = { x } -> do
+    let t = now {}
+    let d = elapsed_since { s = t }
+    if duration_to_nanos { d = d } >= 0 then x else 0 - 1 }
+  else walk { n = n, one = { x } -> do
+    let d = current_datetime { z = utc {} }
+    x }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 100000 }
+  run { name = "$(int::to_str { n = k }) sync", n = n, f = {} -> perform SystemTime in perform LoomAsync in kernel { k = k, n = n } }

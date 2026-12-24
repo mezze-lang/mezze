@@ -174,6 +174,7 @@ public final class MutableLongSeq extends MutableSeq {
     public void fillRange(int start, int end, Object value) {
         if (start < 0) start = 0;
         if (end > size) end = size;
+        if (start >= end) return;      // a backwards range fills nothing (it reached Arrays.fill: a host exception)
         Arrays.fill(data, start, end, (long) value);
     }
 

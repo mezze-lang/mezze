@@ -34,11 +34,18 @@ public final class MutableMap {
 
     @TruffleBoundary
     public MezzeMap toImmutable() {
-        MezzeMap result = MezzeMap.empty();
+        // Built in bulk: it inserted one entry at a time, a persistent put (a path copy) each —
+        // 68 ns an entry for 2 000 (mutationops k62, 2026-12-24). The keys are already unique.
+        int n = data.size();
+        Object[] keys = new Object[n];
+        Object[] values = new Object[n];
+        int i = 0;
         for (Map.Entry<Object, Object> entry : data.entrySet()) {
-            result = result.put(entry.getKey(), entry.getValue());
+            keys[i] = entry.getKey();
+            values[i] = entry.getValue();
+            i++;
         }
-        return result;
+        return MezzeMap.fromEntries(keys, values, n);
     }
 
     @TruffleBoundary

@@ -55,6 +55,7 @@ public final class MutableBytes {
     public void fillRange(int start, int end, byte value) {
         if (start < 0) start = 0;
         if (end > data.length) end = data.length;
+        if (start >= end) return;      // a backwards range fills nothing (it reached Arrays.fill: a host exception)
         Arrays.fill(data, start, end, value);
     }
 
@@ -71,6 +72,13 @@ public final class MutableBytes {
      */
     @TruffleBoundary
     public void copyFromMutable(MutableBytes src, int srcOffset, int destOffset, int length) {
+        // Out of range is the PROGRAM's error, said as one (as Rust's copy panics): System.arraycopy answered
+        // with ArrayIndexOutOfBoundsException, a host exception (2026-12-24, mutationops).
+        if (length < 0 || srcOffset < 0 || destOffset < 0
+                || (long) srcOffset + length > src.data.length || (long) destOffset + length > data.length) {
+            throw new MezzeGuestException("bytes_copy: copying " + length + " bytes from offset " + srcOffset
+                + " of " + src.data.length + " to offset " + destOffset + " of " + data.length + " is out of range");
+        }
         System.arraycopy(src.data, srcOffset, data, destOffset, length);
     }
 
@@ -81,6 +89,7 @@ public final class MutableBytes {
     public byte[] slice(int start, int end) {
         if (start < 0) start = 0;
         if (end > data.length) end = data.length;
+        if (start >= end) return new byte[0];   // as the immutable bytes::slice: a backwards range is empty
         return Arrays.copyOfRange(data, start, end);
     }
 

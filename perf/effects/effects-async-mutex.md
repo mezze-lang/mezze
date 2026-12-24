@@ -4,16 +4,16 @@
 
 # mutex
 
-`std::effects::async::mutex` · 7 operations · 5 with a bench row · 5 with a number
+`std::effects::async::mutex` · 7 operations · 5 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `is_held_by_current_thread` | 8 553 | 20000 | 0 | — | mutexops:1 |
 | `lock` | 14 859 | 20000 | 0 | — | mutexops:2 |
-| `lock_async` | **UNMEASURED** | | | | |
+| `lock_async` | 797 300 | 100000 | 7 | — | syncmisc:15 + unlock |
 | `mutex` | 10 747 | 20000 | 0 | — | mutexops:3 |
 | `try_lock` | 10 504 | 20000 | 0 | — | mutexops:4 |
-| `unlock` | **UNMEASURED** | | | | |
+| `unlock` | 381 458 | 100000 | 3 | — | syncmisc:14 lock + unlock |
 | `with_lock` | 25 050 | 20000 | 1 | — | mutexops:5 |
 
 ## Unmeasured (2 of 7)

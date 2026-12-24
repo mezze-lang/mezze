@@ -34,11 +34,9 @@ public final class MutableSet {
 
     @TruffleBoundary
     public MezzeSet toImmutable() {
-        MezzeSet result = MezzeSet.empty();
-        for (Object elem : data) {
-            result = result.add(elem);
-        }
-        return result;
+        // Built in bulk, as `toImmutable` on a map: an add per element was 56 ns each for 2 000 (mutationops k89).
+        Object[] elems = data.toArray();
+        return MezzeSet.fromElements(elems, elems.length);
     }
 
     @TruffleBoundary

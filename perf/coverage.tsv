@@ -4245,3 +4245,51 @@ http	route	355711	1	1000000	httppure:14	2026-12-24
 http	redirect	28647	1	1000000	httppure:15	2026-12-24
 http	get_header	44027	1	1000000	httppure:16	2026-12-24
 http	or_else	524846	1	1000000	httppure:17	2026-12-24
+mutation	bytes_copy	18375	1000	2000	mutationops:5	2026-12-24
+mutation	bytes_fill_range	16533	1000	2000	mutationops:7	2026-12-24
+mutation	bytes_slice	21405	1000	2000	mutationops:13	2026-12-24
+mutation	div_int	28050	1000	2000	mutationops:43	2026-12-24
+mutation	fill_range	17621	1000	2000	mutationops:45	2026-12-24
+mutation	mod_int	28792	1000	2000	mutationops:66	2026-12-24
+mutation	bytes_reverse	664705	1000	2000	mutationops:11 per CALL on 2000 elements	2026-12-24
+mutation	deque_reverse	5344145	1000	2000	mutationops:36 per CALL on 2000 elements	2026-12-24
+mutation	deque_to_immut	15775508	1000	2000	mutationops:38 per CALL on 2000 elements	2026-12-24
+mutation	deque_to_mut	7885042	1000	2000	mutationops:39 per CALL on 2000 elements	2026-12-24
+mutation	deque_to_seq	3817361	1000	2000	mutationops:40 per CALL on 2000 elements	2026-12-24
+mutation	map_entries	41895967	1000	2000	mutationops:56 per CALL on 2000 elements	2026-12-24
+mutation	map_keys	10952162	1000	2000	mutationops:58 per CALL on 2000 elements	2026-12-24
+mutation	map_to_immut	70107812	1000	2000	mutationops:62 per CALL on 2000 elements (bulk build; was 137013648 an entry-at-a-time put)	2026-12-24
+mutation	map_to_mut	37537758	1000	2000	mutationops:63 per CALL on 2000 elements	2026-12-24
+mutation	map_values	8579637	1000	2000	mutationops:64 per CALL on 2000 elements	2026-12-24
+mutation	reverse	521979	1000	2000	mutationops:77 per CALL on 2000 elements	2026-12-24
+mutation	seq_to_immut	1793063	1000	2000	mutationops:78 per CALL on 2000 elements	2026-12-24
+mutation	seq_to_mut	924953	1000	2000	mutationops:79 per CALL on 2000 elements	2026-12-24
+mutation	set_elements	8483472	1000	2000	mutationops:85 per CALL on 2000 elements	2026-12-24
+mutation	set_to_immut	42093583	1000	2000	mutationops:89 per CALL on 2000 elements (bulk build; was 111325487)	2026-12-24
+mutation	set_to_mut	25921574	1000	2000	mutationops:90 per CALL on 2000 elements	2026-12-24
+mutation	sort	515510	1000	2000	mutationops:95 per CALL on 2000 elements	2026-12-24
+mutation	sort_by	60990442	1000	2000	mutationops:96 per CALL on 2000 elements	2026-12-24
+semaphore	acquire_n	78557	1	100000	syncmisc:1 acquire_n 2 + release_n 2	2026-12-24
+semaphore	release_n	78557	1	100000	syncmisc:1 pair with acquire_n	2026-12-24
+semaphore	try_acquire_n	57421	1	100000	syncmisc:2 + release_n	2026-12-24
+semaphore	acquire_async	671124	1	100000	syncmisc:3 + release	2026-12-24
+semaphore	acquire_n_async	850159	1	100000	syncmisc:4 + release_n	2026-12-24
+channel	recv	1811490	1	100000	syncmisc:5 send + recv, uncontended	2026-12-24
+channel	recv_any	154965	1	100000	syncmisc:6 try_send + recv_any of one; was a wrong-typed Option	2026-12-24
+channel	recv_any_timeout	1250201	1	100000	syncmisc:7 send + recv_any_timeout	2026-12-24
+channel	close	70439	1	100000	syncmisc:8 new chan + close	2026-12-24
+atom	get_and_swap	117416	1	100000	syncmisc:9	2026-12-24
+atom	add_watch	148893	1	100000	syncmisc:10 add_watch + reset (fires) + remove_watch	2026-12-24
+latch	await_latch	67269	1	100000	syncmisc:11 latch 1 + count_down + await	2026-12-24
+latch	await_latch_timeout	90353	1	100000	syncmisc:12 latch + count_down + await	2026-12-24
+latch	await_latch_async	768945	1	100000	syncmisc:13 latch + count_down + await	2026-12-24
+mutex	unlock	381458	1	100000	syncmisc:14 lock + unlock	2026-12-24
+mutex	lock_async	797300	1	100000	syncmisc:15 + unlock	2026-12-24
+waitgroup	done	73655	1	100000	syncmisc:16 add + done + wait	2026-12-24
+waitgroup	wait_async	829110	1	100000	syncmisc:17 add + done + wait_async	2026-12-24
+agent	send_off	6183593	1	100000	syncmisc:18 send_off + await_agent_timeout; await was its whole 1 s timeout on a fiber	2026-12-24
+agent	await_agent_timeout	6183593	1	100000	syncmisc:18 pair with send_off	2026-12-24
+time	monotonic	91652	1	100000	syncmisc:19 + elapsed_monotonic_since	2026-12-24
+time	elapsed_monotonic_since	91652	1	100000	syncmisc:19 pair with monotonic	2026-12-24
+time	elapsed_since	94215	1	100000	syncmisc:20 now + elapsed_since	2026-12-24
+time	current_datetime	148568	1	100000	syncmisc:21 UTC	2026-12-24

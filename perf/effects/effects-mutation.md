@@ -4,7 +4,7 @@
 
 # mutation
 
-`std::effects::mutation` · 123 operations · 117 with a bench row · 99 with a number
+`std::effects::mutation` · 123 operations · 117 with a bench row · 123 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -12,15 +12,15 @@
 | `bool_to_immut` | 8 408 | 20000 | 0 | — | mutationops:2 |
 | `bool_to_mut` | 8 602 | 20000 | 0 | — | mutationops:3 |
 | `bytes_clear` | 2 197 569 | 20000 | 109 | — | mutationops:4 |
-| `bytes_copy` | — | | | | called in mutationops, no number |
+| `bytes_copy` | 18 375 | 2000 | 9 | — | mutationops:5 |
 | `bytes_fill` | 2 198 074 | 20000 | 109 | — | mutationops:6 |
-| `bytes_fill_range` | — | | | | called in mutationops, no number |
+| `bytes_fill_range` | 16 533 | 2000 | 8 | — | mutationops:7 |
 | `bytes_get` | 6 732 | 20000 | 0 | — | mutationops:8 |
 | `bytes_len` | 713 | 20000 | 0 | — | mutationops:9 |
 | `bytes_resize` | 559 355 | 20000 | 27 | — | mutationops:10 |
-| `bytes_reverse` | — | | | | called in mutationops, no number |
+| `bytes_reverse` | 664 705 | 2000 | 332 | — | mutationops:11 per CALL on 2000 elements |
 | `bytes_set` | 6 707 | 20000 | 0 | — | mutationops:12 |
-| `bytes_slice` | — | | | | called in mutationops, no number |
+| `bytes_slice` | 21 405 | 2000 | 10 | — | mutationops:13 |
 | `bytes_swap` | 6 891 | 20000 | 0 | — | mutationops:14 |
 | `bytes_to_immut` | 1 127 651 | 20000 | 56 | — | mutationops:15 |
 | `bytes_to_mut` | 1 128 292 | 20000 | 56 | — | mutationops:16 |
@@ -43,16 +43,16 @@
 | `deque_pop_front` | 9 653 | 20000 | 0 | — | mutationops:33 |
 | `deque_push_back` | 11 055 | 20000 | 0 | — | mutationops:34 |
 | `deque_push_front` | 11 544 | 20000 | 0 | — | mutationops:35 |
-| `deque_reverse` | — | | | | called in mutationops, no number |
+| `deque_reverse` | 5 344 145 | 2000 | 2 672 | — | mutationops:36 per CALL on 2000 elements |
 | `deque_size` | 6 163 | 20000 | 0 | — | mutationops:37 |
-| `deque_to_immut` | — | | | | called in mutationops, no number |
-| `deque_to_mut` | — | | | | called in mutationops, no number |
-| `deque_to_seq` | — | | | | called in mutationops, no number |
+| `deque_to_immut` | 15 775 508 | 2000 | 7 887 | — | mutationops:38 per CALL on 2000 elements |
+| `deque_to_mut` | 7 885 042 | 2000 | 3 942 | — | mutationops:39 per CALL on 2000 elements |
+| `deque_to_seq` | 3 817 361 | 2000 | 1 908 | — | mutationops:40 per CALL on 2000 elements |
 | `deque_with_capacity` | 1 507 425 | 20000 | 75 | — | mutationops:41 |
 | `div_float` | 4 770 | 20000 | 0 | — | mutationops:42 |
-| `div_int` | — | | | | called in mutationops, no number |
+| `div_int` | 28 050 | 2000 | 14 | — | mutationops:43 |
 | `fill` | 2 213 202 | 20000 | 110 | — | mutationops:44 |
-| `fill_range` | — | | | | called in mutationops, no number |
+| `fill_range` | 17 621 | 2000 | 8 | — | mutationops:45 |
 | `float_to_immut` | 8 411 | 20000 | 0 | — | mutationops:46 |
 | `float_to_mut` | 8 867 | 20000 | 0 | — | mutationops:47 |
 | `for_range` | 770 |  |  | — | mutloops:2 (LoopNode, min of 5 processes; was 4873 bimodal) |
@@ -65,17 +65,17 @@
 | `int_to_mut` | 8 786 | 20000 | 0 | — | mutationops:53 |
 | `map_clear` | 30 003 | 20000 | 1 | — | mutationops:54 |
 | `map_contains` | 38 085 | 20000 | 1 | — | mutationops:55 |
-| `map_entries` | — | | | | called in mutationops, no number |
+| `map_entries` | 41 895 967 | 2000 | 20 947 | — | mutationops:56 per CALL on 2000 elements |
 | `map_get` | 52 281 | 20000 | 2 | — | mutationops:57 |
-| `map_keys` | — | | | | called in mutationops, no number |
+| `map_keys` | 10 952 162 | 2000 | 5 476 | — | mutationops:58 per CALL on 2000 elements |
 | `map_put` | 44 726 | 20000 | 2 | — | mutationops:59 |
 | `map_remove` | 45 649 | 20000 | 2 | — | mutationops:60 |
 | `map_size` | 24 387 | 20000 | 1 | — | mutationops:61 |
-| `map_to_immut` | — | | | | called in mutationops, no number |
-| `map_to_mut` | — | | | | called in mutationops, no number |
-| `map_values` | — | | | | called in mutationops, no number |
+| `map_to_immut` | 70 107 812 | 2000 | 35 053 | — | mutationops:62 per CALL on 2000 elements (bulk build; was 137013648 an entry-at-a-time put) |
+| `map_to_mut` | 37 537 758 | 2000 | 18 768 | — | mutationops:63 per CALL on 2000 elements |
+| `map_values` | 8 579 637 | 2000 | 4 289 | — | mutationops:64 per CALL on 2000 elements |
 | `map_with_capacity` | 8 624 | 20000 | 0 | — | mutationops:65 |
-| `mod_int` | — | | | | called in mutationops, no number |
+| `mod_int` | 28 792 | 2000 | 14 | — | mutationops:66 |
 | `mul_float` | 2 499 | 20000 | 0 | — | mutationops:67 |
 | `mul_int` | 2 167 | 20000 | 0 | — | mutationops:68 |
 | `pop` | 8 108 | 20000 | 0 | — | mutationops:69 |
@@ -86,26 +86,26 @@
 | `read_int` | 639 | 20000 | 0 | — | mutationops:74 |
 | `read_str` | 7 521 | 20000 | 0 | — | mutationops:75 |
 | `remove` | 349 713 | 20000 | 17 | — | mutationops:76 |
-| `reverse` | — | | | | called in mutationops, no number |
-| `seq_to_immut` | — | | | | called in mutationops, no number |
-| `seq_to_mut` | — | | | | called in mutationops, no number |
+| `reverse` | 521 979 | 2000 | 260 | — | mutationops:77 per CALL on 2000 elements |
+| `seq_to_immut` | 1 793 063 | 2000 | 896 | — | mutationops:78 per CALL on 2000 elements |
+| `seq_to_mut` | 924 953 | 2000 | 462 | — | mutationops:79 per CALL on 2000 elements |
 | `seq_with_capacity` | 1 517 979 | 20000 | 75 | — | mutationops:80 |
 | `set` | 7 342 | 20000 | 0 | — | mutationops:81 |
 | `set_add` | 37 363 | 20000 | 1 | — | mutationops:82 |
 | `set_clear` | 27 444 | 20000 | 1 | — | mutationops:83 |
 | `set_contains` | 31 831 | 20000 | 1 | — | mutationops:84 |
-| `set_elements` | — | | | | called in mutationops, no number |
+| `set_elements` | 8 483 472 | 2000 | 4 241 | — | mutationops:85 per CALL on 2000 elements |
 | `set_false` | 582 | 20000 | 0 | — | mutationops:86 |
 | `set_remove` | 37 037 | 20000 | 1 | — | mutationops:87 |
 | `set_size` | 22 032 | 20000 | 1 | — | mutationops:88 |
-| `set_to_immut` | — | | | | called in mutationops, no number |
-| `set_to_mut` | — | | | | called in mutationops, no number |
+| `set_to_immut` | 42 093 583 | 2000 | 21 046 | — | mutationops:89 per CALL on 2000 elements (bulk build; was 111325487) |
+| `set_to_mut` | 25 921 574 | 2000 | 12 960 | — | mutationops:90 per CALL on 2000 elements |
 | `set_toggle` | 36 572 | 20000 | 1 | — | mutationops:91 |
 | `set_true` | 526 | 20000 | 0 | — | mutationops:92 |
 | `set_with_capacity` | 9 038 | 20000 | 0 | — | mutationops:93 |
 | `size` | 3 214 | 20000 | 0 | — | mutationops:94 |
-| `sort` | — | | | | called in mutationops, no number |
-| `sort_by` | — | | | | called in mutationops, no number |
+| `sort` | 515 510 | 2000 | 257 | — | mutationops:95 per CALL on 2000 elements |
+| `sort_by` | 60 990 442 | 2000 | 30 495 | — | mutationops:96 per CALL on 2000 elements |
 | `string_append` | 15 829 | 20000 | 0 | — | mutationops:97 |
 | `string_char_at` | 3 894 | 20000 | 0 | — | mutationops:98 |
 | `string_clear` | 2 397 | 20000 | 0 | — | mutationops:99 |

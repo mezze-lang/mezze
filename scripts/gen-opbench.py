@@ -131,6 +131,12 @@ def callback(fields, ret):
         if len(names) == 1: return head + f'[{names[0]}, {names[0]}]'
     raise Skip(f'callback {{{", ".join(names)}}} -> {ret}')
 
+# Int operands that must stay in range for the op to do its work: `x` as a divisor divides by zero
+# at x = 0, and `x` as an offset or range start runs off (or backwards past) the end — the kernel then
+# times the error, not the op (mutationops div_int / bytes_copy / fill_range, 2026-12-24).
+RANGE_INTS = {'divisor': 'x % 7 + 1', 'src_offset': '1', 'dest_offset': '3', 'length': '3',
+              'start': '1', 'end': '3', 'step': 'x % 3 + 1'}
+
 INT_BY_NAME = {'i': 'n / 2', 'j': 'n / 4', 'k': '2', 'n': 'n / 2', 'size': '4',
                'start': '1', 'end': 'n / 2', 'step': '2', 'count': 'n / 2', 'index': 'n / 2'}
 
@@ -547,6 +553,8 @@ def main():
                 if scalar and (module, fname) in FIELD_OVERRIDES:
                     parts.append(f'{fname} = ' + FIELD_OVERRIDES[(module, fname)])
                     used.add(t)
+                elif scalar and t.strip() == 'Int' and fname in RANGE_INTS:
+                    parts.append(f'{fname} = ' + RANGE_INTS[fname])   # an in-range, nonzero operand
                 elif scalar and scalar_of(t, True) is not None:
                     parts.append(f'{fname} = ' + scalar_of(t, t not in used))
                     used.add(t)

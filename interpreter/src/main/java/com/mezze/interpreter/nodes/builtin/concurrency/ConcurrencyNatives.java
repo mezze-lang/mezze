@@ -1733,6 +1733,7 @@ public final class ConcurrencyNatives {
         private final ConcurrentLinkedQueue<AgentAction> actionQueue = new ConcurrentLinkedQueue<>();
         // Threads parked in await() — unparked when processing finishes or errors.
         private final ConcurrentLinkedQueue<Thread> awaitWaiters = new ConcurrentLinkedQueue<>();
+        final com.mezze.interpreter.nodes.continuation.WaitQueue waitQueue = new com.mezze.interpreter.nodes.continuation.WaitQueue();
 
         // The guest handler `set_error_handler` installed, with the handler chain it was installed under:
         // called as { agent, error } after a failed action is recorded (the agent still stops).
@@ -1847,11 +1848,12 @@ public final class ConcurrencyNatives {
                 } finally {
                     processing.set(false);
 
-                    // Wake all threads parked in await().
+                    // Wake all threads parked in await(): host threads by unpark, fibers by the queue.
                     Thread w;
                     while ((w = awaitWaiters.poll()) != null) {
                         LockSupport.unpark(w);
                     }
+                    waitQueue.signal();
 
                     // Check if more actions were added while we were finishing
                     if (!actionQueue.isEmpty() && error.get() == null) {
@@ -1876,6 +1878,13 @@ public final class ConcurrencyNatives {
                 ? System.nanoTime() + timeoutMs * 1_000_000L
                 : Long.MAX_VALUE;
 
+            // A fiber waits on the queue the worker signals. It parked on a bare deadline, which the
+            // worker's LockSupport.unpark never reaches: every await on a carrier lasted its WHOLE timeout
+            // (1 s for a 1 s timeout, 1 ms polls without one) — syncmisc k18, 2026-12-24.
+            if (com.mezze.interpreter.nodes.continuation.TaskMachine.onCarrier()) {
+                return com.mezze.interpreter.nodes.continuation.TaskMachine.waitOnQueue(waitQueue, this::idle,
+                    deadlineNanos == Long.MAX_VALUE ? 0 : deadlineNanos);
+            }
             Thread self = Thread.currentThread();
             awaitWaiters.add(self);
             try {
@@ -1898,6 +1907,8 @@ public final class ConcurrencyNatives {
                 awaitWaiters.remove(self);
             }
         }
+
+        private boolean idle() { return actionQueue.isEmpty() && !processing.get(); }
 
         @Override public String toString() { return "<agent>"; }
     }

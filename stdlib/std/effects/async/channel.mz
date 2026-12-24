@@ -66,9 +66,14 @@ pub let close: { ch: Chan 'a } -> {} <Async> = { ch } -> __native_channel_close 
 pub let is_closed: { ch: Chan 'a } -> Bool <Async> = { ch } ->
   __native_channel_is_closed { ch = ch }
 
-## Receive from the first available channel.
+## Receive from the first available channel, waiting until one has a value.
+# It called a native that only POLLED and returned an Option, under a type that promised the record: on an empty
+# channel it handed back `None`, and `.val` of a ready one was the whole `{ index, val }` (2026-12-24, syncmisc k6).
+# The timed receive parks and is woken by senders; waiting is that, repeated.
 pub let recv_any: { channels: [Chan 'a] } -> { index: Int, val: 'a } <Async> = { channels } ->
-  __native_channel_recv_any { channels = channels }
+  match recv_any_timeout { channels = channels, ms = 60000 } is
+    Some { val } -> val
+    None -> recv_any { channels = channels }
 
 ## Receive from the first available channel, or None on timeout.
 pub let recv_any_timeout

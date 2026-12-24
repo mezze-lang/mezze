@@ -4,13 +4,13 @@
 
 # latch
 
-`std::effects::async::latch` · 6 operations · 3 with a bench row · 3 with a number
+`std::effects::async::latch` · 6 operations · 3 with a bench row · 6 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `await_latch` | **UNMEASURED** | | | | |
-| `await_latch_async` | **UNMEASURED** | | | | |
-| `await_latch_timeout` | **UNMEASURED** | | | | |
+| `await_latch` | 67 269 | 100000 | 0 | — | syncmisc:11 latch 1 + count_down + await |
+| `await_latch_async` | 768 945 | 100000 | 7 | — | syncmisc:13 latch + count_down + await |
+| `await_latch_timeout` | 90 353 | 100000 | 0 | — | syncmisc:12 latch + count_down + await |
 | `count_down` | 11 671 | 20000 | 0 | — | latchops:1 |
 | `get_count` | 10 462 | 20000 | 0 | — | latchops:2 |
 | `latch` | 18 444 | 20000 | 0 | — | latchops:3 |

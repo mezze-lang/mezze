@@ -57,27 +57,27 @@ was reverted.
 
 | module | ops | benched | numbered | cover |
 |---|---|---|---|---|
-| [mutation](effects/effects-mutation.md) | 123 | 117 | 99 | 95% |
+| [mutation](effects/effects-mutation.md) | 123 | 117 | 123 | 95% |
 | [http](effects/effects-http.md) | 115 | 47 | 68 | 41% |
 | [async](effects/effects-async.md) | 75 | 33 | 60 | 44% |
 | [stm](effects/effects-stm.md) | 34 | 24 | 33 | 71% |
 | [filesystem](effects/effects-filesystem.md) | 19 | 14 | 14 | 74% |
 | [parallel](effects/effects-parallel.md) | 19 | 19 | 19 | 100% |
-| [atom](effects/effects-async-atom.md) | 18 | 15 | 15 | 83% |
+| [atom](effects/effects-async-atom.md) | 18 | 15 | 17 | 83% |
 | [random](effects/effects-random.md) | 18 | 18 | 18 | 100% |
 | [net](effects/effects-net.md) | 15 | 0 | 12 | 0% |
-| [time](effects/effects-time.md) | 12 | 10 | 7 | 83% |
-| [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 6 | 82% |
-| [agent](effects/effects-async-agent.md) | 10 | 8 | 7 | 80% |
-| [channel](effects/effects-async-channel.md) | 10 | 6 | 6 | 60% |
+| [time](effects/effects-time.md) | 12 | 10 | 11 | 83% |
+| [semaphore](effects/effects-async-semaphore.md) | 11 | 9 | 11 | 82% |
+| [agent](effects/effects-async-agent.md) | 10 | 8 | 9 | 80% |
+| [channel](effects/effects-async-channel.md) | 10 | 6 | 10 | 60% |
 | [fiber](effects/effects-async-fiber.md) | 10 | 0 | 5 | 0% |
 | [db](effects/effects-db.md) | 10 | 0 | 9 | 0% |
 | [log](effects/effects-log.md) | 10 | 7 | 7 | 70% |
 | [sample](effects/effects-sample.md) | 10 | 5 | 5 | 50% |
 | [stdin](effects/effects-stdin.md) | 8 | 0 | 4 | 0% |
-| [mutex](effects/effects-async-mutex.md) | 7 | 5 | 5 | 71% |
-| [waitgroup](effects/effects-async-waitgroup.md) | 7 | 5 | 5 | 71% |
-| [latch](effects/effects-async-latch.md) | 6 | 3 | 3 | 50% |
+| [mutex](effects/effects-async-mutex.md) | 7 | 5 | 7 | 71% |
+| [waitgroup](effects/effects-async-waitgroup.md) | 7 | 5 | 7 | 71% |
+| [latch](effects/effects-async-latch.md) | 6 | 3 | 6 | 50% |
 | [early_return](effects/effects-early_return.md) | 5 | 0 | 5 | 0% |
 | [workflow](effects/effects-workflow.md) | 4 | 0 | 4 | 0% |
 | [os](effects/effects-os.md) | 3 | 3 | 3 | 100% |
@@ -91,7 +91,7 @@ was reverted.
 | [cwd](effects/effects-cwd.md) | 1 | 1 | 1 | 100% |
 | [noop](effects/effects-noop.md) | 1 | 1 | 0 | 100% |
 | [threads](effects/effects-threads.md) | 0 | 0 | 0 | — |
-| **subtotal** | **573** | **355** | **428** | **62%** |
+| **subtotal** | **573** | **355** | **476** | **62%** |
 
 ## Codecs
 
@@ -148,12 +148,12 @@ drift from the code.
 | group | ops | benched | numbered | cover |
 |---|---|---|---|---|
 | Data structures | 631 | 620 | 618 | 98% |
-| Effects | 573 | 355 | 428 | 62% |
+| Effects | 573 | 355 | 476 | 62% |
 | Numbers and math | 102 | 96 | 96 | 94% |
 | Core types | 98 | 97 | 97 | 99% |
 | Abilities, meta and tooling | 50 | 7 | 7 | 14% |
 | Codecs | 27 | 8 | 8 | 30% |
-| **TOTAL** | **1481** | **1183** | **1254** | **80%** |
+| **TOTAL** | **1481** | **1183** | **1302** | **80%** |
 
 **Effects reads 0% and is not zero.** An effect operation is invoked
 through an ability call (`Console.println {}`, `Mut.set {}`) or a

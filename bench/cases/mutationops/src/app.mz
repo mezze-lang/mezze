@@ -116,7 +116,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mbytes = mutation::bytes_to_mut { bytes = bbase }
       let one = { x } -> do
-        mutation::bytes_copy { dest = mbytes, src = mbytes, src_offset = x, dest_offset = 3, length = 3 }
+        mutation::bytes_copy { dest = mbytes, src = mbytes, src_offset = 1, dest_offset = 3, length = 3 }
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
@@ -140,7 +140,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mbytes = mutation::bytes_to_mut { bytes = bbase }
       let one = { x } -> do
-        mutation::bytes_fill_range { bytes = mbytes, start = x, end = 3, v = 3 }
+        mutation::bytes_fill_range { bytes = mbytes, start = 1, end = 3, v = x }
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
@@ -212,7 +212,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mbytes = mutation::bytes_to_mut { bytes = bbase }
       let one = { x } -> do
-        let r = mutation::bytes_slice { bytes = mbytes, start = x, end = 3 }
+        let r = mutation::bytes_slice { bytes = mbytes, start = 1, end = 3 }
         bytes::size { b = r }
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
@@ -554,7 +554,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mint = mutation::int_to_mut { n = 0 }
       let one = { x } -> do
-        mutation::div_int { n = mint, divisor = x }
+        mutation::div_int { n = mint, divisor = x % 7 + 1 }
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
@@ -576,7 +576,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mseq = mutation::seq_to_mut { seq = base }
       let one = { x } -> do
-        mutation::fill_range { seq = mseq, start = x, end = 3, v = x }
+        mutation::fill_range { seq = mseq, start = 1, end = 3, v = x }
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }
@@ -814,7 +814,7 @@ pub let main = {} -> perform Console in perform SystemArgs in perform SystemTime
     let f = {} -> perform LocalMut in do
       let mint = mutation::int_to_mut { n = 0 }
       let one = { x } -> do
-        mutation::mod_int { n = mint, divisor = x }
+        mutation::mod_int { n = mint, divisor = x % 7 + 1 }
         0
       seq::fold { xs = base, init = 0, f = { acc, x } -> acc + one { x = x } }
     thrice { f = f }

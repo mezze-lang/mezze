@@ -4,15 +4,15 @@
 
 # waitgroup
 
-`std::effects::async::waitgroup` · 7 operations · 5 with a bench row · 5 with a number
+`std::effects::async::waitgroup` · 7 operations · 5 with a bench row · 7 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
 | `add` | 16 396 | 20000 | 0 | — | waitgroupops:1 |
-| `done` | **UNMEASURED** | | | | |
+| `done` | 73 655 | 100000 | 0 | — | syncmisc:16 add + done + wait |
 | `get_count_wg` | 8 591 | 20000 | 0 | — | waitgroupops:2 |
 | `wait` | 14 641 | 20000 | 0 | — | waitgroupops:3 |
-| `wait_async` | **UNMEASURED** | | | | |
+| `wait_async` | 829 110 | 100000 | 8 | — | syncmisc:17 add + done + wait_async |
 | `wait_group` | 10 381 | 20000 | 0 | — | waitgroupops:4 |
 | `wait_timeout` | 16 754 | 20000 | 0 | — | waitgroupops:5 |
 

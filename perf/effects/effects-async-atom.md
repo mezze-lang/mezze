@@ -4,11 +4,11 @@
 
 # atom
 
-`std::effects::async::atom` · 18 operations · 15 with a bench row · 15 with a number
+`std::effects::async::atom` · 18 operations · 15 with a bench row · 17 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `add_watch` | **UNMEASURED** | | | | |
+| `add_watch` | 148 893 | 100000 | 1 | — | syncmisc:10 add_watch + reset (fires) + remove_watch |
 | `add_watch_validated` | **UNMEASURED** | | | | |
 | `atom` | 13 916 | 20000 | 0 | — | atomops:1 |
 | `atom_validated` | 57 906 | 20000 | 2 | — | atomops:2 |
@@ -16,7 +16,7 @@
 | `compare_and_set_validated` | 4 956 | 20000 | 0 | — | atomops:4 |
 | `deref` | 7 699 | 20000 | 0 | — | atomops:4 |
 | `deref_validated` | 2 892 | 20000 | 0 | — | atomops:6 |
-| `get_and_swap` | **UNMEASURED** | | | | |
+| `get_and_swap` | 117 416 | 100000 | 1 | — | syncmisc:9 |
 | `get_and_swap_validated` | 75 395 | 20000 | 3 | — | atomops:7 |
 | `remove_watch` | 23 417 | 20000 | 1 | — | atomops:5 |
 | `remove_watch_validated` | 23 886 | 20000 | 1 | — | atomops:9 |

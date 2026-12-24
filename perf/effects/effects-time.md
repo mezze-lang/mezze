@@ -4,21 +4,21 @@
 
 # time
 
-`std::effects::time` · 12 operations · 10 with a bench row · 7 with a number · walk floor `time::current_day` = 1 ps/elem
+`std::effects::time` · 12 operations · 10 with a bench row · 11 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `current_datetime` | **UNMEASURED** | | | | |
-| `current_day` | 36 296 | 20000 | 1 | 1.0x walk | timeops:1 |
-| `current_hour` | 33 062 | 20000 | 1 | 1.0x walk | timeops:2 |
-| `current_minute` | 32 473 | 20000 | 1 | 1.0x walk | timeops:3 |
-| `current_month` | 35 233 | 20000 | 1 | 1.0x walk | timeops:4 |
-| `current_second` | 32 768 | 20000 | 1 | 1.0x walk | timeops:5 |
-| `current_year` | 35 712 | 20000 | 1 | 1.0x walk | timeops:6 |
-| `elapsed_monotonic_since` | — | | | | called in timeops, no number |
-| `elapsed_since` | — | | | | called in timeops, no number |
-| `monotonic` | — | | | | called in timeops, no number |
-| `now` | 30 269 | 20000 | 1 | 1.0x walk | timeops:10 |
+| `current_datetime` | 148 568 | 100000 | 1 | — | syncmisc:21 UTC |
+| `current_day` | 36 296 | 20000 | 1 | — | timeops:1 |
+| `current_hour` | 33 062 | 20000 | 1 | — | timeops:2 |
+| `current_minute` | 32 473 | 20000 | 1 | — | timeops:3 |
+| `current_month` | 35 233 | 20000 | 1 | — | timeops:4 |
+| `current_second` | 32 768 | 20000 | 1 | — | timeops:5 |
+| `current_year` | 35 712 | 20000 | 1 | — | timeops:6 |
+| `elapsed_monotonic_since` | 91 652 | 100000 | 0 | — | syncmisc:19 pair with monotonic |
+| `elapsed_since` | 94 215 | 100000 | 0 | — | syncmisc:20 now + elapsed_since |
+| `monotonic` | 91 652 | 100000 | 0 | — | syncmisc:19 + elapsed_monotonic_since |
+| `now` | 30 269 | 20000 | 1 | — | timeops:10 |
 | `sleep` | **UNMEASURED** | | | | |
 
 ## Unmeasured (2 of 12)
