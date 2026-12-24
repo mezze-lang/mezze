@@ -4,7 +4,7 @@
 
 # filesystem
 
-`std::effects::filesystem` · 19 operations · 14 with a bench row · 18 with a number
+`std::effects::filesystem` · 19 operations · 14 with a bench row · 19 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -21,7 +21,7 @@
 | `lines` | 44 694 | 1000000 | 0 | — | fsstream:4 per line inside with_read; was 1739885 |
 | `read_text` | 81 913 | 20000 | 4 | — | filesystemops:11 |
 | `read_text_or` | 79 550 | 20000 | 3 | — | filesystemops:12 |
-| `watch` | **UNMEASURED** | | | | |
+| `watch` | 690 000 | 1000 | 690 | — | fsstream:5 minus fsstream:6 (MemoryFileWatch: 1000 writes then drain, 7 984 406 vs 7 293 542 ps a file; NOISY, an estimate; past CAP = 1024 events a watch reports one Overflow) |
 | `with_lines` | 46 623 | 1000000 | 0 | — | fsstream:3 per line, 64 KiB chunks; was 1748035 (substring per line) |
 | `with_read` | 4 865 820 | 20000 | 243 | — | fsstream:2 open + read_chunk 16 B + close, real file |
 | `with_write` | 27 106 219 | 20000 | 1 355 | — | fsstream:1 open (Write) + write_chunk 16 B + close, real file |

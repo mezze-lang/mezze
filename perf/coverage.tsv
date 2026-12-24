@@ -4346,3 +4346,4 @@ fiber	wait_for_ready	1567078	1	1	fiberloop:2 (FifoCoop's idle wait, same loop)	2
 net	mock_network	40033	1	100000	miscops:21	2026-12-24
 net	udp_port	40500	1	100000	miscops:22 (a bound NativeUdp loopback socket)	2026-12-24
 net	serve	106983726	1	1	= serve_on after bind: netio:2 (accept + handler per connection)	2026-12-24
+filesystem	watch	690000	1	1000	fsstream:5 minus fsstream:6 (MemoryFileWatch: 1000 writes then drain, 7 984 406 vs 7 293 542 ps a file; NOISY, an estimate; past CAP = 1024 events a watch reports one Overflow)	2026-12-24

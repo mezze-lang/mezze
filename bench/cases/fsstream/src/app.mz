@@ -3,7 +3,8 @@
 ## 3-4: one fold over a prebuilt n-line file (not timed) — ps per line.
 ##   1 with_write + write_chunk of 16 bytes     2 with_read + read_chunk of 16 bytes
 ##   3 with_lines (64 KiB chunks), count        4 lines inside with_read (64 KiB chunks), sum of sizes
-use std::effects::filesystem::{ FileSystem, FileStreaming, LocalFileSystem, LocalFileStreaming, with_lines, lines, with_read, with_write, write_text, OpenMode }
+##   5 MemoryFileWatch: n writes, then `watch` drains the events   6 the same n writes, no watch (control)
+use std::effects::filesystem::{ MemoryDisk, MemoryFileSystem, MemoryFileWatch, FileWatch, watch, FileSystem, FileStreaming, LocalFileSystem, LocalFileStreaming, with_lines, lines, with_read, with_write, write_text, OpenMode }
 use std::collections::seq
 use std::collections::bytes
 use std::str
@@ -59,6 +60,16 @@ let kernel: { k: Int, n: Int, dir: Str } -> ({} -> Int <FileStreaming>) <FileSys
     Ok { val } -> val
     Err { ... } -> 0 - 1
 
+let watched = { k, n } -> perform MemoryDisk in perform MemoryFileSystem in perform MemoryFileWatch in do
+  FileSystem.create_directory { path = "/d" }
+  match FileWatch.watch { path = "/d", recursive = False } is
+    Err { ... } -> 0 - 1
+    Ok { val = h } -> do
+      let w = seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> match write_text { path = "/d/f$(int::to_str { n = x })", text = "x" } is
+        Ok { ... } -> acc + 1
+        Err { ... } -> acc }
+      if k == 5 then watch { handle = h, timeout_ms = 0, init = 0, f = { acc, x } -> acc + 1 } else w
+
 pub let main = {} -> perform Console in perform SystemArgs in perform LocalFileSystem in perform LocalFileStreaming in do
   let args = argv {}
   let k = arg_at { args = args, i = 0, def = 1 }
@@ -66,4 +77,5 @@ pub let main = {} -> perform Console in perform SystemArgs in perform LocalFileS
   let dir = match seq::get { xs = args, i = 2 } is
     Some { val } -> val
     None -> "/tmp"
-  run { name = "$(int::to_str { n = k }) fs", n = n, f = kernel { k = k, n = n, dir = dir } }
+  if k >= 5 then run { name = "$(int::to_str { n = k }) fs", n = n, f = {} -> watched { k = k, n = n } }
+  else run { name = "$(int::to_str { n = k }) fs", n = n, f = kernel { k = k, n = n, dir = dir } }
