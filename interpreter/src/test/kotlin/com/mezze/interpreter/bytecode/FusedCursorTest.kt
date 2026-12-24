@@ -256,4 +256,33 @@ class FusedCursorTest {
         assertEquals(15L, got)
         assertTrue(emitted.any { it.endsWith("(Cursor)") }, "did not fuse through the cursor: $emitted")
     }
+
+    // A map's `find` answers the entry `{ k, v }`: unique matches by key and by value, a miss, every storage size.
+    @Test
+    fun `map find answers the entry`() {
+        for (n in listOf(1, 8, 9, 32, 33, 100, 1500)) {
+            emitted.clear()
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::map
+                use std::collections::list
+                let main = {} -> do
+                  let m = map::from_list { xs = list::from_seq { xs = seq::map { xs = seq::range { start = 0, end = $n }, f = { x } -> { k = x, v = x * 3 + 1 } } } }
+                  let a = match map::find { m = m, p = { k, v } -> k == ${n / 2} } is
+                    Some { val } -> val.k * 1000 + val.v
+                    None -> 0 - 1
+                  let b = match map::find { m = m, p = { k, v } -> v == ${3 * (n - 1) + 1} } is
+                    Some { val } -> val.k
+                    None -> 0 - 1
+                  let c = match map::find { m = m, p = { k, v } -> v == 0 } is
+                    Some { val } -> 0 - 2
+                    None -> 7
+                  a * 100000 + b * 10 + c
+                main {}
+            """.trimIndent() + "\n")
+            val h = n / 2
+            assertEquals(((h * 1000L + 3 * h + 1) * 100000L) + (n - 1) * 10L + 7, got, "map find n=$n")
+            assertTrue(emitted.any { it.endsWith("(Cursor)") }, "map find n=$n did not fuse through the cursor: $emitted")
+        }
+    }
 }

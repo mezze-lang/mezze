@@ -19,7 +19,7 @@
 | `filter` | 19 292 | 20000 | 0 | — | mapops:9 |
 | `filter_keys` | 23 020 | 20000 | 1 | — | mapops:10 |
 | `filter_values` | 22 716 | 20000 | 1 | — | mapops:11 |
-| `find` | 12 505 | 20000 | 0 | — | mapops:12 |
+| `find` | 3 813 | 20000 | 0 | — | mapops (pair cursor, long pairs) |
 | `flat_map` | **UNMEASURED** | | | | |
 | `fold` | 4 835 | 20000 | 0 | — | mapops2:1 |
 | `from_iter` | 63 622 | 20000 | 3 | — | mapops2:2 |

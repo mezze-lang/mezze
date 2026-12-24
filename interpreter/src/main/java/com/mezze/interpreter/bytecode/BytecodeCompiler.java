@@ -9194,7 +9194,15 @@ public final class BytecodeCompiler {
                     b.beginStoreLocal(foundSlot);
                       b.emitLoadObjectConstant(Boolean.TRUE);
                     b.endStoreLocal();
-                    if (sc.kind() == FusedSinkMode.ShortCircuitKind.FIND) {
+                    if (sc.kind() == FusedSinkMode.ShortCircuitKind.FIND && pairCursor) {
+                        // A map's `find` answers the ENTRY, `{ k, v }` — the record the predicate was called with.
+                        b.beginStoreLocal(resultSlot);
+                          b.beginMakeRecord2(sc.predPeel().zipPair());
+                            b.emitLoadLocal(xSlot);
+                            b.emitLoadLocal(zipSndLocal);
+                          b.endMakeRecord2();
+                        b.endStoreLocal();
+                    } else if (sc.kind() == FusedSinkMode.ShortCircuitKind.FIND) {
                         b.beginStoreLocal(resultSlot);
                           b.emitLoadLocal(xSlot);
                         b.endStoreLocal();

@@ -1953,7 +1953,8 @@ object ChainCanonicalizer {
             }
             // ── A MAP's any / all / none: a `{ k, v }` predicate over a PAIR cursor (2026-12-24) ──
             node.ownerKind == CollectionKind.MAP && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
-                (node.opKind == NativeOp.ANY || node.opKind == NativeOp.ALL || node.opKind == NativeOp.NONE_MATCH) ->
+                (node.opKind == NativeOp.ANY || node.opKind == NativeOp.ALL || node.opKind == NativeOp.NONE_MATCH ||
+                    node.opKind == NativeOp.FIND) ->
                 buildMapPairPredicate(mr, node)
             // ── Any / All / Find / None / Partition (predicate sinks) ──
             node.isElementOp(NativeOp.ANY) ->
@@ -2092,8 +2093,8 @@ object ChainCanonicalizer {
      * `map::any` / `all` / `none` over a bare map: the entries walked through a PAIR cursor (keys and values in
      * parallel chunks), the `{ k, v }` predicate called with both from the loop's locals — the call a zip of a
      * map's keys and values already makes. The native called it through an indirect call per entry: 12.5-13.8
-     * ns/elem (mapops, 2026-12-23). Bare maps only, and not `find` (its `{ k, v }` record would be built by the
-     * zip's synthesis under other names).
+     * ns/elem (mapops, 2026-12-23). Bare maps only. `find` answers the matching entry as the `{ k, v }` record
+     * the predicate was called with (emitFusedLoop, pair cursor).
      */
     private fun buildMapPairPredicate(mr: MakeRecordIR, node: CallNativeIR): FusedChainIR? {
         var m: NodeIR? = null; var p: NodeIR? = null
@@ -2104,6 +2105,7 @@ object ChainCanonicalizer {
             NativeOp.ANY -> SinkIR.Any(pLambda)
             NativeOp.ALL -> SinkIR.All(pLambda)
             NativeOp.NONE_MATCH -> SinkIR.None(pLambda)
+            NativeOp.FIND -> SinkIR.Find(pLambda)   // the emitter answers the `{ k, v }` entry for a pair cursor
             else -> return null
         }
         return FusedChainIR(SourceIR.RawCursor(src, pairs = true), emptyList(), sink, node.src)

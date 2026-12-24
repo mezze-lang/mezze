@@ -4101,3 +4101,4 @@ nonemptylist	all	1258	1200	20000	nonemptylistops (chunked cursor)	2026-12-24
 map	any	3915	1200	20000	mapops:2 (pair cursor, long pairs)	2026-12-24
 map	all	3748	1200	20000	mapops:1 (pair cursor, long pairs)	2026-12-24
 map	none	3987	1200	20000	mapops (pair cursor, long pairs)	2026-12-24
+map	find	3813	1200	20000	mapops (pair cursor, long pairs)	2026-12-24
