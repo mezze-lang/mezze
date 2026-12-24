@@ -81,4 +81,25 @@ class SpanFusionTest {
         assertEquals(20L * 100 + 30, got)
         assertTrue(emitted.isNotEmpty(), "the span's take_while did not fuse: $emitted")
     }
+
+    // list::span is a one-pass native now (not rewritten: no gain for a list). Its split at every cut point.
+    @Test
+    fun `list span splits`() {
+        for (n in listOf(0, 1, 5, 100)) for (cut in listOf(0, 1, n / 2, n, n + 3)) {
+            emitted.clear()
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::list
+                let main = {} -> do
+                  let xs = list::from_seq { xs = seq::range { start = 0, end = $n } }
+                  let r = list::span { xs = xs, p = { x } -> x < $cut }
+                  list::size { xs = r.l } * 1000000 + list::size { xs = r.r } * 1000 +
+                    list::fold_left { xs = r.r, init = 0, f = { acc, x } -> (acc * 3 + x + 1) % 997 }
+                main {}
+            """.trimIndent() + "\n")
+            val xs = (0 until n).toList()
+            val l = xs.takeWhile { it < cut }; val r = xs.drop(l.size)
+            assertEquals(l.size * 1000000L + r.size * 1000L + r.fold(0L) { acc, x -> (acc * 3 + x + 1) % 997 }, got, "n=$n cut=$cut")
+        }
+    }
 }

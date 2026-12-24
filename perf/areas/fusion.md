@@ -544,8 +544,8 @@ one Java loop inside an operation, with the cursor's branches added, and the SIM
 
 STILL OPEN (2026-12-24): a branch-free (vector) filter over the cursor's long chunks would close the set case;
 map chains WITH stages still run the native (map `find` fuses since 2026-12-24: 12.4 -> 3.8) (map any/all/none fuse through a PAIR cursor:
-11.5 -> 3.9 ns/elem; nonemptylist any/all through the plain one: 4.3 -> 1.3); `seq::span` fuses since 2026-12-24 (a take_while + drop rewrite: 14.0 -> 6.3); list and deque `span` do not —
-fuses only if inlined at its call site, which a two-statement stdlib body is not.
+11.5 -> 3.9 ns/elem; nonemptylist any/all through the plain one: 4.3 -> 1.3); `seq::span` fuses since 2026-12-24 (a take_while + drop rewrite: 14.0 -> 6.3); list::span is a one-walk
+native (24.1 -> 17.3; the rewrite gave a list nothing), deque::span stays native (no Deque-building sink).
 NOT TO DO: sorted_map has no any / all / none to fuse. ITER must not take the cursor: the cursor reads up to a
 chunk AHEAD, which is invisible for a collection in memory but not for an iterator whose elements are computed —
 an element that errors (or never ends) beyond the point where `any` stops would be computed anyway. A one-element

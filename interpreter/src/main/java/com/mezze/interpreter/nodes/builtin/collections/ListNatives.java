@@ -970,24 +970,6 @@ public final class ListNatives {
         );
     }
 
-    public static MezzeRecord span(MezzeList list, MezzeFunction predicate,
-                                   com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
-        var ctx = ScalarCall.prepare1(predicate, "x");
-        Object[] src = list.toArray();
-        int splitIdx = 0;
-        for (int i = 0; i < src.length; i++) {
-            Object result = ctx.call1(callNode, src[i]);
-            if (result instanceof Boolean && (Boolean) result) {
-                splitIdx++;
-            } else {
-                break;
-            }
-        }
-        return MezzeRecord.fromFields(
-            new String[]{"l", "r"},
-            new Object[]{list.slice(0, splitIdx), list.slice(splitIdx, list.size())}
-        );
-    }
 
 
 
@@ -1037,6 +1019,28 @@ public final class ListNatives {
             }
         }
         return MezzeList.of(results.toArray());
+    }
+
+    private static final String[] FIELD_L_R = {"l", "r"};
+
+    /**
+     * `list::span` in ONE walk (2026-12-24): the prefix while `p` holds, then the rest — sharing the cells (this
+     * native existed, unused, copying the whole list into an array first). The stdlib `span` was
+     * `{ take_while, drop_while }`, then take_while plus a counted drop: listops 24 1xx -> 17 337 ps/elem.
+     * `p` runs on each prefix element and the first failure, once.
+     */
+    public static MezzeRecord span(MezzeList list, MezzeFunction predicate,
+                                   com.oracle.truffle.api.nodes.IndirectCallNode callNode) {
+        var ctx = ScalarCall.prepare1(predicate, "x");
+        int k = 0;
+        MezzeList cur = list;
+        while (!cur.isEmpty()) {
+            Object result = ctx.call1(callNode, cur.head());
+            if (!(result instanceof Boolean b) || !b) break;
+            k++;
+            cur = cur.tail();
+        }
+        return MezzeRecord.fromFields(FIELD_L_R, new Object[]{list.take(k), cur});
     }
 
     public static MezzeList takeWhile(MezzeList list, MezzeFunction predicate,

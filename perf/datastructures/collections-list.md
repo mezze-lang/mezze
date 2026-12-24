@@ -90,7 +90,7 @@
 | `sort` | 9 573 | 20000 | 0 | — | listops:77 |
 | `sort_by` | 17 664 | 20000 | 0 | — | listops:78 |
 | `sort_by_key` | 46 094 | 20000 | 2 | — | listops:79 |
-| `span` | 19 152 | 20000 | 0 | — | listops:82 |
+| `span` | 17 337 | 20000 | 0 | — | listops:82 (one-walk native; stdlib body was ~24 100) |
 | `split_at` | 11 505 | 20000 | 0 | — | listops2:4 |
 | `stddev` | 4 561 | 20000 | 0 | — | listops:80 |
 | `sum` | 1 484 | 20000 | 0 | — | listops:81 |

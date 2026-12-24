@@ -338,16 +338,13 @@ pub let split_at
     r = drop { xs = xs, n = i },
   }
 
-# take_while, then drop by the prefix's length: one predicate call per element (2026-12-23).
+# One walk (a native, so a call site can fuse it); the predicate runs once per element. It was
+# `{ take_while, drop_while }`, which ran it twice on the prefix (2026-12-23).
 ## Splits into prefix where predicate holds and the rest.
 pub let span
   : { xs: List 'a, p: { x: 'a } -> Bool <...> }
   -> { l: List 'a, r: List 'a } <...>
-  = { xs, p } -> do
-    # Was `{ l = take_while, r = drop_while }`: the predicate ran TWICE on every prefix element, so an
-    # effectful `p` performed its effects twice. Now once, as `seq::span` and `deque::span` do.
-    let l = take_while { xs = xs, p = p }
-    { l = l, r = drop { xs = xs, n = size { xs = l } } }
+  = { xs, p } -> __native_list_span { xs = xs, p = p }
 
 let dedup_with_eq: { xs: List 'a, eq: { a: 'a, b: 'a } -> Bool } -> List 'a = { xs, eq } ->
   __native_list_dedup { xs = xs, eq = eq }

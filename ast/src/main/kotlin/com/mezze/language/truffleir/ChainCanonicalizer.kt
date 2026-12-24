@@ -2112,7 +2112,11 @@ object ChainCanonicalizer {
      */
     private fun trySpanAsTakeWhile(node: NodeIR, ext: FrameExtender): NodeIR? {
         if (node !is CallNativeIR || node.args.isNotEmpty()) return null
+        // Seq only. A LIST measured no gain (listops, 2026-12-24: one-pass native 17 337 ps/elem, rewritten
+        // 17 077 — building the cons cells is the cost either way). Not deque: the fused sinks build a Seq or
+        // a List, never a Deque.
         if (node.name != NativeHofNames.native(NativeHofNames.SEQ, "span")) return null
+        val coll = NativeHofNames.SEQ
         if (System.getenv("MEZZE_NO_SPAN_REWRITE") != null) return null
         val mr = node.arg as? MakeRecordIR ?: return null
         var xs: NodeIR? = null; var p: NodeIR? = null
@@ -2122,7 +2126,7 @@ object ChainCanonicalizer {
         val pred = p ?: return null
         val pLambda = asMakeLambda(pred) ?: return null
         fun nat(op: String, vararg fields: Pair<String, NodeIR>): CallNativeIR {
-            val name = NativeHofNames.native(NativeHofNames.SEQ, op)
+            val name = NativeHofNames.native(coll, op)
             return CallNativeIR(
                 name = name,
                 arg = MakeRecordIR(fields.map { FieldIR(it.first, it.second) }, node.src),
