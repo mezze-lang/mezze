@@ -1,0 +1,114 @@
+## THE STREAMING / JSON HTTP OPERATIONS WITHOUT A NUMBER (2026-12-24). 1-3 are REAL I/O: a Helidon server in this
+## process on 127.0.0.1 (port 0) and SimpleHttpClient + SimpleHttpDownload calling it; ps per REQUEST.
+## 4-7 need no network: ps per call. 8: websocket messages over an in-memory socket_pair; ps per message.
+## Args: <k> <n> <dir>.
+##   1 GET /events: `sse` sends 10 events, the client folds `events`
+##   2 GET /big: `response_stream` of 10 x 16 KiB, the client folds `with_download` + `chunks`
+##   3 GET /file: `response_file` of a 64 KiB file (64 KiB chunks), the client reads it whole
+##   4 response_json of a 3-field object       5 with_json of the same on a request
+##   6 json_result of an Ok response           7 json_or of an Ok response
+##   8 n messages sent on one end of a socket_pair, folded on the other with `messages`
+use std::effects::http::{ HttpServer, HelidonHttpServerWith, ServerConfig, SimpleHttpClient, SimpleHttpDownload, HttpClient, HttpDownload,
+  route, otherwise, request, not_found, sse, sse_event, events, with_download, chunks, response_stream, response_file, response_json,
+  with_json, json_result, json_or, default_http_config, socket_pair, messages, WebSocket, NativeWebSocket, Message, Method, Response }
+use std::codec::json::{ Json }
+use std::effects::filesystem::{ FileSystem, FileStreaming, LocalFileSystem, LocalFileStreaming, write_text }
+use std::effects::async::{ Async, LoomAsync }
+use std::collections::seq
+use std::collections::map
+use std::collections::bytes
+use std::collections::iter
+use std::effects::log::{ println, Console }
+use std::effects::time::{ SystemTime, monotonic }
+use std::datetime::{ duration_to_nanos, sub_duration }
+use std::effects::args::{ SystemArgs, argv }
+use std::option
+use std::int
+use std::str
+
+let arg_at = { args, i, def } -> match seq::get { xs = args, i = i } is
+  Some { val } -> match int::from_str { s = val } is
+    Some { val = v } -> v
+    None -> def
+  None -> def
+
+let time_it = { f } -> perform SystemTime in do
+  let t0 = monotonic {}
+  let r = f {}
+  let t1 = monotonic {}
+  { result = r, ns = duration_to_nanos { d = sub_duration { a = t1, b = t0 } } }
+
+let report = { name, n, r } ->
+  println { msg = "$(name)  $(int::to_str { n = r.ns * 1000 / n }) ps/elem  sum=$(int::to_str { n = r.result })" }
+
+let run = { name, n, f } -> do
+  f {}
+  f {}
+  f {}
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+  report { name = name, n = n, r = time_it { f = f } }
+
+let walk = { n, one } -> seq::fold { xs = seq::range { start = 0, end = n }, init = 0, f = { acc, x } -> acc + one { x = x } }
+
+let config: ServerConfig = { port = 0, host = "127.0.0.1", workers = 4, stream_bodies = False, helidon_print_log = Silent }
+let blk: Bytes = bytes::from_str { s = str::repeat { s = "0123456789abcdef", n = 1024 } }
+let obj: Json = JObject { fields = [{ key = "a", value = JInt { val = 1 } }, { key = "b", value = JString { val = "two" } }, { key = "c", value = JBool { val = True } }] }
+let ok_json: Result Response HttpError = Ok { val = response_json { body = obj } }
+
+let app = { file } -> otherwise {
+  routes = route { method = Get, path = "/events", handler = { m } -> sse { f = { send } ->
+    seq::for_each { xs = seq::range { start = 0, end = 10 }, f = { x } -> send { ev = sse_event { data = "e" } } } } },
+  fallback = { req } -> if req.url == "/big" then response_stream { status = 200, headers = map::empty {}, chunks = iter::from_seq { xs = [blk, blk, blk, blk, blk, blk, blk, blk, blk, blk] } }
+    else if req.url == "/file" then (perform LocalFileStreaming in match response_file { path = file, chunk_bytes = 65536 } is
+      Ok { val } -> val
+      Err { ... } -> not_found { body = "nofile" })
+    else not_found { body = "no" },
+}
+
+let served = { k, n, dir } -> do
+  let file = "$(dir)/http64k.bin"
+  perform LocalFileSystem in write_text { path = file, text = str::repeat { s = "0123456789abcdef", n = 4096 } }
+  perform HelidonHttpServerWith { config = config } in perform SimpleHttpClient in perform SimpleHttpDownload in
+    match HttpServer.serve { handler = app { file = file } } is
+      Err { ... } -> println { msg = "serve failed" }
+      Ok { val = h } -> do
+        let base = "http://127.0.0.1:$(int::to_str { n = h.port })"
+        if k == 1 then run { name = "1 sse events", n = n, f = {} -> walk { n = n, one = { x } -> match events { req = request { url = "$(base)/events" }, config = default_http_config, init = 0, f = { acc, ev } -> acc + 1 } is
+          Ok { val } -> val
+          Err { ... } -> 0 - 1 } }
+        else if k == 2 then run { name = "2 download chunks", n = n, f = {} -> walk { n = n, one = { x } -> match with_download { req = request { url = "$(base)/big" }, config = default_http_config, f = { resp, reader } -> chunks { reader = reader, chunk_bytes = 65536, init = 0, f = { acc, x } -> acc + bytes::size { b = x } } } is
+          Ok { val } -> val / 16384
+          Err { ... } -> 0 - 1 } }
+        else run { name = "3 response_file", n = n, f = {} -> walk { n = n, one = { x } -> match request { url = "$(base)/file" }.send {} is
+          Ok { val } -> bytes::size { b = val.body } / 65536
+          Err { ... } -> 0 - 1 } }
+        h.stop {}
+
+let pure = { k, n } ->
+  if k == 4 then run { name = "4 response_json", n = n, f = {} -> walk { n = n, one = { x } -> (response_json { body = obj }).status - 200 + x } }
+  else if k == 5 then run { name = "5 with_json", n = n, f = {} -> walk { n = n, one = { x } -> do
+    let r = with_json { req = request { url = "/j" }, val = obj }
+    x } }
+  else if k == 6 then run { name = "6 json_result", n = n, f = {} -> walk { n = n, one = { x } -> match json_result { resp = ok_json } is
+    Ok { ... } -> x
+    Err { ... } -> 0 - 1 } }
+  else if k == 7 then run { name = "7 json_or", n = n, f = {} -> walk { n = n, one = { x } -> match json_or { resp = ok_json, def = JNull } is
+    JObject { ... } -> x
+    _ -> 0 - 1 } }
+  else run { name = "8 ws messages", n = n, f = {} -> perform NativeWebSocket in do
+    let p = socket_pair {}
+    seq::for_each { xs = seq::range { start = 0, end = n }, f = { x } -> do
+      WebSocket.send { socket = p.a, msg = Text { text = "m" } }
+      {} }
+    WebSocket.close { socket = p.a }
+    messages { socket = p.b, init = 0, f = { acc, msg } -> acc + 1 } }
+
+pub let main = {} -> perform Console in perform SystemArgs in do
+  let args = argv {}
+  let k = arg_at { args = args, i = 0, def = 1 }
+  let n = arg_at { args = args, i = 1, def = 1000 }
+  let dir = match seq::get { xs = args, i = 2 } is
+    Some { val } -> val
+    None -> "/tmp"
+  if k <= 3 then served { k = k, n = n, dir = dir } else pure { k = k, n = n }

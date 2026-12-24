@@ -4,7 +4,7 @@
 
 # http
 
-`std::effects::http` · 115 operations · 47 with a bench row · 99 with a number
+`std::effects::http` · 115 operations · 47 with a bench row · 109 with a number
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
@@ -15,14 +15,14 @@
 | `body_str` | 40 346 | 20000 | 2 | — | httpops:4 |
 | `catching` | 185 157 | 100000 | 1 | — | httpmock:25 or_throw of an Ok, dispatched |
 | `catching_any` | 182 711 | 100000 | 1 | — | httpmock:26 never-thrown Str error, dispatched |
-| `chunks` | **UNMEASURED** | | | | |
+| `chunks` | 628 330 692 | 2000 | 314 165 | — | httpstream:2 (= with_download kernel; 160 KiB a request) |
 | `client` | 26 257 | 100000 | 0 | — | httpmock:10 |
 | `created` | 24 735 | 20000 | 1 | — | httpops:5 |
 | `default_http_config` | 19 727 | 100000 | 0 | — | httpmock:30 + default_server_config |
 | `default_server_config` | 19 727 | 100000 | 0 | — | httpmock:30 (read with default_http_config) |
 | `delete_request` | 24 984 | 20000 | 1 | — | httpops:6 |
 | `ensure_ok` | 13 511 | 1000000 | 0 | — | httppure:7 |
-| `events` | **UNMEASURED** | | | | |
+| `events` | 366 839 044 | 2000 | 183 419 | — | httpstream:1 (= the sse kernel, client side) |
 | `fetch_all` | 22 876 525 | 20000 | 1 143 | — | httpmock:27 4 urls on MockHttpClient (LoomAsync); 2 of ~35 runs HUNG at 20 000 calls (with fetch_all_ok), not reproduced since |
 | `fetch_all_ok` | 24 147 225 | 20000 | 1 207 | — | httpmock:28 4 urls; see fetch_all |
 | `format_error` | 29 128 | 1000000 | 0 | — | httppure:9 |
@@ -42,12 +42,12 @@
 | `is_server_error` | 25 194 | 20000 | 1 | — | httpops:15 |
 | `is_server_issue` | 4 291 | 1000000 | 0 | — | httppure:8 |
 | `is_success` | 24 343 | 20000 | 1 | — | httpops:16 |
-| `json_or` | **UNMEASURED** | | | | |
-| `json_result` | **UNMEASURED** | | | | |
+| `json_or` | 574 530 | 100000 | 5 | — | httpstream:7 of an Ok response |
+| `json_result` | 509 478 | 100000 | 5 | — | httpstream:6 of an Ok response |
 | `make_full_request` | 4 242 | 1000000 | 0 | — | httppure:5 |
 | `make_request` | 24 395 | 20000 | 1 | — | httpops:17 |
 | `match_path` | 436 882 | 20000 | 21 | — | httpops:1 |
-| `messages` | **UNMEASURED** | | | | |
+| `messages` | 207 412 | 100000 | 2 | — | httpstream:8 per message: send on a socket_pair end + fold on the other (NativeWebSocket) |
 | `mock_delete` | 401 509 | 100000 | 4 | — | httpmock:4 (a builder; NOISY 2-8x run to run) |
 | `mock_get` | 228 829 | 100000 | 2 | — | httpmock:1 (a builder; NOISY 2-8x run to run) |
 | `mock_http_rules` | 19 716 | 100000 | 0 | — | httpmock:9 |
@@ -89,8 +89,8 @@
 | `redirect_with` | 19 921 | 20000 | 0 | — | httpops:31 |
 | `request` | 23 538 | 20000 | 1 | — | httpops:32 |
 | `request_header` | 34 201 | 20000 | 1 | — | httpops:33 |
-| `response_file` | **UNMEASURED** | | | | |
-| `response_json` | **UNMEASURED** | | | | |
+| `response_file` | 367 243 416 | 2000 | 183 621 | — | httpstream:3 per REQUEST: a 64 KiB file in 64 KiB chunks, read whole by the client |
+| `response_json` | 243 137 | 100000 | 2 | — | httpstream:4 a 3-field object |
 | `response_ok_text` | 20 328 | 20000 | 1 | — | httpops:34 |
 | `response_status` | 26 255 | 20000 | 1 | — | httpops:35 |
 | `response_stream` | 73 315 | 100000 | 0 | — | httpmock:21 |
@@ -101,7 +101,7 @@
 | `segments` | 96 896 | 20000 | 4 | — | httpops:7 |
 | `server_error` | 26 921 | 20000 | 1 | — | httpops:37 |
 | `socket_pair` | 156 821 | 100000 | 1 | — | httpmock:24 |
-| `sse` | **UNMEASURED** | | | | |
+| `sse` | 366 839 044 | 2000 | 183 419 | — | httpstream:1 per REQUEST: server sse sends 10 events, client folds events (SimpleHttpClient: a fresh connection, GET floor 122 532 685) |
 | `sse_event` | 99 658 | 1000000 | 0 | — | httppure:12 |
 | `sse_format` | 99 658 | 1000000 | 0 | — | httppure:12 |
 | `sse_parse` | 241 256 | 1000000 | 0 | — | httppure:13 |
@@ -114,11 +114,11 @@
 | `with_bearer` | 49 288 | 20000 | 2 | — | httpops:41 |
 | `with_body` | 17 940 | 1000000 | 0 | — | httppure:3 |
 | `with_content_type` | 48 302 | 20000 | 2 | — | httpops:42 |
-| `with_download` | **UNMEASURED** | | | | |
+| `with_download` | 628 330 692 | 2000 | 314 165 | — | httpstream:2 per REQUEST: response_stream of 10 x 16 KiB folded with chunks |
 | `with_graceful_shutdown` | **UNMEASURED** | | | | |
 | `with_header` | 40 714 | 20000 | 2 | — | httpops:43 |
 | `with_headers` | 91 358 | 1000000 | 0 | — | httppure:4 |
-| `with_json` | **UNMEASURED** | | | | |
+| `with_json` | 364 252 | 100000 | 3 | — | httpstream:5 the same object on a request |
 | `with_method` | 24 926 | 20000 | 1 | — | httpops:44 |
 | `with_query` | 168 022 | 20000 | 8 | — | httpops:45 |
 | `with_text` | 50 747 | 20000 | 2 | — | httpops:46 |
@@ -128,7 +128,7 @@
 
 `auth_header`, `catching`, `catching_any`, `chunks`, `client`, `default_http_config`, `default_server_config`, `ensure_ok`, `events`, `fetch_all`, `fetch_all_ok`, `format_error`, `from_json_result`, `helidon_log_level_name`, `incoming_streamed`, `is_client_issue`, `is_retryable`, `is_server_issue`, `json_or`, `json_result`, `make_full_request`, `messages`, `mock_delete`, `mock_get`, `mock_http_rules`, `mock_json`, `mock_otherwise`, `mock_post`, `mock_put`, `mock_rules`, `mock_status`, `mocks`, `no_base_client`, `on_delete`, `on_err`, `on_get`, `on_head`, `on_method`, `on_ok`, `on_options`, `on_patch`, `on_post`, `on_put`, `one_decoded`, `or_else`, `or_throw`, `otherwise`, `query_decoded`, `response_file`, `response_json`, `response_stream`, `retry`, `route`, `router`, `routes`, `socket_pair`, `sse`, `sse_event`, `sse_format`, `sse_parse`, `text_or`, `text_result`, `with_auth`, `with_body`, `with_download`, `with_graceful_shutdown`, `with_headers`, `with_json`
 
-## Rows that bind to no declared op (5)
+## Rows that bind to no declared op (6)
 
 Measured, but not a `pub let` of this module — usually a REGIME
 of a neighbouring op rather than an op of its own. The number is
@@ -141,6 +141,7 @@ real; the name needs a home.
 | `http::query_param_findpairs` | 276 754 | httpops:5 |
 | `http::query_param_findpairs_typed` | 217 619 | httpops:5 |
 | `http::query_params_typed` | 542 172 | httpops:6 |
+| `http::response_stream_io` | 628 330 692 | httpstream:2 server side of the download |
 
 Operations reached through an ABILITY call (`Mut.set {}` rather
 than `http::set`) are NOT counted here — the scan looks for

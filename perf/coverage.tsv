@@ -4378,3 +4378,14 @@ http	fetch_all_ok	24147225	1	20000	httpmock:28 4 urls; see fetch_all	2026-12-24
 http	retry	2175750	1	20000	httpmock:29 answered at once (MockHttpClient)	2026-12-24
 http	default_http_config	19727	1	100000	httpmock:30 + default_server_config	2026-12-24
 http	default_server_config	19727	1	100000	httpmock:30 (read with default_http_config)	2026-12-24
+http	sse	366839044	1	2000	httpstream:1 per REQUEST: server sse sends 10 events, client folds events (SimpleHttpClient: a fresh connection, GET floor 122 532 685)	2026-12-24
+http	events	366839044	1	2000	httpstream:1 (= the sse kernel, client side)	2026-12-24
+http	with_download	628330692	1	2000	httpstream:2 per REQUEST: response_stream of 10 x 16 KiB folded with chunks	2026-12-24
+http	chunks	628330692	1	2000	httpstream:2 (= with_download kernel; 160 KiB a request)	2026-12-24
+http	response_stream_io	628330692	1	2000	httpstream:2 server side of the download	2026-12-24
+http	response_file	367243416	1	2000	httpstream:3 per REQUEST: a 64 KiB file in 64 KiB chunks, read whole by the client	2026-12-24
+http	response_json	243137	1	100000	httpstream:4 a 3-field object	2026-12-24
+http	with_json	364252	1	100000	httpstream:5 the same object on a request	2026-12-24
+http	json_result	509478	1	100000	httpstream:6 of an Ok response	2026-12-24
+http	json_or	574530	1	100000	httpstream:7 of an Ok response	2026-12-24
+http	messages	207412	1	100000	httpstream:8 per message: send on a socket_pair end + fold on the other (NativeWebSocket)	2026-12-24

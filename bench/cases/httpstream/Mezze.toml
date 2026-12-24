@@ -1,0 +1,12 @@
+[package]
+name = "httpstream"
+version = "0.1.0"
+
+[[app]]
+name = "httpstream"
+path = "src/app.mz"
+entry = "main"
+
+[dependencies]
+
+[dev-dependencies]
