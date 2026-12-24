@@ -75,6 +75,26 @@ public sealed interface MapStorage permits
     Object[] values();
 
     /**
+     * The entries a chunk at a time, in {@link #forEachUntil} order, without copying them all first — for the
+     * fused loop's chunked cursor, which may stop early. The tries override it with a depth-first walk; the
+     * default copies keys() and values(), which for the storages that take it (at most 32 entries) is cheap.
+     */
+    default com.mezze.datastructures.util.PairChunkFill lazyPairs() {
+        Object[] ks = keys();
+        Object[] vs = values();
+        return new com.mezze.datastructures.util.PairChunkFill() {
+            private int i;
+            @Override public int fillPairs(Object[] keys, Object[] values) {
+                int k = Math.min(keys.length, ks.length - i);
+                System.arraycopy(ks, i, keys, 0, k);
+                System.arraycopy(vs, i, values, 0, k);
+                i += k;
+                return k;
+            }
+        };
+    }
+
+    /**
      * Iterates over all entries without creating intermediate arrays.
      * More efficient than extracting keys() and values() separately.
      */

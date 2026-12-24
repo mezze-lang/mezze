@@ -206,7 +206,7 @@ fun mapSourceIR(s: SourceIR, f: (NodeIR) -> NodeIR): SourceIR = when (s) {
     is SourceIR.RawSeq -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawSeq(x) }
     is SourceIR.RawList -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawList(x) }
     is SourceIR.RawBytes -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawBytes(x) }
-    is SourceIR.RawCursor -> f(s.xs).let { x -> if (x === s.xs) s else SourceIR.RawCursor(x) }
+    is SourceIR.RawCursor -> f(s.xs).let { x -> if (x === s.xs) s else s.copy(xs = x) }
     is SourceIR.Opaque -> f(s.expr).let { x -> if (x === s.expr) s else SourceIR.Opaque(x) }
 }
 

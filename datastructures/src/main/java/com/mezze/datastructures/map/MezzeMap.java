@@ -634,6 +634,11 @@ public final class MezzeMap<K, V> implements TruffleObject, Iterable<MezzeMap.En
         return storage.forEachUntil(p);
     }
 
+    /** The entries a chunk at a time, in {@link #walkEntriesUntil} order — the fused loop's pair cursor. */
+    public com.mezze.datastructures.util.PairChunkFill pairChunks() {
+        return storage.lazyPairs();
+    }
+
     public void foreach(java.util.function.BiConsumer<K, V> fn) {
         for (Entry<K, V> entry : this) {
             fn.accept(entry.key, entry.value);

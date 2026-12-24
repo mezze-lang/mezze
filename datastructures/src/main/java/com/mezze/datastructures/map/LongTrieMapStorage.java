@@ -625,6 +625,70 @@ public final class LongTrieMapStorage implements MapStorage {
         return walkUntil(root, p);
     }
 
+    /** {@link #walkUntil}'s order, a chunk at a time (keys boxed as walkUntil boxes them; values via val(i)). */
+    @Override
+    public com.mezze.datastructures.util.PairChunkFill lazyPairs() {
+        return new com.mezze.datastructures.util.LongPairChunkFill() {
+            private Node[] frames = new Node[8];
+            private int[] child = new int[8];
+            private int depth = -1;
+            private Node cur;
+            private int i;
+            { if (root != null) enter(root); }
+
+            private void enter(Node n) {
+                if (++depth == frames.length) {
+                    frames = java.util.Arrays.copyOf(frames, depth * 2);
+                    child = java.util.Arrays.copyOf(child, depth * 2);
+                }
+                frames[depth] = n;
+                child[depth] = 0;
+                cur = n;
+                i = 0;
+            }
+
+            private boolean advance() {
+                while (depth >= 0) {
+                    Node n = frames[depth];
+                    if (child[depth] < n.nodes.length) {
+                        enter(n.nodes[child[depth]++]);
+                        if (cur.keys.length > 0) return true;
+                    } else {
+                        frames[depth--] = null;
+                    }
+                }
+                return false;
+            }
+
+            @Override public int fillLongPairs(long[] keys, long[] values) {
+                int n = 0;
+                while (n < keys.length && (cur != null && i < cur.keys.length || advance())) {
+                    Node c = cur;
+                    if (c.lvals == null) return n > 0 ? n : -1;   // boxed values here: the caller switches
+                    int k = Math.min(c.keys.length - i, keys.length - n);
+                    System.arraycopy(c.keys, i, keys, n, k);
+                    System.arraycopy(c.lvals, i, values, n, k);
+                    i += k;
+                    n += k;
+                }
+                return n;
+            }
+
+            @Override public int fillPairs(Object[] keys, Object[] values) {
+                int n = 0;
+                while (n < keys.length && (cur != null && i < cur.keys.length || advance())) {
+                    Node c = cur;
+                    int lim = Math.min(c.keys.length, i + keys.length - n);
+                    while (i < lim) {
+                        keys[n] = c.keys[i];
+                        values[n++] = c.val(i++);
+                    }
+                }
+                return n;
+            }
+        };
+    }
+
     /** As {@link #walk}, stopping the moment the predicate says so. */
     private static boolean walkUntil(Node n, java.util.function.BiPredicate<Object, Object> p) {
         for (int i = 0; i < n.keys.length; i++) {

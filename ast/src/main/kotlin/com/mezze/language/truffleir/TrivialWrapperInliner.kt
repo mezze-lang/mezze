@@ -971,7 +971,7 @@ object TrivialWrapperInliner {
                     }
                     is SourceIR.RawCursor -> {
                         val nXs = f(s.xs)
-                        if (nXs !== s.xs) SourceIR.RawCursor(nXs) else s
+                        if (nXs !== s.xs) s.copy(xs = nXs) else s
                     }
                     is SourceIR.Opaque -> {
                         val nE = f(s.expr)

@@ -200,4 +200,60 @@ class FusedCursorTest {
             assertTrue(emitted.any { it.endsWith("(Cursor)") }, "nonemptylist n=$n did not fuse through the cursor: $emitted")
         }
     }
+
+    // A MAP's any / all / none: a `{ k, v }` predicate over the PAIR cursor (keys and values in parallel chunks).
+    // Built with v = 2k, so a predicate that swapped k and v, or paired a key with another entry's value, fails.
+    // Sizes cross every storage: small flat (<= 8), long keys (<= 32), the long trie, and the generic trie
+    // (string keys).
+    @Test
+    fun `map any all none over the pair cursor`() {
+        for (n in listOf(1, 7, 8, 9, 31, 32, 33, 100, 513, 1500)) for (strKeys in listOf(false, true)) {
+            emitted.clear()
+            val key = if (strKeys) "int::to_str { n = x }" else "x"
+            val kOf = if (strKeys) "int::from_str { s = k }" else "Some { val = k }"
+            val got = MezzeTestHelper.run("""
+                use std::collections::seq
+                use std::collections::map
+                use std::collections::list
+                use std::int
+                let main = {} -> do
+                  let m = map::from_list { xs = list::from_seq { xs = seq::map { xs = seq::range { start = 0, end = $n }, f = { x } -> { k = $key, v = x * 2 } } } }
+                  let kv = { k } -> match $kOf is
+                    Some { val } -> val
+                    None -> 0 - 99
+                  let a = if map::all { m = m, p = { k, v } -> v == kv { k = k } * 2 } then 1 else 0
+                  let b = if map::any { m = m, p = { k, v } -> kv { k = k } == ${n - 1} && v == ${2 * (n - 1)} } then 2 else 0
+                  let c = if map::any { m = m, p = { k, v } -> v == kv { k = k } * 2 + 1 } then 4 else 0
+                  let d = if map::none { m = m, p = { k, v } -> v < 0 } then 8 else 0
+                  let e = if map::all { m = m, p = { k, v } -> v < ${2 * (n - 1)} } then 16 else 0
+                  a + b + c + d + e
+                main {}
+            """.trimIndent() + "\n")
+            assertEquals(1L + 2L + 8L, got, "map n=$n strKeys=$strKeys")
+            assertTrue(emitted.any { it.endsWith("(Cursor)") }, "map n=$n did not fuse through the cursor: $emitted")
+        }
+    }
+
+    // An Int -> Int map whose values are unboxed (long[]) in most trie nodes but GROWN past 64 bits in a few:
+    // those nodes keep boxed values, and the pair cursor switches from its long chunks to boxed ones mid-walk.
+    @Test
+    fun `an Int map with some grown values`() {
+        emitted.clear()
+        val got = MezzeTestHelper.run("""
+            use std::collections::seq
+            use std::collections::map
+            use std::collections::list
+            let main = {} -> do
+              let big = 4611686018427387904
+              let m = map::from_list { xs = list::from_seq { xs = seq::map { xs = seq::range { start = 0, end = 2000 }, f = { x } -> { k = x, v = if x % 97 == 0 then x * big * 4 else x } } } }
+              let a = if map::all { m = m, p = { k, v } -> if k % 97 == 0 then v == k * big * 4 else v == k } then 1 else 0
+              let b = if map::any { m = m, p = { k, v } -> k == 1940 && v == 1940 * big * 4 } then 2 else 0
+              let c = if map::none { m = m, p = { k, v } -> v < 0 } then 4 else 0
+              let d = if map::any { m = m, p = { k, v } -> k == 1999 && v == 1999 } then 8 else 0
+              a + b + c + d
+            main {}
+        """.trimIndent() + "\n")
+        assertEquals(15L, got)
+        assertTrue(emitted.any { it.endsWith("(Cursor)") }, "did not fuse through the cursor: $emitted")
+    }
 }

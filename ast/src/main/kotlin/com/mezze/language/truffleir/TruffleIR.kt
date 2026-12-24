@@ -709,7 +709,7 @@ sealed interface SourceIR {
      * That is why it may serve a short-circuiting sink, which the `to_seq` promotion (a whole copy up
      * front) may not. 2026-12-23.
      */
-    @Serializable data class RawCursor(val xs: NodeIR) : SourceIR
+    @Serializable data class RawCursor(val xs: NodeIR, val pairs: Boolean = false) : SourceIR
     /** Fall-through — canonicalizer refuses to fuse (unknown expression,
      *  descriptor we couldn't peel through). Peel MUST reject on Opaque
      *  and let ability-dispatch handle it. */

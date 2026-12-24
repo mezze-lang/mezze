@@ -5990,19 +5990,68 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
         private final java.util.Iterator<?> it;
         // Raw longs when the iterator can give them (LongChunkFill: a set of Ints' trie), else objects.
         private final com.mezze.datastructures.util.LongChunkFill longs;
+        // A MAP's entries: keys in buf, values in vbuf, filled together (PAIR cursor, 2026-12-24).
+        private final com.mezze.datastructures.util.PairChunkFill pairs;
+        // An Int -> Int map's entries unboxed (LongPairChunkFill): keys in lbuf, values in lvbuf. Dropped to the
+        // boxed pair path for good the first time the storage reaches a node of boxed values.
+        private com.mezze.datastructures.util.LongPairChunkFill longPairs;
+        private long[] lvbuf;
         private Object[] buf;
+        private Object[] vbuf;
         private long[] lbuf;
         private int pos;
         private int len;
 
         FusedCursor(java.util.Iterator<?> it) {
             this.it = it;
+            this.pairs = null;
             this.longs = it instanceof com.mezze.datastructures.util.LongChunkFill l ? l : null;
             if (longs != null) lbuf = new long[16]; else buf = new Object[16];
         }
 
+        FusedCursor(com.mezze.datastructures.util.PairChunkFill pairs) {
+            this.it = null;
+            this.longs = null;
+            this.pairs = pairs;
+            if (pairs instanceof com.mezze.datastructures.util.LongPairChunkFill lp) {
+                longPairs = lp;
+                lbuf = new long[16];
+                lvbuf = new long[16];
+            } else {
+                buf = new Object[16];
+                vbuf = new Object[16];
+            }
+        }
+
         @TruffleBoundary
         private boolean refill() {
+            if (longPairs != null) {
+                if (len == lbuf.length && lbuf.length < 512) {
+                    lbuf = new long[lbuf.length * 2];
+                    lvbuf = new long[lvbuf.length * 2];
+                }
+                int n = longPairs.fillLongPairs(lbuf, lvbuf);
+                if (n >= 0) {
+                    len = n;
+                    pos = 0;
+                    return n > 0;
+                }
+                longPairs = null;      // a node of boxed values: the rest of the walk is boxed
+                lbuf = null;
+                lvbuf = null;
+                buf = new Object[16];
+                vbuf = new Object[16];
+                len = 0;
+            }
+            if (pairs != null) {
+                if (len == buf.length && buf.length < 512) {
+                    buf = new Object[buf.length * 2];
+                    vbuf = new Object[vbuf.length * 2];
+                }
+                len = pairs.fillPairs(buf, vbuf);
+                pos = 0;
+                return len > 0;
+            }
             if (longs != null) {
                 if (len == lbuf.length && lbuf.length < 512) lbuf = new long[lbuf.length * 2];
                 len = longs.fillLongs(lbuf);
@@ -6036,6 +6085,45 @@ public abstract class MezzeBytecodeRootNode extends RootNode implements Bytecode
 
         Object next() {
             return buf[pos++];
+        }
+
+        /** The value of the entry the last next() returned (a pair cursor). */
+        Object value() {
+            return vbuf[pos - 1];
+        }
+
+        boolean isLongValues() {
+            return lvbuf != null;
+        }
+
+        long longValue() {
+            return lvbuf[pos - 1];
+        }
+    }
+
+    @Operation
+    public static final class CursorOpenPairs {
+        @Specialization
+        public static FusedCursor doMap(com.mezze.datastructures.map.MezzeMap<?, ?> m) {
+            return new FusedCursor(pairsOf(m));
+        }
+
+        @TruffleBoundary
+        static com.mezze.datastructures.util.PairChunkFill pairsOf(com.mezze.datastructures.map.MezzeMap<?, ?> m) {
+            return m.pairChunks();
+        }
+    }
+
+    @Operation
+    public static final class CursorValue {
+        @Specialization(guards = "c.isLongValues()")
+        public static long doLong(FusedCursor c) {
+            return c.longValue();
+        }
+
+        @Specialization(guards = "!c.isLongValues()")
+        public static Object doObject(FusedCursor c) {
+            return c.value();
         }
     }
 

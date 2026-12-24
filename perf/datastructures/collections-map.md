@@ -8,8 +8,8 @@
 
 | op | ps/op | elems | ps/elem | vs floor | bench |
 |---|---|---|---|---|---|
-| `all` | 12 569 | 20000 | 0 | — | mapops:1 |
-| `any` | 13 791 | 20000 | 0 | — | mapops:2 |
+| `all` | 3 748 | 20000 | 0 | — | mapops:1 (pair cursor, long pairs) |
+| `any` | 3 915 | 20000 | 0 | — | mapops:2 (pair cursor, long pairs) |
 | `contains_key` | 10 130 |  |  | 24.4x | mapsurface:12 |
 | `contains_value` | 7 132 | 20000 | 0 | — | mapops:4 |
 | `count` | 5 139 | 20000 | 0 | — | mapops:5 |
@@ -42,7 +42,7 @@
 | `merge_with` | 83 056 | 20000 | 4 | — | mapops:29 |
 | `min_key` | 12 074 | 20000 | 0 | — | mapops:30 |
 | `min_value` | 12 525 | 20000 | 0 | — | mapops:31 |
-| `none` | 13 213 | 20000 | 0 | — | mapops:34 |
+| `none` | 3 987 | 20000 | 0 | — | mapops (pair cursor, long pairs) |
 | `of` | 55 922 | 20000 | 2 | — | mapops:33 |
 | `partition` | 44 870 | 20000 | 2 | — | mapops2:3 |
 | `reduce` | **UNMEASURED** | | | | |

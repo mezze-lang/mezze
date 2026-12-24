@@ -4098,3 +4098,6 @@ set	find	2785	20	200000	setops:13 (chunked cursor; LongChunkFill for the set)	20
 set	any_after_filter_full_walk_predictable_branch	3829	300	200000	cursorstages:8 (filter always true; k1's 6 922 is ~3.1 ns of mispredicts on hash order)	2026-12-24
 nonemptylist	any	1307	1200	20000	nonemptylistops (chunked cursor)	2026-12-24
 nonemptylist	all	1258	1200	20000	nonemptylistops (chunked cursor)	2026-12-24
+map	any	3915	1200	20000	mapops:2 (pair cursor, long pairs)	2026-12-24
+map	all	3748	1200	20000	mapops:1 (pair cursor, long pairs)	2026-12-24
+map	none	3987	1200	20000	mapops (pair cursor, long pairs)	2026-12-24

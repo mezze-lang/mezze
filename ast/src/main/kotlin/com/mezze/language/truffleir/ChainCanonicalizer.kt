@@ -1576,7 +1576,7 @@ object ChainCanonicalizer {
         is SourceIR.RawSeq -> SourceIR.RawSeq(substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RawList -> SourceIR.RawList(substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RawBytes -> SourceIR.RawBytes(substituteSlots(source.xs, slotValues, paramCount))
-        is SourceIR.RawCursor -> SourceIR.RawCursor(substituteSlots(source.xs, slotValues, paramCount))
+        is SourceIR.RawCursor -> source.copy(xs = substituteSlots(source.xs, slotValues, paramCount))
         is SourceIR.RangeSeq -> SourceIR.RangeSeq(
             substituteSlots(source.start, slotValues, paramCount),
             substituteSlots(source.end, slotValues, paramCount),
@@ -1951,6 +1951,10 @@ object ChainCanonicalizer {
                 val candidate = FusedChainIR(effectiveSource, allStages, SinkIR.Count, node.src)
                 if (isEffectSafe(candidate, allFunctions)) candidate else null
             }
+            // ── A MAP's any / all / none: a `{ k, v }` predicate over a PAIR cursor (2026-12-24) ──
+            node.ownerKind == CollectionKind.MAP && System.getenv("MEZZE_NO_FUSED_CURSOR") == null &&
+                (node.opKind == NativeOp.ANY || node.opKind == NativeOp.ALL || node.opKind == NativeOp.NONE_MATCH) ->
+                buildMapPairPredicate(mr, node)
             // ── Any / All / Find / None / Partition (predicate sinks) ──
             node.isElementOp(NativeOp.ANY) ->
                 buildPredicateFusedGeneric(mr, node.ownerKind, classifier, allFunctions, node.src, ext) { SinkIR.Any(it) }
@@ -2082,6 +2086,27 @@ object ChainCanonicalizer {
             ?: promoteOpaqueSource(source, owner, stages.isNotEmpty()) ?: return null
         val candidate = FusedChainIR(effectiveSource, stages, wrap(pLambda), src)
         return if (isEffectSafe(candidate, allFunctions)) candidate else null
+    }
+
+    /**
+     * `map::any` / `all` / `none` over a bare map: the entries walked through a PAIR cursor (keys and values in
+     * parallel chunks), the `{ k, v }` predicate called with both from the loop's locals — the call a zip of a
+     * map's keys and values already makes. The native called it through an indirect call per entry: 12.5-13.8
+     * ns/elem (mapops, 2026-12-23). Bare maps only, and not `find` (its `{ k, v }` record would be built by the
+     * zip's synthesis under other names).
+     */
+    private fun buildMapPairPredicate(mr: MakeRecordIR, node: CallNativeIR): FusedChainIR? {
+        var m: NodeIR? = null; var p: NodeIR? = null
+        for (fld in mr.fields) when (fld.name) { NativeHofNames.M -> m = fld.value; NativeHofNames.P -> p = fld.value }
+        val src = m ?: return null
+        val pLambda = asMakeLambda(p) ?: return null
+        val sink = when (node.opKind) {
+            NativeOp.ANY -> SinkIR.Any(pLambda)
+            NativeOp.ALL -> SinkIR.All(pLambda)
+            NativeOp.NONE_MATCH -> SinkIR.None(pLambda)
+            else -> return null
+        }
+        return FusedChainIR(SourceIR.RawCursor(src, pairs = true), emptyList(), sink, node.src)
     }
 
     /**
@@ -3498,7 +3523,7 @@ object ChainCanonicalizer {
                     is SourceIR.RawSeq -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawSeq(nXs) else s }
                     is SourceIR.RawList -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawList(nXs) else s }
                     is SourceIR.RawBytes -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawBytes(nXs) else s }
-                    is SourceIR.RawCursor -> { val nXs = f(s.xs); if (nXs !== s.xs) SourceIR.RawCursor(nXs) else s }
+                    is SourceIR.RawCursor -> { val nXs = f(s.xs); if (nXs !== s.xs) s.copy(xs = nXs) else s }
                     is SourceIR.Opaque -> { val nE = f(s.expr); if (nE !== s.expr) SourceIR.Opaque(nE) else s }
                 }
                 var stagesChanged = false

@@ -421,6 +421,56 @@ public final class TrieMapStorage implements MapStorage {
         return walkUntil(root, p);
     }
 
+    /** {@link #walkUntil}'s order (a node's entries, then its children depth-first), a chunk at a time. */
+    @Override
+    public com.mezze.datastructures.util.PairChunkFill lazyPairs() {
+        return new com.mezze.datastructures.util.PairChunkFill() {
+            private Node[] frames = new Node[8];
+            private int[] child = new int[8];
+            private int depth = -1;
+            private Object[] ck = new Object[0];
+            private Object[] cv = ck;
+            private int i;
+            { if (root != null) enter(root); }
+
+            private void enter(Node n) {
+                if (++depth == frames.length) {
+                    frames = java.util.Arrays.copyOf(frames, depth * 2);
+                    child = java.util.Arrays.copyOf(child, depth * 2);
+                }
+                frames[depth] = n;
+                child[depth] = 0;
+                if (n instanceof Collision c) { ck = c.keys; cv = c.values; }
+                else { Bitmap b = (Bitmap) n; ck = b.keys; cv = b.values; }
+                i = 0;
+            }
+
+            private boolean advance() {
+                while (depth >= 0) {
+                    if (frames[depth] instanceof Bitmap b && child[depth] < b.nodes.length) {
+                        enter(b.nodes[child[depth]++]);
+                        if (ck.length > 0) return true;
+                    } else {
+                        frames[depth--] = null;
+                    }
+                }
+                return false;
+            }
+
+            @Override public int fillPairs(Object[] keys, Object[] values) {
+                int n = 0;
+                while (n < keys.length && (i < ck.length || advance())) {
+                    int k = Math.min(ck.length - i, keys.length - n);
+                    System.arraycopy(ck, i, keys, n, k);
+                    System.arraycopy(cv, i, values, n, k);
+                    i += k;
+                    n += k;
+                }
+                return n;
+            }
+        };
+    }
+
     /** As {@link #walk}, stopping the moment the predicate says so. */
     private static boolean walkUntil(Node n, java.util.function.BiPredicate<Object, Object> p) {
         if (n instanceof Collision c) {

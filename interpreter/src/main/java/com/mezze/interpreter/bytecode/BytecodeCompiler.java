@@ -5782,7 +5782,10 @@ public final class BytecodeCompiler {
         // unchanged, so it stays live across those.
         var stageList = chain.getStages();
         SynthRec[] recordLiveAt = new SynthRec[stageList.size()];
-        SynthRec recordLive = SynthRec.NONE;
+        // A map's PAIR cursor (SourceIR.RawCursor pairs) puts the key in the element and the value where a zip
+        // puts its second: the `{ k, v }` record is live from the source, as it is after a zip.
+        boolean pairCursor = chain.getSource() instanceof SourceIR.RawCursor prc && prc.getPairs();
+        SynthRec recordLive = pairCursor ? SynthRec.ZIP : SynthRec.NONE;
         for (int i = stageList.size() - 1; i >= 0; i--) {
             recordLiveAt[i] = recordLive;
             var st = stageList.get(i);
@@ -6073,6 +6076,7 @@ public final class BytecodeCompiler {
         // A deque / set / sorted set walked through a chunked cursor (SourceIR.RawCursor): only the generic
         // loop takes it, so it is kept out of rawXsExpr / rawListExpr like bytes is.
         NodeIR rawCursorExpr = null;
+        boolean rawCursorPairs = false;
         boolean isSumSink = sinkMode instanceof FusedSinkMode.Accumulate a
                 && !a.ignoreElement() && a.op() == InlineOp.ADD
                 && a.elemOp() == null  // exclude compound folds (e.g. acc + x*x)
@@ -6092,6 +6096,7 @@ public final class BytecodeCompiler {
             rawBytesExpr = rawBytesSrc.getXs();
         } else if (chain.getSource() instanceof SourceIR.RawCursor rawCursorSrc) {
             rawCursorExpr = rawCursorSrc.getXs();
+            rawCursorPairs = rawCursorSrc.getPairs();
         } else {
             // Opaque source — the runtime value could be Seq, List, Deque, etc.
             // BuiltinSumLongSeq only handles MezzeSeq; passing other types
@@ -6303,7 +6308,7 @@ public final class BytecodeCompiler {
                   b.endIsLongBacked();
                   emitFLP(flp, checkedSrc, b, argCount, localMap);
                   emitFusedLoop(classifiedStages, rangeStart, rangeEnd, rangeStep, rawXsExpr,
-                          rawListExpr, null, sinkMode, b, argCount, localMap);
+                          rawListExpr, null, false, sinkMode, b, argCount, localMap);
                 b.endConditional();
                 recordFusedEmit("IsLongBacked?FusedLongPipeline:FusedLoop");
                 if (dbg) System.err.println("[chain-canon-emit] emitted IsLongBacked ? FusedLongPipeline : fused loop");
@@ -6325,7 +6330,7 @@ public final class BytecodeCompiler {
 
         // ── Phase 4d: emit the generic fused loop (fallback) ──
         emitFusedLoop(classifiedStages, rangeStart, rangeEnd, rangeStep, rawXsExpr,
-                rawListExpr, rawCursorExpr, sinkMode, b, argCount, localMap);
+                rawListExpr, rawCursorExpr, rawCursorPairs, sinkMode, b, argCount, localMap);
         recordFusedEmit(rawCursorExpr != null ? "FusedLoop(Cursor)" : "FusedLoop");
         if (dbg) System.err.println("[chain-canon-emit] emitted fused loop ("
                 + sinkMode.getClass().getSimpleName() + ", " + classifiedStages.size() + " stages)");
@@ -8266,6 +8271,7 @@ public final class BytecodeCompiler {
             NodeIR rangeStart, NodeIR rangeEnd, NodeIR rangeStep, NodeIR rawXsExpr,
             NodeIR rawListExpr,
             NodeIR rawCursorExpr,
+            boolean pairCursor,
             FusedSinkMode mode,
             MezzeBytecodeRootNodeGen.Builder b,
             int argCount,
@@ -8442,7 +8448,11 @@ public final class BytecodeCompiler {
             //   }
             cursorSlot = b.createLocal();
             b.beginStoreLocal(cursorSlot);
-            if (isCursor) {
+            if (isCursor && pairCursor) {
+                b.beginCursorOpenPairs();
+                  emitNode(rawCursorExpr, b, argCount, localMap);
+                b.endCursorOpenPairs();
+            } else if (isCursor) {
                 b.beginCursorOpen();
                   emitNode(rawCursorExpr, b, argCount, localMap);
                 b.endCursorOpen();
@@ -8667,7 +8677,7 @@ public final class BytecodeCompiler {
         // whether to accept the chain at all: the record is live from an
         // Enumerate until a map consumes it. Recomputed here rather than
         // threaded, because this is where the locals it resolves to live.
-        SynthRec synthAtSink = SynthRec.NONE;
+        SynthRec synthAtSink = pairCursor ? SynthRec.ZIP : SynthRec.NONE;
         for (int i = stages.size() - 1; i >= 0; i--) {
             var st = stages.get(i);
             if (st instanceof ClassifiedStage.EnumerateStep) synthAtSink = SynthRec.ENUM;
@@ -8713,6 +8723,10 @@ public final class BytecodeCompiler {
         ClassifiedStage.ZipStep zipStep = null;
         for (var st : stages) {
             if (st instanceof ClassifiedStage.ZipStep zs) { zipStep = zs; break; }
+        }
+        if (pairCursor) {
+            // The pair cursor's value local: written after each key is read, read by the `{ k, v }` predicate.
+            zipSndLocal = b.createLocal();
         }
         if (zipStep != null) {
             zipBase = b.createLocal();
@@ -8834,6 +8848,13 @@ public final class BytecodeCompiler {
             b.endSeqGet();
         }
         b.endStoreLocal();
+        if (pairCursor) {
+            b.beginStoreLocal(zipSndLocal);
+              b.beginCursorValue();
+                b.emitLoadLocal(cursorSlot);
+              b.endCursorValue();
+            b.endStoreLocal();
+        }
 
         // ── Pipeline stages (shared across all modes) ──
         // SCOPES ARE UNWOUND IN REVERSE OPEN ORDER, which is why this is a list

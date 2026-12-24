@@ -542,6 +542,6 @@ staged chains that loop without the copy. Slower everywhere — bare deque any 1
 1.29 -> 1.8-2.9, set 2.7 -> 3.1-3.3 — and the set's staged walk only 7.0 -> 6.7: the pipeline's scalar loop is
 one Java loop inside an operation, with the cursor's branches added, and the SIMD path needs an array.
 
-STILL OPEN: a branch-free (vector) filter over the cursor's long chunks would close the set case; map /
-sorted_map (two-argument predicates) and iter do not use the cursor (nonemptylist any/all do since 2026-12-24: 4.3 -> 1.3); `span`
+STILL OPEN: a branch-free (vector) filter over the cursor's long chunks would close the set case; sorted_map and iter do not use the cursor (nonemptylist any/all do since 2026-12-24: 4.3 -> 1.3; map any/all/none
+through a PAIR cursor: 11.5 -> 3.9); `span`
 is unfused everywhere.
