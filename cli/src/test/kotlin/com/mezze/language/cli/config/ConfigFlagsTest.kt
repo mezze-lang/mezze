@@ -47,10 +47,10 @@ class ConfigFlagsTest {
     }
 
     @Test fun `--app-all stays for the command, and is not an app named all`() {
-        val f = ConfigFlags.parse(listOf("--app-all", "-q"))
+        val f = ConfigFlags.parse(listOf("--app-all", "--types"))
         assertTrue(f.appAll)
         assertNull(f.app, "not `--app` with a value")
-        assertEquals(listOf("--app-all", "-q"), f.rest)
+        assertEquals(listOf("--app-all", "--types"), f.rest)
         assertTrue(f.problems.isEmpty())
     }
 

@@ -49,7 +49,9 @@ class CheckCommand {
     private val checkedApps = ArrayList<String>()
 
     fun execute(args: List<String>, currentDir: File = File(System.getProperty("user.dir"))) {
-        val quietMode = args.contains("-q") || args.contains("--quiet")
+        // The declarations' types are printed only when asked for (`--types`); by default a check says what is
+        // wrong, or that nothing is.
+        val quietMode = !args.contains("--types")
         val jsonMode = args.contains("--json")
         val appAll = args.contains(com.mezze.language.cli.config.ConfigFlags.APP_ALL)
         val appIndex = args.indexOf("--app")
@@ -274,13 +276,12 @@ class CheckCommand {
                         exit(3)
                     }
                     printWarnings(result.warnings, source)
-                    if (quiet) {
-                        println("OK (${String.format("%.1f", totalTime)}ms)")
-                    } else {
+                    if (!quiet) {
                         printTypedModuleSummary(typedModule)
                         println()
                         println("Parse: ${String.format("%.1f", parseTime)}ms | Check: ${String.format("%.1f", typeCheckTime)}ms | Total: ${String.format("%.1f", totalTime)}ms")
                     }
+                    println(CheckReport.passed(file.path, String.format("%.1f", totalTime)))
                     println(CheckReport.summary(modulesRead(file), CheckReport.Counts(0, result.warnings.size, result.warnings.size)))
                 }
                 is com.mezze.language.typechecker.TypeChecker.TypeCheckResult.Failure -> {
@@ -490,6 +491,7 @@ class CheckCommand {
         // `--app-all`: each app is checked, one after another, in Mezze.toml order, and the run fails if any does.
         if (appAll) {
             everyApp = true
+            val start = System.nanoTime()
             val failed = ArrayList<String>()
             var worst = 0
             try {
@@ -505,8 +507,11 @@ class CheckCommand {
             if (!jsonMode) {
                 val n = manifest.app.size
                 val passed = n - failed.size
-                println("${if (failed.isEmpty()) "✓" else "✗"} Checked $n app${if (n == 1) "" else "s"}: $passed passed" +
-                    if (failed.isEmpty()) "" else ", ${failed.size} failed (${failed.joinToString(", ")})")
+                val ms = String.format("%.1f", (System.nanoTime() - start) / 1_000_000.0)
+                val line = "${if (failed.isEmpty()) Glyphs.CHECK else Glyphs.CROSS} Checked $n app${if (n == 1) "" else "s"}: $passed passed" +
+                    (if (failed.isEmpty()) "" else ", ${failed.size} failed (${failed.joinToString(", ")})") +
+                    " (${ms}ms total)"
+                println(if (failed.isEmpty()) CheckReport.Paint.green(line) else CheckReport.Paint.red(line))
             }
             exit(worst)
         }
@@ -598,7 +603,7 @@ class CheckCommand {
                     CheckReport.Part(CheckReport.key(appFile.path, root), warningCount = own.warnings) { own.text.toByteArray(Charsets.UTF_8) }
                 printAll(CheckReport.body(parts), own.after)
                 val ms = String.format("%.1f", (System.nanoTime() - replayStart) / 1_000_000.0)
-                println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
+                println(CheckReport.passed(appConfig.name, ms))
                 println(CheckReport.summary(own.modules, CheckReport.counts(parts)))
                 return
             }
@@ -654,7 +659,7 @@ class CheckCommand {
                 CheckReport.Part(CheckReport.key(appFile.path, root), warningCount = own.warnings) { own.text.toByteArray(Charsets.UTF_8) }
             printAll(CheckReport.body(parts), own.after)
             val ms = String.format("%.1f", (System.nanoTime() - editStart) / 1_000_000.0)
-            println(if (quiet) "OK (${ms}ms)" else "Check passed: ${appConfig.name} (${ms}ms)")
+            println(CheckReport.passed(appConfig.name, ms))
             println(CheckReport.summary(own.modules, CheckReport.counts(parts)))
             com.mezze.language.typechecker.PhaseTiming.phase("app", "cli-remember") {
                 if (freshRefs == null) CheckReplay.forget(records, appConfig.name, quiet)
@@ -772,7 +777,7 @@ class CheckCommand {
                     println()
                 } }
                 printAll(CheckReport.body(parts), after)
-                println(if (quiet) "OK (${String.format("%.1f", totalTime)}ms)" else "Check passed: ${appConfig.name} (${String.format("%.1f", totalTime)}ms)")
+                println(CheckReport.passed(appConfig.name, String.format("%.1f", totalTime)))
                 println(CheckReport.summary(count, CheckReport.counts(parts)))
                 remember(Own(count, rawResult.warnings.size, text, after).encode(), ast, ModuleWarningsOutput.refs(modules))
             }

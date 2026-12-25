@@ -38,7 +38,7 @@ class CheckEditTest {
 
     private fun check(): Ran {
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
-        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check"))
+        val process = ProcessBuilder(listOf(java, "--enable-native-access=ALL-UNNAMED", "-cp", System.getProperty("java.class.path"), "com.mezze.language.cli.MainKt", "check", "--types"))
             .directory(project.toFile())
             .redirectErrorStream(true)
             .also { it.environment()["MEZZE_HOME"] = project.resolve(".home").toString(); it.environment()["MEZZE_TIMING"] = "1" }

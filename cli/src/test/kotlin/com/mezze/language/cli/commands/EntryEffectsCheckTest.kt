@@ -141,7 +141,7 @@ class EntryEffectsCheckTest {
                 pub let main = {} -> perform Console in perform Silent in note {}
             """.trimIndent() + "\n",
         ))
-        val (code, out) = mez("check")
+        val (code, out) = mez("check", "--types")
         assertEquals(0, code, out)
         assertTrue("note : {} -> {} <Audit, Log>" in out || "note : {} -> {} <Log, Audit>" in out, out)
         assertFalse("V0514" in out, out)
@@ -206,7 +206,7 @@ class EntryEffectsCheckTest {
         assertTrue("error[V0514]: Entry 'start' leaves Audit unhandled" in out && "--> src/bad.mz:3:9" in out, out)
         assertTrue("✗ Checked 2 apps: 1 passed, 1 failed (bad)" in out, out)
         // Again, from what the first run kept: the same answer.
-        val (again, againOut) = mez("check", "--app-all", "-q")
+        val (again, againOut) = mez("check", "--app-all")
         assertEquals(4, again, againOut)
         assertTrue("✗ Checked 2 apps: 1 passed, 1 failed (bad)" in againOut, againOut)
     }
@@ -217,7 +217,7 @@ class EntryEffectsCheckTest {
         dir.resolve("src/bad.mz").writeText("use audit::{ Audit }\n\npub let start = {} -> perform Silent in Audit.record { msg = \"x\" }\n")
         val (code, out) = mez("check", "--app-all")
         assertEquals(0, code, out)
-        assertTrue("✓ Checked 2 apps: 2 passed" in out, out)
+        assertTrue(out.lines().any { Regex("""✓ Checked 2 apps: 2 passed \(\d+\.\dms total\)""").matches(it) }, out)
     }
 
     @Test

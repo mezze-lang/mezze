@@ -60,9 +60,9 @@ class CheckReplayTest {
             let main = {} -> {}
         """)
 
-        val (first, out1) = mez("check")
+        val (first, out1) = mez("check", "--types")
         assertEquals(0, first, out1)
-        val (second, out2) = mez("check")
+        val (second, out2) = mez("check", "--types")
         assertEquals(0, second, out2)
         assertEquals(body(out1), body(out2), "the replay prints what the check printed")
         assertTrue("four" in out2, out2)

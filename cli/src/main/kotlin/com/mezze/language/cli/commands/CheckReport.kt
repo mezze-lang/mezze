@@ -78,17 +78,33 @@ internal object CheckReport {
      */
     fun summary(modules: Int, c: Counts): String = buildString {
         append("Checked ").append(plural(modules, "module")).append(": ")
-        append(plural(c.errors, "error")).append(", ")
+        append(plural(c.errors, "error").let { if (c.errors > 0) Paint.red(it) else it }).append(", ")
         if (c.errors == 0) {
-            append(plural(c.warnings, "warning"))
+            append(plural(c.warnings, "warning").let { if (c.warnings > 0) Paint.yellow(it) else it })
         } else {
-            append(plural(c.shownWarnings, "warning")).append(" shown")
+            append(plural(c.shownWarnings, "warning").let { if (c.shownWarnings > 0) Paint.yellow(it) else it }).append(" shown")
             val more = c.warnings - c.shownWarnings
             if (more > 0) append(" (").append(more).append(" more ").append(if (more == 1) "warning" else "warnings").append(" in other files)")
         }
     }
 
     fun plural(n: Int, word: String): String = "$n ${if (n == 1) word else word + "s"}"
+
+    /** `✓ Check passed: <what> (<ms>ms)`, green: the line a check that found no error ends on. */
+    fun passed(what: String, ms: String): String = Paint.green("${Glyphs.CHECK} Check passed: $what (${ms}ms)")
+
+    /**
+     * Colour for what `mez check` prints, on the terms the diagnostics use (ErrorFormatter): only to a real
+     * terminal, and never with NO_COLOR set or TERM=dumb — piped output, CI logs and tests stay plain text.
+     */
+    object Paint {
+        private val on: Boolean =
+            System.getenv("NO_COLOR") == null && System.getenv("TERM") != "dumb" && System.console() != null
+        private fun paint(code: String, s: String) = if (on) "\u001b[${code}m$s\u001b[0m" else s
+        fun green(s: String) = paint("1;32", s)
+        fun red(s: String) = paint("1;31", s)
+        fun yellow(s: String) = paint("33", s)
+    }
 
     /**
      * How many modules a check read: the project's source files among [files] — the program's own and

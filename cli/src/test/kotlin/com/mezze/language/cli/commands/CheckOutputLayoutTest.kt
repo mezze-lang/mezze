@@ -101,6 +101,33 @@ class CheckOutputLayoutTest {
         let main = {} -> if True then {} else {}
     """)
 
+    /** Without `--types` a passing check says only that it passed; with it, every declaration's type too. */
+    @Test
+    fun `types are printed only with --types`() {
+        write("Mezze.toml", """
+            [package]
+            name = "plain"
+            version = "0.1.0"
+
+            [[app]]
+            name = "plain"
+            path = "src/app.mz"
+            entry = "main"
+        """)
+        write("src/app.mz", """
+            let add = { a: Int, b: Int } -> a + b
+
+            let main = {} -> {}
+        """)
+        val (rc, out) = cold()
+        assertEquals(0, rc, out)
+        assertTrue("add :" !in out, "no types by default: $out")
+        assertTrue(out.lines().any { it.startsWith("✓ Check passed: plain (") }, out)
+        val (typedRc, typed) = cold("--types")
+        assertEquals(0, typedRc, typed)
+        assertTrue(typed.lines().any { it.trim() == "add : { a: Int, b: Int } -> Int" }, typed)
+    }
+
     /** A type is listed as a value is, its shape after the colon: the line an editor's hover shows for it too. */
     @Test
     fun `a type declaration is listed with its shape, as a value is with its type`() {
@@ -122,7 +149,7 @@ class CheckOutputLayoutTest {
 
             let main = {} -> {}
         """)
-        val (rc, out) = cold()
+        val (rc, out) = cold("--types")
         assertEquals(0, rc, out)
         val lines = out.lines()
         for (expected in listOf(

@@ -75,11 +75,11 @@ class ThreadCountCheckTest {
     @Test
     fun `a project that passes prints the same on one thread and on many`() {
         layered(layers = 4, width = 6, broken = emptySet())
-        val (exit1, out1) = cold(1)
+        val (exit1, out1) = cold(1, "--types")
         assertEquals(0, exit1, out1)
         assertTrue("total : { x: Int } -> Int" in out1 && "Check passed" in out1, "the premise — the program's types are printed: $out1")
         for (threads in listOf(2, 8)) {
-            val (exit, out) = cold(threads)
+            val (exit, out) = cold(threads, "--types")
             assertEquals(out1, out, "on $threads threads")
             assertEquals(exit1, exit)
         }
