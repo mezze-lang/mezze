@@ -10,11 +10,12 @@ package com.mezze.language.cli.config
  *     --engine-opt <k>=<v>     one Truffle engine option, repeatable
  *     --tool-opt <opt>         one runtime option for mez itself (`-Xms1g`), repeatable
  *     --store-dir <dir>  --out-dir <dir>  --deps-dir <dir>  --mezze-home <dir>
- *     --app <name>
+ *     --app <name>             one app; else the first `[[app]]`
+ *     --app-all                every app in turn (check, build); never with --app
  *
  * Every value flag takes `--flag=value` or `--flag value`. [parse] strips these
- * from the argument list ([rest]) — except `--app`, which commands still read
- * themselves — and records anything malformed as a [ConfigProblem] rather than
+ * from the argument list ([rest]) — except `--app` and `--app-all`, which commands
+ * still read themselves — and records anything malformed as a [ConfigProblem] rather than
  * failing, so the up-front validation reports it with everything else.
  */
 data class ConfigFlags(
@@ -31,6 +32,10 @@ data class ConfigFlags(
     val depsDir: Sourced<String>? = null,
     val mezzeHome: Sourced<String>? = null,
     val app: Sourced<String>? = null,
+    /** `--app-all`: every `[[app]]` in turn, for the commands that take it ([APP_ALL_COMMANDS]). */
+    val appAll: Boolean = false,
+    /** `--app` was given, with a value or without: [app] is null for the latter. */
+    val appGiven: Boolean = false,
     val problems: List<ConfigProblem> = emptyList(),
     /** The arguments with every config flag but `--app` removed. */
     val rest: List<String> = emptyList(),
@@ -48,11 +53,38 @@ data class ConfigFlags(
         private const val DEPS = "--deps-dir"
         private const val HOME = "--mezze-home"
         private const val APP = "--app"
+        const val APP_ALL = "--app-all"
+
+        /** The commands `--app-all` means something to: the ones that do an app's work and finish. */
+        val APP_ALL_COMMANDS = setOf("check", "build")
 
         private val VALUE_FLAGS = listOf(JVM, NATIVE, ENGINE, TOOL, STORE, OUT, DEPS, HOME, APP)
 
         /** Flags that once existed and were renamed; using one is an error that names the new spelling. */
         private val RENAMED = mapOf("--out" to OUT)
+
+        /**
+         * [flags] with the problems only [command] can tell: `--app-all` given to a command that runs one app,
+         * or beside `--app`. Each fix is the command line to type instead.
+         */
+        fun forCommand(flags: ConfigFlags, command: String): ConfigFlags {
+            if (!flags.appAll) return flags
+            val problem = if (command !in APP_ALL_COMMANDS) ConfigProblem(
+                key = APP_ALL, source = Source.Flag(APP_ALL), value = null,
+                message = "`mez $command` runs one app at a time; `$APP_ALL` is for " +
+                    APP_ALL_COMMANDS.joinToString(" and ") { "`mez $it`" },
+                fix = "run `mez $command --app <name>`, or `mez $command` for the first app",
+            ) else if (flags.appGiven) {
+                val verb = if (command == "build") "builds" else "checks"
+                val one = flags.app?.value?.let { "$APP $it" } ?: "$APP <name>"
+                ConfigProblem(
+                    key = APP, source = Source.Flag(APP), value = flags.app?.value?.let { "\"$it\"" },
+                    message = "can't be used with `$APP_ALL`: `$APP` $verb one app, `$APP_ALL` $verb every app",
+                    fix = "run `mez $command $one` for one app, or `mez $command $APP_ALL` for all of them",
+                )
+            } else return flags
+            return flags.copy(problems = flags.problems + problem)
+        }
 
         fun parse(args: List<String>): ConfigFlags {
             var build: Sourced<String>? = null
@@ -65,6 +97,10 @@ data class ConfigFlags(
             var deps: Sourced<String>? = null
             var home: Sourced<String>? = null
             var app: Sourced<String>? = null
+            var sawApp = false
+            var appAll = false
+            // With `--app-all` there, a bare `--app` is the conflict [forCommand] reports, not a missing value.
+            val hasAppAll = APP_ALL in args.takeWhile { it != "--" }
             val problems = mutableListOf<ConfigProblem>()
             val rest = mutableListOf<String>()
 
@@ -77,6 +113,15 @@ data class ConfigFlags(
                     // the command still sees a plain `--native`.
                     build = Sourced(a.substringAfter('='), Source.Flag(NATIVE_BUILD))
                     rest += NATIVE_BUILD
+                    i++; continue
+                }
+                if (a == APP_ALL) { appAll = true; rest += a; i++; continue }
+                if (a.startsWith("$APP_ALL=")) {
+                    problems += ConfigProblem(
+                        key = APP_ALL, source = Source.Flag(APP_ALL), value = null,
+                        message = "`$APP_ALL` takes no value",
+                        fix = "write `$APP_ALL` for every app, or `$APP <name>` for one",
+                    )
                     i++; continue
                 }
                 if (a == "-O1" || a == "-O2") {
@@ -115,8 +160,9 @@ data class ConfigFlags(
                     if (next != null && next != "--" && (takesDash || !next.startsWith("-"))) { i++; next } else null
                 }
                 i++
-                if (flag == APP) rest += if (value != null) "$APP=$value" else APP
+                if (flag == APP) { sawApp = true; rest += if (value != null) "$APP=$value" else APP }
                 if (value == null) {
+                    if (flag == APP && hasAppAll) continue
                     problems += ConfigProblem(
                         key = flag, source = Source.Flag(flag), value = null,
                         message = "`$flag` needs a value",
@@ -137,7 +183,7 @@ data class ConfigFlags(
                     APP -> app = s
                 }
             }
-            return ConfigFlags(build, jvm, native, engine, tool, store, out, deps, home, app, problems, rest)
+            return ConfigFlags(build, jvm, native, engine, tool, store, out, deps, home, app, appAll, sawApp, problems, rest)
         }
     }
 }

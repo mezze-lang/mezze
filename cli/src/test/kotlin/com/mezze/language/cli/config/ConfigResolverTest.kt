@@ -256,6 +256,19 @@ class ConfigResolverTest {
         assertEquals("name = \"server-new\"", p.fix)
     }
 
+    @Test fun `an app name ending in a separator is refused, naming the rule`() {
+        val p = only(resolve(base.replace("name = \"server\"", "name = \"server-\"")), "name", "Mezze.toml:6", "\"server-\"")
+        assertTrue(p.message.startsWith("must end with a letter or digit"), p.message)
+        assertEquals("name = \"server\"", p.fix)
+    }
+
+    @Test fun `two app names that differ only by - and _ are one name`() {
+        val toml = base.replace("name = \"server\"", "name = \"my-app\"") +
+            "\n[[app]]\nname = \"my_app\"\npath = \"src/app.mz\"\nentry = \"main\"\n"
+        val p = only(resolve(toml), "name", "Mezze.toml:11", "\"my_app\"")
+        assertEquals("is the same name as \"my-app\" at Mezze.toml:6 (`-` and `_` count as one)", p.message)
+    }
+
     @Test fun `duplicate app names`() {
         val p = only(resolve(base + "\n[[app]]\nname = \"server\"\npath = \"src/app.mz\"\nentry = \"main\"\n"),
             "name", "Mezze.toml:11", "\"server\"")

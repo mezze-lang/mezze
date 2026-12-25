@@ -29,7 +29,6 @@ object ConfigResolver {
     const val DEFAULT_STORE = ".mez"
     const val DEFAULT_OUT = ".build"
 
-    private val APP_NAME = Regex("[a-z][a-z0-9_-]*")
     private val IDENT = Regex("[a-z_][A-Za-z0-9_]*")
     /** `group.Name` — Truffle option names are dotted (`engine.Mode`, `compiler.InliningRecursionDepth`). */
     private val ENGINE_KEY = Regex("[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9_-]+)+")
@@ -136,7 +135,8 @@ object ConfigResolver {
 
         // ── apps ──
         val apps = mutableListOf<EffectiveApp>()
-        val seen = HashMap<String, Int>()
+        // An app name's [AppName.key] to the name as written and its line: the first app to use it.
+        val seen = HashMap<String, Pair<String, Int>>()
         for (block in scan?.apps.orEmpty()) {
             apps += resolveApp(block, root, inputs, seen, problems,
                 envJvm, envNative, envEngine, flagEngine, sharedBuild) ?: continue
@@ -177,7 +177,7 @@ object ConfigResolver {
         block: ManifestScan.AppBlock,
         root: File?,
         inputs: Inputs,
-        seen: HashMap<String, Int>,
+        seen: HashMap<String, Pair<String, Int>>,
         problems: MutableList<ConfigProblem>,
         envJvm: List<String>,
         envNative: List<String>,
@@ -208,18 +208,21 @@ object ConfigResolver {
 
         val name = required("name", "\"server\"")
         if (name != null) {
-            if (!APP_NAME.matches(name.value)) {
+            AppName.problem(name.value)?.let { why ->
                 problems += ConfigProblem("name", name.source, quote(name.value),
-                    "is not a valid app name (a lowercase letter, then lowercase letters, digits, `-` or `_`)",
-                    "name = \"${suggestAppName(name.value)}\"", nameScope)
+                    "$why (an app name is lowercase letters and digits, single `-` or `_` between them, " +
+                        "starting with a letter)",
+                    "name = \"${AppName.suggest(name.value)}\"", nameScope)
             }
-            val firstLine = seen[name.value]
-            if (firstLine != null) {
+            val first = seen[AppName.key(name.value)]
+            if (first != null) {
+                val (firstName, firstLine) = first
                 problems += ConfigProblem("name", name.source, quote(name.value),
-                    "is used by two apps (the first is at Mezze.toml:$firstLine)",
+                    if (firstName == name.value) "is used by two apps (the first is at Mezze.toml:$firstLine)"
+                    else "is the same name as ${quote(firstName)} at Mezze.toml:$firstLine (`-` and `_` count as one)",
                     "give each [[app]] its own name", nameScope)
             } else {
-                seen[name.value] = (name.source as Source.Toml).line
+                seen[AppName.key(name.value)] = name.value to (name.source as Source.Toml).line
             }
         }
 
@@ -464,12 +467,6 @@ object ConfigResolver {
 
     /** `MEZZE_JAVA_OPTS` / `MEZZE_NATIVE_OPTS`: whitespace-separated, as a shell would split them. */
     fun splitOpts(s: Sourced<String>): List<String> = s.value.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-
-    fun suggestAppName(bad: String): String {
-        val s = bad.trim().lowercase().replace(Regex("[^a-z0-9_-]+"), "-")
-            .trimStart { it !in 'a'..'z' }.trimEnd('-')
-        return s.ifEmpty { "app" }
-    }
 
     fun quote(s: String): String = buildString {
         append('"')

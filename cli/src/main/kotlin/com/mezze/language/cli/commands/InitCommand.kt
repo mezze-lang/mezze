@@ -63,6 +63,29 @@ class InitCommand {
         // is fine — ensureGitignore appends the mez entries it's missing.
         val inPlace = projectName == "."
         val targetDir = if (inPlace) currentDir else File(currentDir, projectName)
+
+        // The names, checked before anything is made: a refused name leaves no folder behind.
+        // The package name comes from the project name — or, for in-place init, from the
+        // current directory's own name.
+        val nameForPackage = if (inPlace) targetDir.absoluteFile.name else projectName
+        val packageName = nameForPackage.lowercase().replace("-", "_")
+
+        try {
+            validatePackageName(packageName)
+        } catch (e: IllegalArgumentException) {
+            println("Error: invalid package name '$packageName'")
+            println(e.message)
+            println("Rename the directory to snake_case and retry.")
+            return
+        }
+        // The app's [[app]] name is the package name: it must be one Mezze.toml then accepts.
+        val appNameProblem = if (createApp) com.mezze.language.cli.config.AppName.problem(packageName) else null
+        if (appNameProblem != null) {
+            println("Error: '$packageName' can't name the app: it $appNameProblem")
+            println("Try: mez init ${com.mezze.language.cli.config.AppName.suggest(packageName)}")
+            return
+        }
+
         if (inPlace) {
             if (File(targetDir, "Mezze.toml").exists()) {
                 println("Error: this directory is already a Mezze project (Mezze.toml exists)")
@@ -81,20 +104,6 @@ class InitCommand {
 
         val projectDir = targetDir
         val mezzeToml = File(projectDir, "Mezze.toml")
-
-        // Get package name from the project name — or, for in-place init, from
-        // the current directory's own name.
-        val nameForPackage = if (inPlace) projectDir.absoluteFile.name else projectName
-        val packageName = nameForPackage.lowercase().replace("-", "_")
-
-        try {
-            validatePackageName(packageName)
-        } catch (e: IllegalArgumentException) {
-            println("Error: invalid package name '$packageName'")
-            println(e.message)
-            println("Rename the directory to snake_case and retry.")
-            return
-        }
 
         val version = "0.1.0"
         createMezzeToml(mezzeToml, packageName, version, createLib, createApp)

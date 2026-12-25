@@ -211,7 +211,8 @@ private fun runMain(rawArgs: Array<String>) {
             }
             rest
         } else {
-            val flags = com.mezze.language.cli.config.ConfigFlags.parse(commandArgs)
+            val flags = com.mezze.language.cli.config.ConfigFlags.forCommand(
+                com.mezze.language.cli.config.ConfigFlags.parse(commandArgs), command)
             val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
             val config = com.mezze.language.cli.config.ActiveConfig.resolve(root, flags, cwd)
             com.mezze.language.cli.config.ActiveConfig.installFromMain(config, flags)
@@ -476,12 +477,14 @@ private fun showCommandHelp(command: String) {
             println()
             println("MODES:")
             println("  mezze check <file>          Check file + all imports, show types")
-            println("  mezze check                 Check whole app from Mezze.toml")
+            println("  mezze check                 Check the first app in Mezze.toml")
             println("  mezze check --app <name>    Check specific app from Mezze.toml")
+            println("  mezze check --app-all       Check every app in Mezze.toml, one after another")
             println()
             println("OPTIONS:")
             println("  -q, --quiet        Only show errors (no type info)")
             println("  --app <name>       Check specific app from Mezze.toml")
+            println("  --app-all          Check every app; fails if any does (not with --app)")
             println("  --json             Emit machine-readable JSON instead of text")
             println("  -h, --help         Show this help message")
             println()
@@ -496,6 +499,7 @@ private fun showCommandHelp(command: String) {
             println("  mezze check --quiet app.mz   # Quiet mode")
             println("  mezze check                    # Check package app")
             println("  mezze check --app server       # Check specific app")
+            println("  mezze check --app-all          # Check every app (CI)")
             println("  mezze check --json app.mz      # JSON output for CI/tooling")
         }
         
@@ -554,24 +558,27 @@ private fun showCommandHelp(command: String) {
         }
 
         "exec" -> {
-            println("USAGE: mez exec [app_name]")
+            println("USAGE: mez exec [--app <name> | <file.mz>] [-- <program args>]")
             println()
             println("Run the project's app once with the JIT-on Truffle engine, then exit.")
             println()
             println("Same fast execution path as 'mez dev' (load → typecheck → lower → run),")
             println("but without the file watcher and without writing any artifacts to disk.")
             println()
-            println("APP SELECTION:")
+            println("WHAT RUNS:")
             println("  mez exec               Run the first [[app]] in Mezze.toml")
-            println("  mez exec <name>        Run the [[app]] with that name")
-            println("  mez exec --app=<name>  Same, explicit flag form")
+            println("  mez exec --app <name>  Run the [[app]] with that name")
+            println("  mez exec <file.mz>     Run one file on its own (entry `main`), no Mezze.toml needed")
             println()
             println("OTHER:")
+            println("  -- <args>              Pass the rest to the program")
             println("  -h, --help             Show this help message")
             println()
             println("EXAMPLES:")
-            println("  mez exec               # Run the default app")
-            println("  mez exec server        # Run the 'server' app")
+            println("  mez exec                     # Run the default app")
+            println("  mez exec --app server        # Run the 'server' app")
+            println("  mez exec scripts/seed.mz     # Run a script")
+            println("  mez exec --app cli -- --verbose  # Arguments for the program")
         }
 
         "build" -> {
@@ -580,7 +587,8 @@ private fun showCommandHelp(command: String) {
             println("Compile the app defined in Mezze.toml to a standalone JAR.")
             println()
             println("OPTIONS:")
-            println("  --app <name>       Build a specific app by name")
+            println("  --app <name>       Build a specific app by name (default: the first [[app]])")
+            println("  --app-all          Build every app, one after another (not with --app)")
             println("  --out-dir <path>   Write artifacts to <path> instead of .build/")
             println("  --native, -n       Also produce a native binary ([[app]] native.build, else quick)")
             println("  --native=quick     Your app on the standard prebuilt runtime; rebuilds in seconds")
@@ -595,6 +603,7 @@ private fun showCommandHelp(command: String) {
             println("EXAMPLES:")
             println("  mez build                      # Build default app to .build/")
             println("  mez build --app server         # Build a specific app")
+            println("  mez build --app-all            # Build every app")
             println("  mez build --out-dir dist       # Write to dist/ instead")
             println("  mez build --native             # Also build a native binary (quick)")
             println("  mez build --native=full        # A native binary with its own runtime")
@@ -976,7 +985,15 @@ private fun handleExecCommand(args: List<String>) {
 }
 
 private fun handleBuildCommand(args: List<String>) {
-    com.mezze.language.cli.commands.BuildCommand().execute(args)
+    val appAll = com.mezze.language.cli.config.ConfigFlags.APP_ALL
+    if (appAll !in args) return com.mezze.language.cli.commands.BuildCommand().execute(args)
+    // Every app in Mezze.toml order, each as `--app <name>` builds it. A build that fails ends the run there.
+    val apps = com.mezze.language.cli.config.ActiveConfig.current?.apps.orEmpty().map { it.name.value }
+    val rest = args.filter { it != appAll }
+    // No apps (no Mezze.toml, or none in it): the one build says why.
+    if (apps.isEmpty()) return com.mezze.language.cli.commands.BuildCommand().execute(rest)
+    for (name in apps) com.mezze.language.cli.commands.BuildCommand().execute(rest + "--app=$name")
+    println("Built ${apps.size} app${if (apps.size == 1) "" else "s"}: ${apps.joinToString(", ")}")
 }
 
 /**

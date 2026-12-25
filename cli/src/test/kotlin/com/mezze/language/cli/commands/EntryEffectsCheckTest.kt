@@ -18,7 +18,7 @@ import kotlin.io.path.writeText
  * An app's DECLARED entry — whatever `[[app]] entry = "…"` names, `main` or not — must handle every effect it
  * performs: an effect left on its row, or an open row, is V0514 at the entry's name, with how to handle each effect
  * and the performers there are for it. A function that is not the entry may let its effects flow to its caller.
- * Every app of a project is held to it, and a file checked on its own is when an app names it.
+ * `mez check` holds the first app (or the one `--app` names) to it, and a file checked on its own is when an app names it.
  */
 class EntryEffectsCheckTest {
 
@@ -166,7 +166,7 @@ class EntryEffectsCheckTest {
     }
 
     @Test
-    fun `every app of a project is checked - one that leaves an effect fails the run, and is named`() {
+    fun `plain check holds the first app's entry to the rule - --app names another`() {
         project(
             listOf(Triple("good", "src/good.mz", "main"), Triple("bad", "src/bad.mz", "start")),
             mapOf(
@@ -175,13 +175,67 @@ class EntryEffectsCheckTest {
                 "src/bad.mz" to "use audit::{ Audit }\n\npub let start = {} -> Audit.record { msg = \"x\" }\n",
             ),
         )
+        // No `--app`: the first app Mezze.toml lists, and only it.
         val (code, out) = mez("check")
+        assertEquals(0, code, out)
+        assertTrue("Check passed: good" in out, out)
+        assertTrue("V0514" !in out && "src/bad.mz" !in out, "the second app is not checked: $out")
+        // `--app` names the one to check.
+        assertEquals(0, mez("check", "--app", "good").first)
+        val (badCode, badOut) = mez("check", "--app", "bad")
+        assertEquals(4, badCode, badOut)
+        assertTrue("error[V0514]: Entry 'start' leaves Audit unhandled" in badOut && "--> src/bad.mz:3:9" in badOut, badOut)
+    }
+
+    /** Two apps: `good` handles its effects, `bad` (listed second) leaves Audit unhandled. */
+    private fun goodThenBad() = project(
+        listOf(Triple("good", "src/good.mz", "main"), Triple("bad", "src/bad.mz", "start")),
+        mapOf(
+            "src/audit.mz" to audit,
+            "src/good.mz" to "use std::effects::log::{ Console, println }\n\npub let main = {} -> perform Console in println { msg = \"ok\" }\n",
+            "src/bad.mz" to "use audit::{ Audit }\n\npub let start = {} -> Audit.record { msg = \"x\" }\n",
+        ),
+    )
+
+    @Test
+    fun `--app-all checks every app - one that leaves an effect fails the run, and the summary names it`() {
+        goodThenBad()
+        val (code, out) = mez("check", "--app-all")
         assertEquals(4, code, out)
         assertTrue("Check passed: good" in out, out)
         assertTrue("error[V0514]: Entry 'start' leaves Audit unhandled" in out && "--> src/bad.mz:3:9" in out, out)
-        // Each app on its own, as `--app` asks.
-        assertEquals(0, mez("check", "--app", "good").first)
-        assertEquals(4, mez("check", "--app", "bad").first)
+        assertTrue("✗ Checked 2 apps: 1 passed, 1 failed (bad)" in out, out)
+        // Again, from what the first run kept: the same answer.
+        val (again, againOut) = mez("check", "--app-all", "-q")
+        assertEquals(4, again, againOut)
+        assertTrue("✗ Checked 2 apps: 1 passed, 1 failed (bad)" in againOut, againOut)
+    }
+
+    @Test
+    fun `--app-all passes when every app does`() {
+        goodThenBad()
+        dir.resolve("src/bad.mz").writeText("use audit::{ Audit }\n\npub let start = {} -> perform Silent in Audit.record { msg = \"x\" }\n")
+        val (code, out) = mez("check", "--app-all")
+        assertEquals(0, code, out)
+        assertTrue("✓ Checked 2 apps: 2 passed" in out, out)
+    }
+
+    @Test
+    fun `--app and --app-all can't be mixed, and only check and build take --app-all`() {
+        goodThenBad()
+        val (mixed, mixedOut) = mez("check", "--app", "good", "--app-all")
+        assertEquals(1, mixed, mixedOut)
+        assertTrue("1 problem in the configuration — nothing was run" in mixedOut, mixedOut)
+        assertTrue("flag --app = \"good\"" in mixedOut, mixedOut)
+        assertTrue("run `mez check --app good` for one app, or `mez check --app-all` for all of them" in mixedOut, mixedOut)
+        assertTrue("Check passed" !in mixedOut, "nothing is checked: $mixedOut")
+        val (dev, devOut) = mez("dev", "--app-all")
+        assertEquals(1, dev, devOut)
+        assertTrue("`mez dev` runs one app at a time; `--app-all` is for `mez check` and `mez build`" in devOut, devOut)
+        val (file, fileOut) = mez("check", "src/good.mz", "--app-all")
+        assertEquals(1, file, fileOut)
+        assertTrue("1 problem in the configuration — nothing was run" in fileOut, fileOut)
+        assertTrue("run `mez check src/good.mz` for the file, or `mez check --app-all` for every app" in fileOut, fileOut)
     }
 
     @Test

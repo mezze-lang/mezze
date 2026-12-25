@@ -30,12 +30,12 @@ import java.security.MessageDigest
 class CheckCommand {
 
     /**
-     * How one app's check ends when [checkPackage] checks every app of a project in turn: its exit code, carried
-     * out of the app's check instead of ending the process, so the next app is checked too.
+     * How one app's check ends when `--app-all` checks every app in turn: its exit code, carried out of the
+     * app's check instead of ending the process, so the next app is checked too.
      */
     private class AppDone(val code: Int) : RuntimeException(null, null, false, false)
 
-    /** Checking every app of a project in turn: each one's end is an [AppDone], not the process's. */
+    /** Checking every app in turn (`--app-all`): each one's end is an [AppDone], not the process's. */
     private var everyApp = false
 
     /** The end of a check: the process's, or, checking every app in turn, this app's. */
@@ -51,6 +51,7 @@ class CheckCommand {
     fun execute(args: List<String>, currentDir: File = File(System.getProperty("user.dir"))) {
         val quietMode = args.contains("-q") || args.contains("--quiet")
         val jsonMode = args.contains("--json")
+        val appAll = args.contains(com.mezze.language.cli.config.ConfigFlags.APP_ALL)
         val appIndex = args.indexOf("--app")
         val appName = args.find { it.startsWith("--app=") }?.substringAfter("=")
             ?: if (appIndex >= 0 && appIndex + 1 < args.size) args[appIndex + 1] else null
@@ -59,12 +60,20 @@ class CheckCommand {
             !(appIndex >= 0 && args.indexOf(arg) == appIndex + 1)
         }
 
+        if (fileArgs.size == 1 && appAll) {
+            val appAllFlag = com.mezze.language.cli.config.ConfigFlags.APP_ALL
+            throw com.mezze.language.cli.config.ConfigError(listOf(com.mezze.language.cli.config.ConfigProblem(
+                key = appAllFlag, source = com.mezze.language.cli.config.Source.Flag(appAllFlag), value = null,
+                message = "can't be used with a file: `mez check ${fileArgs[0]}` checks that file, `$appAllFlag` checks every app",
+                fix = "run `mez check ${fileArgs[0]}` for the file, or `mez check $appAllFlag` for every app",
+            )))
+        }
         if (fileArgs.size == 1) {
             // Single file mode
             checkFile(File(fileArgs[0]), quietMode, jsonMode)
         } else {
             // Package mode
-            checkPackage(currentDir, appName, quietMode, jsonMode)
+            checkPackage(currentDir, appName, quietMode, jsonMode, appAll)
         }
     }
 
@@ -408,7 +417,7 @@ class CheckCommand {
         }
     }
 
-    private fun checkPackage(currentDir: File, appName: String?, quiet: Boolean, jsonMode: Boolean) {
+    private fun checkPackage(currentDir: File, appName: String?, quiet: Boolean, jsonMode: Boolean, appAll: Boolean = false) {
         // When this check began reading the project: what a record of it vouches for is what was settled by then.
         val began = CheckReplay.now()
         // Local helper for the setup-phase early exits (before we have an app context).
@@ -478,22 +487,31 @@ class CheckCommand {
             bail("No [[app]] entries in Mezze.toml", 1)
         }
 
-        // A project of several apps, none named: each is checked — every one's entry must hold — one after another,
-        // and the run fails if any does.
-        if (appName == null && manifest.app.size > 1 && !everyApp) {
+        // `--app-all`: each app is checked, one after another, in Mezze.toml order, and the run fails if any does.
+        if (appAll) {
             everyApp = true
+            val failed = ArrayList<String>()
             var worst = 0
             try {
                 for (app in manifest.app) {
-                    try { checkPackage(currentDir, app.name, quiet, jsonMode) } catch (e: AppDone) { worst = maxOf(worst, e.code) }
+                    val code = try { checkPackage(currentDir, app.name, quiet, jsonMode); 0 } catch (e: AppDone) { e.code }
+                    if (code != 0) failed += app.name
+                    worst = maxOf(worst, code)
                 }
             } finally {
                 everyApp = false
             }
-            if (worst != 0) kotlin.system.exitProcess(worst)
-            return
+            // JSON is one document an app; a summary line would break a reader of them.
+            if (!jsonMode) {
+                val n = manifest.app.size
+                val passed = n - failed.size
+                println("${if (failed.isEmpty()) "✓" else "✗"} Checked $n app${if (n == 1) "" else "s"}: $passed passed" +
+                    if (failed.isEmpty()) "" else ", ${failed.size} failed (${failed.joinToString(", ")})")
+            }
+            exit(worst)
         }
 
+        // The app `--app` names, or else the first one Mezze.toml lists.
         val appConfig = if (appName != null) {
             manifest.app.find { it.name == appName }
                 ?: bail("App '$appName' not found. Available: ${manifest.app.map { it.name }}", 1)
