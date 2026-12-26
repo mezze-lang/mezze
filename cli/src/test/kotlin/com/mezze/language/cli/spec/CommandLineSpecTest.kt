@@ -108,8 +108,9 @@ class CommandLineSpecTest {
         """.trimIndent())
     }
 
-    private fun complete(vararg words: String): List<String> =
-        (Completer.complete(words.toList(), words.size - 1, dir) as Answer.Candidates).list.map { it.value }
+    private fun answer(vararg words: String): Answer = Completer.complete(words.toList(), words.size - 1, dir)
+
+    private fun complete(vararg words: String): List<String> = answer(*words).candidates.map { it.value }
 
     @Test fun `commands, then a command's own options, less those given`() {
         assertEquals(listOf("check"), complete("ch"))
@@ -128,8 +129,18 @@ class CommandLineSpecTest {
     @Test fun `subcommands, then their arguments`() {
         assertEquals(listOf("pin"), complete("toolchain", "pi"))
         assertTrue("jvm" in complete("config", "explain", ""))
-        assertEquals(Answer.Files(mzOnly = true), Completer.complete(listOf("check", ""), 1, dir))
-        assertEquals(Answer.NONE, Completer.complete(listOf("exec", "--", ""), 2, dir))
+        assertEquals(Answer.NONE, answer("exec", "--", ""))
+    }
+
+    @Test fun `an empty word after a command is its options and what it takes next - not files alone`() {
+        val check = answer("check", "")
+        assertEquals(Answer.Files.MZ, check.files)
+        assertTrue(listOf("--types", "--app", "--app-all", "--json").all { o -> check.candidates.any { it.value == o } }, "$check")
+        // A command that takes no argument still offers its options.
+        assertTrue(complete("build", "").containsAll(listOf("--native", "--out-dir")), "${complete("build", "")}")
+        // A word begun is what it begins: a file name, or an option.
+        assertEquals(Answer(files = Answer.Files.MZ), answer("check", "sr"))
+        assertEquals(null, answer("check", "--").files)
     }
 
     @Test fun `a joined value is offered as --opt= so the value follows`() {
@@ -137,8 +148,8 @@ class CommandLineSpecTest {
     }
 
     @Test fun `error codes, with their titles`() {
-        val answer = Completer.complete(listOf("--explain", "T020"), 1, dir) as Answer.Candidates
-        assertTrue(answer.list.any { it.value == "T0201" && it.help.isNotEmpty() }, "$answer")
+        val codes = answer("--explain", "T020").candidates
+        assertTrue(codes.any { it.value == "T0201" && it.help.isNotEmpty() }, "$codes")
     }
 
     @Test fun `bash's split --opt = value is joined back, and answered for the value alone`() {
