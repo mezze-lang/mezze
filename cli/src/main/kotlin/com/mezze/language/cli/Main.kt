@@ -121,6 +121,14 @@ private fun runMain(rawArgs: Array<String>) {
     // stdlib / project-root setup, which the dispatched binary redoes itself.
     com.mezze.language.cli.toolchain.ProxyDispatch.maybeReexecAndExit(rawArgs)
 
+    // `COMPLETE=<shell> mez …`: tab completion, answered and done before anything else is set up (on every
+    // TAB), by the toolchain the proxy just chose. A COMPLETE naming no shell mez knows is an ordinary run.
+    System.getenv(com.mezze.language.cli.spec.completion.Completion.ENV)?.let { shell ->
+        val answered = com.mezze.language.cli.spec.completion.Completion.respond(
+            shell, rawArgs.toList(), System.getenv(), File(System.getProperty("user.dir")), System.out)
+        if (answered) { System.out.flush(); kotlin.system.exitProcess(0) }
+    }
+
     // Macros run while code is compiled, by every command that compiles; the
     // interpreter that runs them is found only when one is called.
     com.mezze.language.comptime.Comptime.installer = { com.mezze.language.cli.commands.ComptimeHost.macroEvaluator() }
@@ -163,7 +171,7 @@ private fun runMain(rawArgs: Array<String>) {
     }
 
     if (args.isEmpty()) {
-        showUsage()
+        println(com.mezze.language.cli.spec.Help.top(displayVersion()))
         kotlin.system.exitProcess(1)
     }
 
@@ -172,7 +180,7 @@ private fun runMain(rawArgs: Array<String>) {
 
     // Handle global flags - only when they are the first argument (no command)
     if (command == "--help" || command == "-h") {
-        showHelp()
+        println(com.mezze.language.cli.spec.Help.top(displayVersion()))
         return
     }
 
@@ -186,10 +194,20 @@ private fun runMain(rawArgs: Array<String>) {
         return
     }
 
-    // Handle command-specific help
-    if (commandArgs.contains("--help") || commandArgs.contains("-h")) {
-        showCommandHelp(command)
+    // The command line read against what the command takes (spec.Commands): its help, or what in it the
+    // command does not take, before the command sees it.
+    val spec = com.mezze.language.cli.spec.Commands.find(command) ?: run {
+        System.err.println(com.mezze.language.cli.config.ConfigReport.render(listOf(com.mezze.language.cli.spec.OptionCheck.unknownCommand(command))))
+        kotlin.system.exitProcess(1)
+    }
+    val line = com.mezze.language.cli.spec.CommandLine.read(spec, commandArgs)
+    if (line.options.any { it.option == com.mezze.language.cli.spec.Options.HELP }) {
+        println(com.mezze.language.cli.spec.Help.command(line.path))
         return
+    }
+    com.mezze.language.cli.spec.OptionCheck.problems(line).takeIf { it.isNotEmpty() }?.let {
+        System.err.println(com.mezze.language.cli.config.ConfigReport.render(it))
+        kotlin.system.exitProcess(1)
     }
 
     try {
@@ -243,12 +261,8 @@ private fun runMain(rawArgs: Array<String>) {
             "sync" -> handleSyncCommand(remainingArgs)
             "add" -> handleAddCommand(remainingArgs)
             "remove" -> handleRemoveCommand(remainingArgs)
-            else -> {
-                println("Error: Unknown command: $command")
-                println()
-                showUsage()
-                kotlin.system.exitProcess(1)
-            }
+            // spec.Commands answered for the command above: one it declares and this does not run is a fault here.
+            else -> error("`mez $command` is declared in spec.Commands but not dispatched")
         }
     } catch (e: TypeCheckError) {
         printTypeError(e)
@@ -276,60 +290,6 @@ private fun displayVersion(): String {
 }
 
 /**
- * Show main help information
- */
-private fun showHelp() {
-    println("Mezze Language ${displayVersion()}")
-    println("A modern functional programming language with full Truffle support")
-    println()
-    showUsage()
-    println()
-    println("PROJECT COMMANDS (requires Mezze.toml):")
-    println("  init      Create a new Mezze package")
-    println("  dev       Run app — watches files and hot-reloads (--no-watch to run once)")
-    println("  build     Build app to a standalone JAR")
-    println("  check     Type check the project")
-    println("  config    Show every setting and where it came from (`mez config explain <key>`)")
-    println("  eval      Evaluate one expression in the app module's scope")
-    println("  repl      Interactive session where definitions accumulate")
-    println()
-    println("EDITOR / FORMATTING:")
-    println("  fmt       Format Mezze source code")
-    println("  lsp       Start Language Server Protocol server")
-    println()
-    println("ENVIRONMENT:")
-    println("  doctor    Report the JDK/GraalVM mez found + how to set up JIT/native")
-    println("  setup     Install or register a GraalVM (mez setup graalvm)")
-    println("  toolchain Manage installed mez toolchain versions")
-    println()
-    println("GLOBAL OPTIONS:")
-    println("  -h, --help        Show this help message")
-    println("  -v, --version     Show version information")
-    println("  -V, --verbose     Show full error traces + diagnostic output")
-    println("  --explain <CODE>  Show long-form docs for an error code (e.g. T0201)")
-    println()
-    println("CONFIGURATION (any command; precedence: flag > env > Mezze.toml > default):")
-    println("  --app <name>              Pick an [[app]]")
-    println("  --native=quick|full       Native build for `build --native`  MEZZE_NATIVE_BUILD  [[app]] native.build")
-    println("  --jvm-opt=<opt>           JVM option (repeatable)    MEZZE_JAVA_OPTS    [[app]] jvm")
-    println("  --native-opt=<opt>        native-image option, full  MEZZE_NATIVE_OPTS  [[app]] native.options")
-    println("  --engine-opt <k>=<v>      Truffle engine option      MEZZE_ENGINE_OPTS  [[app]] engine")
-    println("  --store-dir=<dir>         Project store (.mez)       MEZZE_STORE_DIR    [paths] store")
-    println("  --out-dir=<dir>           Build output (.build)      MEZZE_OUT_DIR      [paths] out")
-    println("  --deps-dir=<dir>          Dependency cache           MEZZE_DEPS_DIR     [paths] deps")
-    println("  --mezze-home=<dir>        mez home (~/.mezze)        MEZZE_HOME         [paths] home")
-    println("  `mez config` shows the effective values; `mez config explain <key>` documents one.")
-    println()
-    println("EXAMPLES:")
-    println("  mez init my_app                 # Create an app package")
-    println("  cd my_app && mez dev            # Run app, hot-reload on save")
-    println("  mez dev --no-watch              # Run once and exit")
-    println("  mez build                       # Build app to JAR")
-    println()
-    println("For command-specific help: mez <command> --help")
-}
-
-/**
  * Show version information
  */
 private fun showVersion() {
@@ -349,373 +309,6 @@ private fun showVersion() {
     println("  Record types with row polymorphism")
     println("  Variant types")
     println("  Full Truffle polyglot interop")
-}
-
-/**
- * Show basic usage
- */
-private fun showUsage() {
-    println("USAGE:")
-    println("  mez <command> [options]")
-    println()
-    println("COMMANDS:")
-    println("  Project:  init, dev, exec, build, check, config")
-    println("  Tools:    fmt, lsp, index, search, doc, eval, repl, sample")
-    println("  Env:      doctor, toolchain")
-    println()
-    println("For command-specific help: mez <command> --help")
-}
-
-/**
- * Show command-specific help
- */
-private fun showCommandHelp(command: String) {
-    when (command) {
-        "sample" -> {
-            println("USAGE: mez sample <function> [--count=N] [--seed=N] [--json] [--depth=N] [--items=N]")
-            println()
-            println("Generate arguments for a function, run it, and show both. The arguments")
-            println("come from the Arbitrary instances the compiler derives, so there is")
-            println("nothing to configure — a function's parameter is an ordinary record.")
-            println()
-            println("The SEED is printed every time, because every run draws different")
-            println("values and a sample that surprised you is worthless if you cannot get")
-            println("it back. Pass it with --seed to reproduce a run exactly.")
-            println()
-            println("Output is a TABLE: one row per draw, one column per argument, the")
-            println("result last. Several rows show what a function DOES — which arguments")
-            println("matter, where the output turns over — where one row only shows what it")
-            println("returned once.")
-            println()
-            println("EXAMPLES:")
-            println("  mez sample total                  one row")
-            println("  mez sample total --count=10       ten rows, one seeded batch")
-            println("  mez sample total --seed=258868    reproduce an earlier run exactly")
-            println("  mez sample total --json           the rows as data")
-            println()
-            println("A function with an undischarged effect is refused rather than run:")
-            println("Mezze defers such a call, so it would return a suspended computation")
-            println("that renders as something plausible. Handle the effect inside the")
-            println("function, or sample one that already does.")
-        }
-
-        "eval" -> {
-            println("USAGE: mez eval '<expression>' [--type] [--json] [--depth=N] [--items=N] [--timeout=SECONDS]")
-            println()
-            println("Evaluate one expression in your app module's scope and print its VALUE.")
-            println("Unlike `mez exec`, which runs a program and gives you its console output,")
-            println("this gives you the result. Every import and top-level declaration in the")
-            println("app module is in scope.")
-            println()
-            println("EXAMPLES:")
-            println("  mez eval '1 + 2'")
-            println("  mez eval 'greet { name = \"world\" }'   call your own function")
-            println("  mez eval '[1, 2, 3]' --type            show the type too")
-            println("  mez eval 'big_value' --depth=2         stop descending at depth 2")
-            println("  mez eval 'config' --json               the value as a structured tree")
-            println()
-            println("Evaluates the code as SAVED on disk. Definitions do not accumulate between runs.")
-        }
-        "repl" -> {
-            println("USAGE: mez repl [--depth=N] [--items=N] [--timeout=SECONDS]")
-            println()
-            println("An interactive session in your app module's scope. Unlike `mez eval`,")
-            println("definitions ACCUMULATE: a `let`/`type`/`effect`/`ability`/`impl` you enter")
-            println("stays in scope for later lines, and redefining a name shadows the earlier")
-            println("one. An expression is evaluated and its value and type are printed.")
-            println()
-            println("It attaches to a running `mez dev` when there is one — the project's own")
-            println("warm runtime, no JDK of its own needed — and otherwise starts a private")
-            println("runtime for the session.")
-            println()
-            println("COMMANDS (inside the REPL):")
-            println("  :type <expr>   the expression's type, without evaluating it")
-            println("  :scope         the imports and definitions in scope")
-            println("  :reset         forget every definition")
-            println("  :quit          leave (same as Ctrl-D)")
-        }
-        "doc" -> {
-            println("USAGE: mez doc <name> [--json]")
-            println()
-            println("Everything the index knows about one declaration: signature, doc comment,")
-            println("metadata, effects (declared AND transitively reached), ability impls,")
-            println("callers, callees and references.")
-            println()
-            println("EXAMPLES:")
-            println("  mez doc fold")
-            println("  mez doc 'std::collections::seq::size'   qualify an ambiguous name")
-            println("  mez doc Ord                             an ability, with its impls")
-            println("  mez doc Log --json                      machine-readable")
-            println()
-            println("Reads the index — run `mez check` or `mez index` first.")
-        }
-        "search" -> {
-            println("USAGE: mez search '<type>' [--limit=N] [--json]")
-            println()
-            println("Find declarations by TYPE rather than by name — useful when you know")
-            println("the shape of what you want but not what this codebase called it.")
-            println()
-            println("EXAMPLES:")
-            println("  mez search '{ x: Int, y: Int } -> Int'    an exact shape")
-            println("  mez search '{ x: \'a } -> \'a'             anything shaped like identity")
-            println("  mez search '{ xs: [\'a] } -> Int'          a sequence in, a count out")
-            println("  mez search '{ msg: Str } -> {} <Log>'     something that logs")
-            println()
-            println("OPTIONS:")
-            println("  --limit=N    Maximum matches to show (default 25)")
-            println("  --json       Machine-readable output, with file and line per match")
-            println()
-            println("A type variable means \"I do not care what this is\". Matches are ranked:")
-            println("exact first, then signatures more general than the query.")
-            println()
-            println("Reads the index — run `mez check` or `mez index` first.")
-        }
-        "check" -> {
-            println("USAGE: mezze check [options] [file]")
-            println()
-            println("Type check Mezze source code")
-            println()
-            println("MODES:")
-            println("  mezze check <file>          Check file + all imports")
-            println("  mezze check                 Check the first app in Mezze.toml")
-            println("  mezze check --app <name>    Check specific app from Mezze.toml")
-            println("  mezze check --app-all       Check every app in Mezze.toml, one after another")
-            println()
-            println("OPTIONS:")
-            println("  --types            Also print every declaration's type")
-            println("  --app <name>       Check specific app from Mezze.toml")
-            println("  --app-all          Check every app; fails if any does (not with --app)")
-            println("  --json             Emit machine-readable JSON instead of text")
-            println("  -h, --help         Show this help message")
-            println()
-            println("JSON LOCATIONS:")
-            println("  Lines and columns count from 1; a column counts UTF-16 code units (a tab is 1).")
-            println("  A diagnostic's `location` ends at endLine:endCol INCLUSIVE: its last character.")
-            println("  A fix's `edits` replace start..end with `newText`, end EXCLUSIVE (start == end inserts).")
-            println("  The output's `positions` field says the same.")
-            println()
-            println("EXAMPLES:")
-            println("  mezze check src/app.mz       # Check file + imports")
-            println("  mezze check --types app.mz   # Also print the types")
-            println("  mezze check                    # Check package app")
-            println("  mezze check --app server       # Check specific app")
-            println("  mezze check --app-all          # Check every app (CI)")
-            println("  mezze check --json app.mz      # JSON output for CI/tooling")
-        }
-        
-        "init" -> {
-            println("USAGE: mez init <name>|. [options]")
-            println()
-            println("Create a new Mezze package. `<name>` makes a new folder;")
-            println("`.` initialises the current directory in place (for an existing")
-            println("repo — appends to an existing .gitignore, refuses if Mezze.toml exists).")
-            println()
-            println("OPTIONS:")
-            println("  --lib              Create a library package")
-            println("  --app              Create an app package (default)")
-            println("  --lib --app        Create both library and app")
-            println("  -h, --help         Show this help message")
-            println()
-            println("EXAMPLES:")
-            println("  mez init my_app                  # Create app in a new folder")
-            println("  mez init .                       # Initialise the current directory")
-            println("  mez init my_lib --lib            # Create library")
-            println("  mez init my_pkg --lib --app      # Create both")
-            println()
-        }
-
-        "dev" -> {
-            println("USAGE: mez dev [options]")
-            println()
-            println("Run the app defined in Mezze.toml.")
-            println()
-            println("Default mode is watch: compile, execute, then watch source files and")
-            println("hot-reload on save. Press 'r' to re-run, 'q' to quit, 'h' for help.")
-            println()
-            println("MODES:")
-            println("  --no-watch, --nw   Run once and exit (skip the file watcher).")
-            println("  --app <name>       Pick a specific [[app]] entry.")
-            println()
-            println("DEBUG / PROFILE:")
-            println("  --inspect          Attach Chrome DevTools / VS Code debugger.")
-            println("  --inspect-brk      Same as --inspect, but breaks before main.")
-            println("  --profile          CPU sampler → .mez/profile/mezze-profile.txt")
-            println("  --coverage         Line coverage → .mez/profile/mezze-coverage.txt")
-            println("  --allocations      Allocation tracer (records, seqs, variants) → .mez/profile/mezze-allocations.txt")
-            println("  --trace-jit        Trace Graal compilation + deopts to stderr.")
-            println("  --insight=<file>   Attach a GraalVM Insight JS probe.")
-            println()
-            println("OTHER:")
-            println("  -h, --help         Show this help message")
-            println()
-            println("EXAMPLES:")
-            println("  mez dev                              # Watch + hot-reload")
-            println("  mez dev --no-watch                   # Run once and exit")
-            println("  mez dev --profile --no-watch         # Profile a single run")
-            println("  mez dev --insight=trace.js           # Run with a JS probe")
-            println("  mez dev --app server                 # Run a specific app")
-            println()
-        }
-
-        "exec" -> {
-            println("USAGE: mez exec [--app <name> | <file.mz>] [-- <program args>]")
-            println()
-            println("Run the project's app once with the JIT-on Truffle engine, then exit.")
-            println()
-            println("Same fast execution path as 'mez dev' (load → typecheck → lower → run),")
-            println("but without the file watcher and without writing any artifacts to disk.")
-            println()
-            println("WHAT RUNS:")
-            println("  mez exec               Run the first [[app]] in Mezze.toml")
-            println("  mez exec --app <name>  Run the [[app]] with that name")
-            println("  mez exec <file.mz>     Run one file on its own (entry `main`), no Mezze.toml needed")
-            println()
-            println("OTHER:")
-            println("  -- <args>              Pass the rest to the program")
-            println("  -h, --help             Show this help message")
-            println()
-            println("EXAMPLES:")
-            println("  mez exec                     # Run the default app")
-            println("  mez exec --app server        # Run the 'server' app")
-            println("  mez exec scripts/seed.mz     # Run a script")
-            println("  mez exec --app cli -- --verbose  # Arguments for the program")
-        }
-
-        "build" -> {
-            println("USAGE: mez build [options]")
-            println()
-            println("Compile the app defined in Mezze.toml to a standalone JAR.")
-            println()
-            println("OPTIONS:")
-            println("  --app <name>       Build a specific app by name (default: the first [[app]])")
-            println("  --app-all          Build every app, one after another (not with --app)")
-            println("  --out-dir <path>   Write artifacts to <path> instead of .build/")
-            println("  --native, -n       Also produce a native binary ([[app]] native.build, else quick)")
-            println("  --native=quick     Your app on the standard prebuilt runtime; rebuilds in seconds")
-            println("  --native=full      native-image builds a runtime just for this app (~77 s); takes")
-            println("                     native options, can be stripped and code-signed normally.")
-            println("                     Both run at the same speed.")
-            println("  --jvm-opt=<opt>    JVM option baked into the launcher (repeatable)")
-            println("  --native-opt=<opt> native-image option for a full build (repeatable)")
-            println("  --engine-opt k=v   Truffle engine option baked into the app (repeatable)")
-            println("  -h, --help         Show this help message")
-            println()
-            println("EXAMPLES:")
-            println("  mez build                      # Build default app to .build/")
-            println("  mez build --app server         # Build a specific app")
-            println("  mez build --app-all            # Build every app")
-            println("  mez build --out-dir dist       # Write to dist/ instead")
-            println("  mez build --native             # Also build a native binary (quick)")
-            println("  mez build --native=full        # A native binary with its own runtime")
-            println()
-            println("FLAGS:")
-            println("  --verbose, -V           Stream native-image output live + show full")
-            println("                         error traces (default: capture, dump on failure)")
-            println()
-            println("ENV VARS:")
-            println("  MEZZE_NATIVE_VERBOSE=1  Alias for --verbose (native-image output)")
-            println("  MEZZE_NATIVE_BUILD=full Native build when --native names none")
-            println()
-            println("OUTPUT DIR (precedence: --out-dir > MEZZE_OUT_DIR > [paths] out > .build/):")
-            println("  Single app:    <out>/<package-name>.jar + launcher")
-            println("  Multiple apps: <out>/<app-name>/<app-name>.jar + launcher")
-            println()
-        }
-
-        "config" -> {
-            println("USAGE: mez config [--app <name>] | mez config explain <key>")
-            println()
-            println("Show every effective setting and where it came from: default,")
-            println("Mezze.toml:<line>, env <NAME> or flag <--flag>. Precedence, highest")
-            println("first: flag > env > Mezze.toml > default.")
-            println()
-            println("  mez config                  every setting")
-            println("  mez config --app server     one app's settings")
-            println("  mez config explain <key>    what a key does, its default, an example")
-            println()
-            println("KEYS: " + com.mezze.language.cli.config.ConfigCommand.KEYS.joinToString(", ") { it.key })
-        }
-
-        "lsp" -> {
-            println("USAGE: mezze lsp [options]")
-            println()
-            println("Start the Mezze Language Server Protocol server")
-            println()
-            println("The server communicates via stdin/stdout using the Language Server Protocol.")
-            println("This is primarily used by editor extensions (VS Code, Neovim, etc.).")
-            println()
-            println("OPTIONS:")
-            println("  --stdio            Use stdio for communication (default)")
-            println("  -v, --version      Print version and exit")
-            println("  -h, --help         Show this help message")
-            println("  --logs             Print where the server writes its log, and the newest one")
-            println()
-            println("The server keeps a log of every run (crashes, how it ended, a heartbeat) in")
-            println("~/.mezze/logs/lsp, the newest 10. Set MEZZE_LSP_LOG_DIR to move it, or")
-            println("MEZZE_LSP_LOG=off to turn it off.")
-            println()
-            println("FEATURES:")
-            println("  - Diagnostics (parse errors, type errors)")
-            println("  - Hover (show types on hover)")
-            println("  - Go to definition")
-            println("  - Find references")
-            println("  - Code completion")
-            println("  - Document symbols (outline)")
-            println()
-            println("EDITOR INTEGRATION:")
-            println("  VS Code:  Install the Mezze extension")
-            println("  Neovim:   Configure LSP client to run 'mezze lsp'")
-            println()
-        }
-
-        "fmt" -> {
-            println("USAGE: mezze fmt [options] [files...]")
-            println()
-            println("Format Mezze source code")
-            println()
-            println("Formats .mz files in a consistent style. Without arguments, formats")
-            println("all .mz files in the current directory recursively.")
-            println()
-            println("OPTIONS:")
-            println("  --check            Check formatting without modifying files")
-            println("                     Exits with code 1 if files need formatting")
-            println("  -h, --help         Show this help message")
-            println()
-            println("EXAMPLES:")
-            println("  mezze fmt                        # Format all .mz files in current dir")
-            println("  mezze fmt src/                   # Format all .mz files in src/")
-            println("  mezze fmt app.mz lib.mz          # Format specific files")
-            println("  mezze fmt --check                # Check if files are formatted")
-            println("  mezze fmt --check src/app.mz     # Check specific file")
-            println()
-            println("STYLE:")
-            println("  - Tabs for indentation (2-space width for line calculation)")
-            println("  - 100 character max line length")
-            println("  - Spaces around binary operators (x + y)")
-            println("  - No spaces in empty records/arrays ({}, [])")
-            println("  - Trailing newline at end of file")
-            println()
-        }
-
-        "doctor" -> {
-            println("USAGE: mez doctor")
-            println()
-            println("Report the JDK/GraalVM mez found, whether JIT + native-image are")
-            println("available, and — if degraded — how to set up GraalVM your way.")
-            println("Installs nothing. See also: mez setup graalvm.")
-        }
-
-        "setup" -> {
-            // Delegate to the setup handler's own help text (single source).
-            handleSetupCommand(emptyList())
-        }
-
-        else -> {
-            println("Error: Unknown command: $command")
-            println()
-            showUsage()
-        }
-    }
 }
 
 private fun handleCheckCommand(args: List<String>) {
@@ -753,21 +346,7 @@ private fun handleToolchainCommand(args: List<String>) {
 private fun handleSetupCommand(args: List<String>) {
     when (args.firstOrNull()) {
         "graalvm" -> com.mezze.language.cli.commands.SetupGraalvmCommand().execute(args.drop(1))
-        null, "--help", "-h" -> {
-            println("USAGE: mez setup <target> [options]")
-            println()
-            println("TARGETS:")
-            println("  graalvm    Install or register a GraalVM for JIT + native builds")
-            println()
-            println("mez setup graalvm:")
-            println("  (default)         download GraalVM CE for this OS/arch → ~/.mezze/graalvm/<line>")
-            println("  --path <dir>      register a GraalVM you already have (prints MEZZE_GRAALVM_HOME)")
-            println("  --url <url>       download from an explicit tarball URL (mirror / air-gapped)")
-            println("  --line <x.y>      GraalVM line to fetch (default: what this mez bundles)")
-            println()
-            println("mez never installs a GraalVM on its own — this command is opt-in.")
-            println("See `mez doctor` for what's currently detected.")
-        }
+        null -> println(com.mezze.language.cli.spec.Help.of("setup"))
         else -> throw com.mezze.language.cli.MezzeCliError(
             "unknown setup target '${args.first()}'",
             hint = "try `mez setup graalvm` (see `mez setup --help`)",

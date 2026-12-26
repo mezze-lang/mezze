@@ -212,25 +212,7 @@ class ToolchainCommand {
         return null
     }
 
-    private fun usage() {
-        println(
-            """
-            mez toolchain — inspect and pin Mezze toolchains
-
-              list                 installed toolchains (default)
-              which                which toolchain is active here, and why
-              default <channel>    set the global default channel
-              pin <channel>        pin this project (writes [toolchain] to Mezze.toml)
-              install <src>        install a release tarball (path | url#sha256:<hash>)
-              remove <version>     uninstall a toolchain (~/.mezze/toolchains/<version>)
-              dir                  the active toolchain's directory
-              shell [--rebuild]    the runtime `mez build --native` (quick) copies; built if missing
-
-            A channel is a track ("0.1", "nightly") or an exact version ("0.1.3").
-            Precedence: +<ver> > MEZ_VERSION > project [toolchain] > global default > latest installed.
-            """.trimIndent(),
-        )
-    }
+    private fun usage() = println(com.mezze.language.cli.spec.Help.of("toolchain"))
 
     /** Add/replace `channel = "…"` under `[toolchain]` (create the section if absent). Line-based. */
     private fun upsertToolchain(text: String, channel: String): String {

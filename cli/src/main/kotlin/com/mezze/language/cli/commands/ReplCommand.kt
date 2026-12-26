@@ -57,7 +57,6 @@ class ReplCommand {
 
     fun execute(args: List<String>, currentDir: File = File(System.getProperty("user.dir"))) {
         val flags = args.filter { it.startsWith("--") }
-        if ("--help" in flags || "-h" in args) { printUsage(); return }
 
         val depth = intFlag(flags, "--depth") ?: WireProtocol.DEFAULT_EVAL_MAX_DEPTH
         val items = intFlag(flags, "--items") ?: WireProtocol.DEFAULT_EVAL_MAX_ITEMS
@@ -406,13 +405,6 @@ class ReplCommand {
             |  `type` / `effect` / `ability` / `impl` is kept in scope. Redefining a
             |  name shadows the earlier one.
         """.trimMargin())
-    }
-
-    private fun printUsage() {
-        println("USAGE: mez repl [--depth=N] [--items=N] [--timeout=SECONDS]")
-        println()
-        println("An interactive session in your app module's scope where definitions accumulate.")
-        println("Attaches to a running `mez dev` when there is one; otherwise starts its own runtime.")
     }
 
     private companion object {

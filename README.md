@@ -111,6 +111,16 @@ mez dev          # run it
 
 …or run a single file: `mez exec app.mz`.
 
+### Tab completion
+
+The installer sets it up. By hand, add one line to your shell's config — it completes commands, options,
+the apps in your `Mezze.toml`, error codes and toolchains:
+
+```bash
+eval "$(COMPLETE=zsh mez)"      # ~/.zshrc   (bash: COMPLETE=bash, in ~/.bashrc)
+COMPLETE=fish mez | source      # ~/.config/fish/config.fish
+```
+
 ### GraalVM & performance
 
 `mez` runs on **any JDK 21+** out of the box (interpreter — great for `mez check`,

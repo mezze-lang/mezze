@@ -54,25 +54,44 @@ echo -e "${GREEN}Installed to $MEZZE_HOME${NC}"
 ls -lh "$MEZZE_HOME/bin/mez" "$MEZZE_HOME/lib/mezze-lang.jar" 2>/dev/null | sed 's/^/  /'
 echo ""
 
-# ---- PATH wiring ----------------------------------------------------------
-detect_shell_config() {
-    case "$SHELL" in
-        */zsh)  echo "$HOME/.zshrc" ;;
-        */bash) [ -f "$HOME/.bash_profile" ] && echo "$HOME/.bash_profile" || echo "$HOME/.bashrc" ;;
-        */fish) echo "$HOME/.config/fish/config.fish" ;;
-        *)      echo "$HOME/.profile" ;;
-    esac
+# ---- shell setup: mez on PATH, and tab completion -------------------------
+# Added to the shell's rc file when it can be written; printed otherwise (a
+# read-only rc, e.g. managed by home-manager, or MEZ_NO_MODIFY_RC set).
+case "$SHELL" in
+    */zsh)  SHELL_CONFIG="$HOME/.zshrc"; SHELL_NAME=zsh
+            PATH_LINE='export PATH="$HOME/.mezze/bin:$PATH"'
+            COMPLETION='command -v mez >/dev/null && eval "$(COMPLETE=zsh mez)"' ;;
+    */bash) SHELL_CONFIG="$HOME/.bashrc"; SHELL_NAME=bash
+            PATH_LINE='export PATH="$HOME/.mezze/bin:$PATH"'
+            COMPLETION='command -v mez >/dev/null && eval "$(COMPLETE=bash mez)"' ;;
+    */fish) SHELL_CONFIG="$HOME/.config/fish/config.fish"; SHELL_NAME=fish
+            PATH_LINE='fish_add_path $HOME/.mezze/bin'
+            COMPLETION='type -q mez; and COMPLETE=fish mez | source' ;;
+    *)      SHELL_CONFIG="$HOME/.profile"; SHELL_NAME=sh
+            PATH_LINE='export PATH="$HOME/.mezze/bin:$PATH"'
+            COMPLETION= ;;
+esac
+
+LINES=()
+grep -q '.mezze/bin' "$SHELL_CONFIG" 2>/dev/null || LINES+=("$PATH_LINE")
+if [ -n "$COMPLETION" ] && ! grep -qF "COMPLETE=$SHELL_NAME mez" "$SHELL_CONFIG" 2>/dev/null; then
+    LINES+=("$COMPLETION")
+fi
+
+writable() {
+    if [ -e "$SHELL_CONFIG" ]; then [ -w "$SHELL_CONFIG" ]
+    else mkdir -p "$(dirname "$SHELL_CONFIG")" 2>/dev/null && [ -w "$(dirname "$SHELL_CONFIG")" ]; fi
 }
 
-SHELL_CONFIG="$(detect_shell_config)"
-
-if grep -q '.mezze/bin' "$SHELL_CONFIG" 2>/dev/null; then
-    echo -e "${GREEN}PATH already configured in $SHELL_CONFIG${NC}"
+if [ ${#LINES[@]} -eq 0 ]; then
+    echo -e "${GREEN}PATH and tab completion already set up in $SHELL_CONFIG${NC}"
+elif [ -z "${MEZ_NO_MODIFY_RC:-}" ] && writable; then
+    { echo ""; echo "# mez: on PATH, with tab completion (added by the mez installer)"; printf '%s\n' "${LINES[@]}"; } >> "$SHELL_CONFIG"
+    echo -e "${GREEN}Added to $SHELL_CONFIG:${NC}"
+    printf '  %s\n' "${LINES[@]}"
 else
-    echo "" >> "$SHELL_CONFIG"
-    echo "# Mezze Language" >> "$SHELL_CONFIG"
-    echo 'export PATH="$HOME/.mezze/bin:$PATH"' >> "$SHELL_CONFIG"
-    echo -e "${GREEN}Added ~/.mezze/bin to PATH in $SHELL_CONFIG${NC}"
+    echo -e "${YELLOW}$SHELL_CONFIG was left alone (read-only, or MEZ_NO_MODIFY_RC is set). Add:${NC}"
+    printf '  %s\n' "${LINES[@]}"
 fi
 
 echo ""

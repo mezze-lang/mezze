@@ -522,29 +522,6 @@ class SearchCommand {
     }
 
     private fun printUsage() {
-        println("Usage: mez search <query> [--name|--type|--impls|--implements] [--limit=N] [--json]")
-        println()
-        println("Find declarations by TYPE or by NAME. A query containing type syntax")
-        println("is a type search; anything else is a name search.")
-        println()
-        println("By type:")
-        println("  mez search '{ x: Int, y: Int } -> Int'     an exact shape")
-        println("  mez search '{ x: \'a } -> \'a'              anything shaped like identity")
-        println("  mez search '{ xs: [\'a], ... } -> Int'      a sequence in, an Int out,")
-        println("                                            and any other arguments")
-        println("  mez search '{ msg: Str } -> {} <Log>'      something that logs")
-        println()
-        println("By ability:")
-        println("  mez search --impls Ord                    which types implement Ord")
-        println("  mez search --implements 'Deque Int'       which abilities Deque Int has")
-        println()
-        println("By name or doc comment:")
-        println("  mez search sort                           name or doc contains `sort`")
-        println("  mez search sea                            finds binary_search_insert_point")
-        println("  mez search --name 'Int'                   force a name search")
-        println()
-        println("In a type query, a type variable means \"I do not care what this is\" and")
-        println("`...` in a record means \"and any other fields\". Matches are ranked: exact")
-        println("first, then signatures more general than the query.")
+        println(com.mezze.language.cli.spec.Help.of("search"))
     }
 }

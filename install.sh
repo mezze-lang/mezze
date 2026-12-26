@@ -14,6 +14,8 @@
 #   MEZ_REPO      owner/repo to fetch releases from (default: mezze-lang/mezze)
 #   GITHUB_TOKEN  bearer token for a PRIVATE repo's API + asset downloads
 #   NO_COLOR      disable colored output
+#   MEZ_NO_MODIFY_RC  print the PATH and tab-completion lines instead of adding
+#                     them to your shell's rc file
 set -eu
 
 REPO="${MEZ_REPO:-mezze-lang/mezze}"
@@ -123,30 +125,57 @@ tar -xzf "$tmp/$asset" -C "$DEST" \
 installed=$("$DEST/bin/mez" --version 2>/dev/null | head -n1 || echo "mez $ver")
 ok "Installed  ${B}${installed}${R}"
 
-# ── PATH guidance (shell-aware) ──────────────────────────────────────────────────
+# ── shell setup: mez on PATH, and tab completion ─────────────────────────────────
+# The lines go in the shell's rc file when it can be written; otherwise (it is
+# read-only, e.g. managed by home-manager, or MEZ_NO_MODIFY_RC is set) they are
+# printed for you to add. Everything POSIX without completion falls back to
+# ~/.profile, which login shells read.
 bindir="$DEST/bin"
-printf '\n'
-case ":${PATH}:" in
-  *":$bindir:"*)
-    printf '  %s%s✓ mez is ready.%s  Run %smez --version%s to start.\n\n' "$B" "$GRN" "$R" "$B" "$R"
-    ;;
-  *)
-    # Pick the right rc line for the user's shell; everything POSIX falls back to
-    # ~/.profile, which login shells read.
-    shname=$(basename "${SHELL:-sh}")
-    case "$shname" in
-      zsh)  rc="$HOME/.zshrc";                   line="export PATH=\"$bindir:\$PATH\"" ;;
-      bash) rc="$HOME/.bashrc";                  line="export PATH=\"$bindir:\$PATH\"" ;;
-      fish) rc="$HOME/.config/fish/config.fish"; line="fish_add_path $bindir" ;;
-      ksh)  rc="$HOME/.kshrc";                   line="export PATH=\"$bindir:\$PATH\"" ;;
-      *)    rc="$HOME/.profile";                 line="export PATH=\"$bindir:\$PATH\"" ;;
-    esac
-    printf '  %s%s✓ Done.%s One step left — put mez on your PATH:\n\n' "$B" "$GRN" "$R"
-    printf '      %s%s%s\n\n' "$B" "$line" "$R"
-    printf '  Add that to %s%s%s (your %s%s%s shell), then restart your shell or run the line now.\n' \
-      "$B" "$rc" "$R" "$B" "$shname" "$R"
-    printf '  %sThen:%s %smez --version%s\n\n' "$D" "$R" "$B" "$R"
-    ;;
+shname=$(basename "${SHELL:-sh}")
+case "$shname" in
+  zsh)  rc="$HOME/.zshrc";                   path_line="export PATH=\"$bindir:\$PATH\""
+        completion='command -v mez >/dev/null && eval "$(COMPLETE=zsh mez)"' ;;
+  bash) rc="$HOME/.bashrc";                  path_line="export PATH=\"$bindir:\$PATH\""
+        completion='command -v mez >/dev/null && eval "$(COMPLETE=bash mez)"' ;;
+  fish) rc="$HOME/.config/fish/config.fish"; path_line="fish_add_path $bindir"
+        completion='type -q mez; and COMPLETE=fish mez | source' ;;
+  ksh)  rc="$HOME/.kshrc";                   path_line="export PATH=\"$bindir:\$PATH\""; completion= ;;
+  *)    rc="$HOME/.profile";                 path_line="export PATH=\"$bindir:\$PATH\""; completion= ;;
 esac
+
+# has <text>: the rc file already says it.
+has() { [ -f "$rc" ] && grep -qF -- "$1" "$rc"; }
+# writable: the rc file can be written, or made.
+writable() {
+  if [ -e "$rc" ]; then [ -w "$rc" ]; else mkdir -p "$(dirname "$rc")" 2>/dev/null && [ -w "$(dirname "$rc")" ]; fi
+}
+
+lines=
+case ":${PATH}:" in
+  *":$bindir:"*) ;;
+  *) has "$bindir" || lines="$path_line" ;;
+esac
+if [ -n "$completion" ] && ! has "COMPLETE=$shname mez"; then
+  lines="${lines:+$lines
+}$completion"
+fi
+
+printf '\n'
+if [ -z "$lines" ]; then
+  printf '  %s%s✓ mez is ready.%s  Run %smez --version%s to start.\n\n' "$B" "$GRN" "$R" "$B" "$R"
+elif [ -z "${MEZ_NO_MODIFY_RC:-}" ] && writable && printf '\n# mez: on PATH, with tab completion (added by the mez installer)\n%s\n' "$lines" >> "$rc"; then
+  ok "Added to ${B}${rc}${R}:"
+  printf '%s\n' "$lines" | sed "s/^/      /"
+  printf '\n  %s%s✓ Done.%s Open a new terminal (or run %sexec %s%s), then %smez --version%s\n\n' \
+    "$B" "$GRN" "$R" "$B" "$shname" "$R" "$B" "$R"
+else
+  why="it isn't writable: managed by home-manager or similar?"
+  [ -n "${MEZ_NO_MODIFY_RC:-}" ] && why="MEZ_NO_MODIFY_RC is set"
+  printf '  %s%s✓ Done.%s One step left — %s%s%s was left alone (%s). Add:\n\n' \
+    "$B" "$GRN" "$R" "$B" "$rc" "$R" "$why"
+  printf '%s\n' "$lines" | sed "s/^/      ${B}/; s/\$/${R}/"
+  printf '\n  to your %s%s%s config, then restart your shell. %sThen:%s %smez --version%s\n\n' \
+    "$B" "$shname" "$R" "$D" "$R" "$B" "$R"
+fi
 
 printf '  %sDocs & getting started: https://github.com/%s%s\n\n' "$D" "$REPO" "$R"
