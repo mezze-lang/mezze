@@ -53,7 +53,7 @@ class CheckCommand {
         // wrong, or that nothing is.
         val quietMode = !args.contains("--types")
         val jsonMode = args.contains("--json")
-        val appAll = args.contains(com.mezze.language.cli.config.ConfigFlags.APP_ALL)
+        val appAll = args.contains(com.mezze.language.cli.spec.Options.APP_ALL.name)
         val appIndex = args.indexOf("--app")
         val appName = args.find { it.startsWith("--app=") }?.substringAfter("=")
             ?: if (appIndex >= 0 && appIndex + 1 < args.size) args[appIndex + 1] else null
@@ -62,14 +62,6 @@ class CheckCommand {
             !(appIndex >= 0 && args.indexOf(arg) == appIndex + 1)
         }
 
-        if (fileArgs.size == 1 && appAll) {
-            val appAllFlag = com.mezze.language.cli.config.ConfigFlags.APP_ALL
-            throw com.mezze.language.cli.config.ConfigError(listOf(com.mezze.language.cli.config.ConfigProblem(
-                key = appAllFlag, source = com.mezze.language.cli.config.Source.Flag(appAllFlag), value = null,
-                message = "can't be used with a file: `mez check ${fileArgs[0]}` checks that file, `$appAllFlag` checks every app",
-                fix = "run `mez check ${fileArgs[0]}` for the file, or `mez check $appAllFlag` for every app",
-            )))
-        }
         if (fileArgs.size == 1) {
             // Single file mode
             checkFile(File(fileArgs[0]), quietMode, jsonMode)

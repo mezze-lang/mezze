@@ -1,6 +1,6 @@
 package com.mezze.language.cli.spec
 
-/** The options several commands share, and those of `mez` itself. */
+/** The options and grammar pieces several commands share, and those of `mez` itself. */
 object Options {
 
     // ── every command ──────────────────────────────────────────────────────────────────────────────
@@ -16,10 +16,16 @@ object Options {
         Option("--explain", "The long-form docs for an error code (e.g. T0201)", Value("CODE", ValueKind.ERROR_CODE)),
     )
 
-    // ── the configuration flags (ConfigFlags reads them, for every command that takes configuration) ──
+    // ── which app: the commands that run, build or check one take it in their grammar ─────────────
 
     val APP = Option("--app", "Pick an [[app]] by name (default: the first in Mezze.toml)", Value("name", ValueKind.APP))
-    val APP_ALL = Option("--app-all", "Every [[app]] in turn; fails if any does (not with --app)")
+    val APP_ALL = Option("--app-all", "Every [[app]] in turn; fails if any does")
+
+    /** One app (the first unless named), or every app in turn. */
+    val APP_OR_ALL = oneOf(choice("one app", APP), choice("every app", APP_ALL))
+
+    // ── the configuration flags: every command that takes configuration (ConfigFlags reads them) ──
+
     val NATIVE = Option("--native", "Also build a native binary: quick (seconds) or full (its own runtime)",
         Value("build", ValueKind.CHOICE, listOf("quick", "full")), Takes.OPTIONAL_VALUE, short = "-n")
     val JVM_OPT = Option("--jvm-opt", "A JVM option (repeatable)", Value("opt"), Takes.DASHED_VALUE, repeatable = true)
@@ -31,7 +37,15 @@ object Options {
     val DEPS_DIR = Option("--deps-dir", "The dependency cache", Value("dir", ValueKind.DIR))
     val MEZZE_HOME = Option("--mezze-home", "mez's home (default ~/.mezze)", Value("dir", ValueKind.DIR))
 
-    val CONFIG = listOf(APP, APP_ALL, NATIVE, JVM_OPT, NATIVE_OPT, ENGINE_OPT, TOOL_OPT, STORE_DIR, OUT_DIR, DEPS_DIR, MEZZE_HOME)
+    val CONFIG = listOf(NATIVE, JVM_OPT, NATIVE_OPT, ENGINE_OPT, TOOL_OPT, STORE_DIR, OUT_DIR, DEPS_DIR, MEZZE_HOME)
+
+    /** Spellings of the configuration flags that are gone: refused with what replaced them, never ignored. */
+    val RETIRED = listOf(
+        Option("-O1", "", hidden = true, retired = Retired("was removed: native builds are named now", "--native", " (quick is the default)")),
+        Option("-O2", "", hidden = true, retired = Retired("was removed: native builds are named now", "--native=full")),
+        Option("--out", "", Value("dir", ValueKind.DIR), hidden = true,
+            retired = Retired("was renamed", "--out-dir <dir>", " (or [paths] out = \"<dir>\" in Mezze.toml)")),
+    )
 
     // ── shared by a few commands ───────────────────────────────────────────────────────────────────
 
@@ -43,7 +57,7 @@ object Options {
     val SESSION = Option("--session", "The session file of a running runtime", Value("file", ValueKind.PATH), Takes.JOINED_VALUE, hidden = true)
 
     /** What `mez dev` and `mez exec` take to debug or profile the run (DevCommand reads them). */
-    val RUN = listOf(
+    val RUN = all(
         Option("--inspect", "Attach Chrome DevTools or VS Code's debugger"),
         Option("--inspect-brk", "As --inspect, stopping before main"),
         Option("--dap", "Serve the Debug Adapter Protocol (=<port> picks the port)", Value("port", ValueKind.NUMBER), Takes.OPTIONAL_VALUE),

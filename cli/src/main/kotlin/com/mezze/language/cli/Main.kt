@@ -197,7 +197,7 @@ private fun runMain(rawArgs: Array<String>) {
     // The command line read against what the command takes (spec.Commands): its help, or what in it the
     // command does not take, before the command sees it.
     val spec = com.mezze.language.cli.spec.Commands.find(command) ?: run {
-        System.err.println(com.mezze.language.cli.config.ConfigReport.render(listOf(com.mezze.language.cli.spec.OptionCheck.unknownCommand(command))))
+        System.err.println(com.mezze.language.cli.config.ConfigReport.render(listOf(com.mezze.language.cli.spec.UsageCheck.unknownCommand(command))))
         kotlin.system.exitProcess(1)
     }
     val line = com.mezze.language.cli.spec.CommandLine.read(spec, commandArgs)
@@ -205,7 +205,7 @@ private fun runMain(rawArgs: Array<String>) {
         println(com.mezze.language.cli.spec.Help.command(line.path))
         return
     }
-    com.mezze.language.cli.spec.OptionCheck.problems(line).takeIf { it.isNotEmpty() }?.let {
+    com.mezze.language.cli.spec.UsageCheck.problems(line).takeIf { it.isNotEmpty() }?.let {
         System.err.println(com.mezze.language.cli.config.ConfigReport.render(it))
         kotlin.system.exitProcess(1)
     }
@@ -229,8 +229,7 @@ private fun runMain(rawArgs: Array<String>) {
             }
             rest
         } else {
-            val flags = com.mezze.language.cli.config.ConfigFlags.forCommand(
-                com.mezze.language.cli.config.ConfigFlags.parse(commandArgs), command)
+            val flags = com.mezze.language.cli.config.ConfigFlags.parse(commandArgs)
             val root = com.mezze.language.cli.commands.ProjectRoot.discover(cwd)
             val config = com.mezze.language.cli.config.ActiveConfig.resolve(root, flags, cwd)
             com.mezze.language.cli.config.ActiveConfig.installFromMain(config, flags)
@@ -564,7 +563,7 @@ private fun handleExecCommand(args: List<String>) {
 }
 
 private fun handleBuildCommand(args: List<String>) {
-    val appAll = com.mezze.language.cli.config.ConfigFlags.APP_ALL
+    val appAll = com.mezze.language.cli.spec.Options.APP_ALL.name
     if (appAll !in args) return com.mezze.language.cli.commands.BuildCommand().execute(args)
     // Every app in Mezze.toml order, each as `--app <name>` builds it. A build that fails ends the run there.
     val apps = com.mezze.language.cli.config.ActiveConfig.current?.apps.orEmpty().map { it.name.value }

@@ -1,5 +1,6 @@
 package com.mezze.language.cli.spec
 
+import com.mezze.language.cli.config.ConfigReport
 import com.mezze.language.cli.spec.completion.Answer
 import com.mezze.language.cli.spec.completion.Completer
 import com.mezze.language.cli.spec.completion.Shell
@@ -17,7 +18,7 @@ class CommandLineSpecTest {
 
     private fun read(vararg words: String): CommandLine = CommandLine.read(Commands.find(words.first())!!, words.drop(1))
 
-    private fun problems(vararg words: String) = OptionCheck.problems(read(*words))
+    private fun problems(vararg words: String) = UsageCheck.problems(read(*words))
 
     // ── reading ────────────────────────────────────────────────────────────────────────────────────
 
@@ -70,7 +71,55 @@ class CommandLineSpecTest {
     }
 
     @Test fun `a command that is not one names the nearest`() {
-        assertEquals("did you mean `mez check`?", OptionCheck.unknownCommand("chek").fix)
+        assertEquals("did you mean `mez check`?", UsageCheck.unknownCommand("chek").fix)
+    }
+
+    // ── what the grammar knows: which words go together ────────────────────────────────────────────
+
+    @Test fun `two choices of one oneOf are refused, at the later word, with both command lines to run instead`() {
+        val p = problems("check", "--app", "web", "--app-all").single()
+        assertEquals("flag --app-all", ConfigReport.headline(p))
+        assertEquals("can't be used with `--app web`: `mez check` takes one of one app (`--app <name>`), " +
+            "every app (`--app-all`) or one file (`<file.mz>`)", p.message)
+        assertEquals("run `mez check --app web`, or `mez check --app-all`", p.fix)
+        // A file is a choice like any other, in either order.
+        assertEquals("run `mez check src/app.mz`, or `mez check --app-all`", problems("check", "src/app.mz", "--app-all").single().fix)
+        assertEquals("run `mez check --app-all`, or `mez check src/app.mz`", problems("check", "--app-all", "src/app.mz").single().fix)
+        // And a bare `--app` beside `--app-all` is that conflict, nothing more.
+        assertEquals(1, problems("build", "--app-all", "--app").size)
+    }
+
+    @Test fun `options of one choice go together`() {
+        assertTrue(problems("setup", "graalvm", "--line", "25", "--url", "https://x").isEmpty())
+        assertEquals(1, problems("setup", "graalvm", "--url", "https://x", "--path", "/opt/graal").size)
+    }
+
+    @Test fun `an option of another command says whose it is`() {
+        assertEquals("`mez dev` has no option `--app-all`; it is for `mez build` and `mez check`", problems("dev", "--app-all").single().message)
+        assertEquals("`mez eval` has no option `--app`; it is for `mez dev`, `mez exec`, `mez build`, `mez check` and `mez config`",
+            problems("eval", "1", "--app", "web").first().message)
+    }
+
+    @Test fun `an argument too many, and a subcommand that is not one`() {
+        assertEquals("is an argument too many: `mez check` takes [<file.mz>]", problems("check", "a.mz", "b.mz").single().message)
+        assertEquals("`mez build` takes no arguments", problems("build", "server").single().message)
+        val sub = problems("toolchain", "lsit").single()
+        assertEquals("mez toolchain lsit", ConfigReport.headline(sub))
+        assertEquals("did you mean `mez toolchain list`?", sub.fix)
+    }
+
+    @Test fun `a retired spelling is refused with what replaced it`() {
+        assertEquals("use `--native=full`", problems("build", "-O2").single().fix)
+        assertEquals("use `--native` (quick is the default)", problems("build", "-O1").single().fix)
+        val out = problems("build", "--out", "dist").single()
+        assertEquals("`--out` was renamed", out.message)
+        assertTrue(out.fix!!.startsWith("use `--out-dir <dir>`"), out.fix)
+    }
+
+    @Test fun `the usage line is read off the grammar`() {
+        assertTrue(Help.of("check").startsWith("USAGE: mez check [options] [--app <name> | --app-all | <file.mz>]"), Help.of("check"))
+        assertTrue(Help.of("exec").startsWith("USAGE: mez exec [options] [--app <name> | <file.mz>]"), Help.of("exec"))
+        assertTrue(Help.of("setup", "graalvm").startsWith("USAGE: mez setup graalvm [[--line <x.y>] [--url <url>] | --path <dir>]"), Help.of("setup", "graalvm"))
     }
 
     // ── help ───────────────────────────────────────────────────────────────────────────────────────
@@ -141,6 +190,17 @@ class CommandLineSpecTest {
         // A word begun is what it begins: a file name, or an option.
         assertEquals(Answer(files = Answer.Files.MZ), answer("check", "sr"))
         assertEquals(null, answer("check", "--").files)
+    }
+
+    @Test fun `what a word given rules out is not offered`() {
+        // `--app-all`: no `--app`, and no file.
+        val all = answer("check", "--app-all", "")
+        assertTrue(all.candidates.none { it.value == "--app" } && all.files == null, "$all")
+        // `--app web`: no `--app-all`.
+        assertTrue("--app-all" !in complete("check", "--app", "web", ""))
+        // A file: neither.
+        val file = complete("check", "src/app.mz", "")
+        assertTrue("--app" !in file && "--app-all" !in file && "--types" in file, "$file")
     }
 
     @Test fun `a joined value is offered as --opt= so the value follows`() {

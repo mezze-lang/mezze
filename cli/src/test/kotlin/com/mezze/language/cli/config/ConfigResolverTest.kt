@@ -420,11 +420,6 @@ class ConfigResolverTest {
         assertTrue(p.fix!!.contains("MEZZE_STORE_DIR"), p.fix)
     }
 
-    @Test fun `the renamed --out flag names --out-dir`() {
-        val p = only(resolve(base, args = listOf("--out", "dist")), "--out", "flag --out", null)
-        assertTrue(p.fix!!.contains("--out-dir"), p.fix)
-    }
-
     @Test fun `a non-string value has a typed error`() {
         val p = only(resolve(base.replace("entry = \"main\"", "entry = \"main\"\njvm = \"-Xmx2g\"")), "jvm", "Mezze.toml:9", "\"-Xmx2g\"")
         assertTrue(p.message.contains("array of strings"), p.message)

@@ -5,6 +5,7 @@ import com.mezze.language.cli.spec.Commands
 import com.mezze.language.cli.spec.Option
 import com.mezze.language.cli.spec.Options
 import com.mezze.language.cli.spec.Takes
+import com.mezze.language.cli.spec.excludedBy
 import java.io.File
 
 data class Candidate(val value: String, val help: String = "")
@@ -58,24 +59,29 @@ object Completer {
 
         if (current.startsWith("-")) return options(offered(line)).matching(current)
 
-        // What the command takes next: a subcommand while none is named, else its next argument. On an empty
-        // word its options too, as cargo and git offer them: `mez check <TAB>` is `--types`, `--app`… and files.
+        // What the command takes next: a subcommand while none is named, else its next argument — unless a word
+        // given rules it out (`mez check --app-all` takes no file). On an empty word its options too, as cargo
+        // and git offer them: `mez check <TAB>` is `--types`, `--app`… and files.
         val subcommands = line.command.subcommands.filter { !it.hidden }
         val next = if (subcommands.isNotEmpty()) {
             Answer.of(subcommands.map { Candidate(it.name, it.summary) })
         } else {
             val arguments = line.command.arguments
             val argument = arguments.getOrNull(line.arguments.size) ?: arguments.lastOrNull()?.takeIf { it.many }
-            argument?.let { ValueSources.of(it.kind, cwd) } ?: Answer.NONE
+            argument?.takeIf { it !in excluded(line) }?.let { ValueSources.of(it.kind, cwd) } ?: Answer.NONE
         }
         return (if (current.isEmpty()) next + options(offered(line)) else next).matching(current)
     }
 
-    /** The command's own options, less those already given once. */
+    /** The command's own options, less those given once and those a word given rules out. */
     private fun offered(line: CommandLine): List<Option> {
         val given = line.options.mapNotNull { it.option }.toSet()
-        return (line.command.options + Options.HELP).filter { !it.hidden && (it.repeatable || it !in given) }
+        val excluded = excluded(line)
+        return (line.command.options + Options.HELP).filter { !it.hidden && (it.repeatable || it !in given) && it !in excluded }
     }
+
+    /** What the words given rule out: the other choices of each [com.mezze.language.cli.spec.Grammar.OneOf] they are in. */
+    private fun excluded(line: CommandLine) = line.command.grammar.excludedBy(line.given)
 
     /** Options as completion writes them: `--count=` for one whose value is joined, so the value follows. */
     private fun options(options: List<Option>): Answer = Answer.of(options.flatMap { o ->

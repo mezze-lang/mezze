@@ -226,16 +226,18 @@ class EntryEffectsCheckTest {
         val (mixed, mixedOut) = mez("check", "--app", "good", "--app-all")
         assertEquals(1, mixed, mixedOut)
         assertTrue("1 problem in the configuration — nothing was run" in mixedOut, mixedOut)
-        assertTrue("flag --app = \"good\"" in mixedOut, mixedOut)
-        assertTrue("run `mez check --app good` for one app, or `mez check --app-all` for all of them" in mixedOut, mixedOut)
+        assertTrue("flag --app-all" in mixedOut, mixedOut)
+        assertTrue("can't be used with `--app good`: `mez check` takes one of one app (`--app <name>`), " +
+            "every app (`--app-all`) or one file (`<file.mz>`)" in mixedOut, mixedOut)
+        assertTrue("run `mez check --app good`, or `mez check --app-all`" in mixedOut, mixedOut)
         assertTrue("Check passed" !in mixedOut, "nothing is checked: $mixedOut")
         val (dev, devOut) = mez("dev", "--app-all")
         assertEquals(1, dev, devOut)
-        assertTrue("`mez dev` runs one app at a time; `--app-all` is for `mez check` and `mez build`" in devOut, devOut)
+        assertTrue("`mez dev` has no option `--app-all`; it is for `mez build` and `mez check`" in devOut, devOut)
         val (file, fileOut) = mez("check", "src/good.mz", "--app-all")
         assertEquals(1, file, fileOut)
         assertTrue("1 problem in the configuration — nothing was run" in fileOut, fileOut)
-        assertTrue("run `mez check src/good.mz` for the file, or `mez check --app-all` for every app" in fileOut, fileOut)
+        assertTrue("run `mez check src/good.mz`, or `mez check --app-all`" in fileOut, fileOut)
     }
 
     @Test

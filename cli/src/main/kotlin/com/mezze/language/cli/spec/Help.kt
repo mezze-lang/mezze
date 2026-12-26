@@ -1,6 +1,6 @@
 package com.mezze.language.cli.spec
 
-/** `mez --help` and `mez <command> [<subcommand>] --help`, written from [Commands]. */
+/** `mez --help` and `mez <command> [<subcommand>] --help`, written from [Commands] and their grammars. */
 object Help {
 
     /** `mez --help`: the commands by group, then mez's own options and the configuration flags. */
@@ -17,7 +17,7 @@ object Help {
         heading("OPTIONS")
         options(Options.TOP)
         heading("CONFIGURATION (project commands; flag > env > Mezze.toml > default)")
-        options(Options.CONFIG)
+        options(listOf(Options.APP, Options.APP_ALL) + Options.CONFIG)
         blank()
         line("A command's own options: mez <command> --help")
     }
@@ -34,7 +34,7 @@ object Help {
         val command = path.last()
         val invoked = "mez " + path.joinToString(" ") { it.name }
         val subcommands = command.subcommands.filter { !it.hidden }
-        line("USAGE: ${command.usage ?: usage(invoked, command)}")
+        line("USAGE: ${usage(invoked, command)}")
         blank()
         line(command.summary)
         if (command.description.isNotEmpty()) {
@@ -49,7 +49,7 @@ object Help {
         }
         if (command.arguments.isNotEmpty()) {
             heading("ARGUMENTS")
-            table(command.arguments.map { label(it) to it.help })
+            table(command.arguments.map { it.label to it.help })
         }
         heading("OPTIONS")
         options(command.options + Options.HELP)
@@ -69,30 +69,13 @@ object Help {
         }
     }
 
-    /** `mez check [options] [<file.mz>]`, from what [command] takes. */
+    /** `mez check [options] [--app <name> | --app-all | <file.mz>]`: read off [command]'s grammar. */
     private fun usage(invoked: String, command: Command): String = buildList {
         add(invoked)
         if (command.subcommands.any { !it.hidden }) add("<command>")
-        if (command.options.any { !it.hidden }) add("[options]")
-        command.arguments.forEach { add(label(it)) }
-    }.joinToString(" ")
-
-    private fun label(a: Argument): String {
-        val name = "<${a.placeholder}>" + if (a.many) "..." else ""
-        return if (a.required) name else "[$name]"
-    }
-
-    /** `-n, --native[=quick|full]`, `--app <name>`, `--count=<N>`. */
-    private fun label(o: Option): String {
-        val v = o.value
-        val written = when (o.takes) {
-            Takes.NOTHING -> o.name
-            Takes.OPTIONAL_VALUE -> "${o.name}[=${v!!.choices.takeIf { it.isNotEmpty() }?.joinToString("|") ?: "<${v.placeholder}>"}]"
-            Takes.JOINED_VALUE -> "${o.name}=<${v!!.placeholder}>"
-            Takes.VALUE, Takes.DASHED_VALUE -> "${o.name} <${v!!.placeholder}>"
-        }
-        return (listOfNotNull(o.short) + written + o.aliases).joinToString(", ")
-    }
+        if (command.grammar.standalone.any { !it.hidden }) add("[options]")
+        add(command.grammar.usage(collapse = true))
+    }.filter { it.isNotEmpty() }.joinToString(" ")
 
     // ── layout ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -102,7 +85,7 @@ object Help {
         fun blank() = line("")
         fun heading(title: String) { blank(); line("$title:") }
 
-        fun options(opts: List<Option>) = table(opts.filter { !it.hidden }.distinct().map { label(it) to it.help })
+        fun options(opts: List<Option>) = table(opts.filter { !it.hidden }.distinct().map { it.label to it.help })
 
         /** Two columns, the first as wide as its widest entry up to [MAX_LEFT]; a longer one gets its own line. */
         fun table(rows: List<Pair<String, String>>) {

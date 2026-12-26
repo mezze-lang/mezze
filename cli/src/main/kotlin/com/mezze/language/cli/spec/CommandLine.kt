@@ -1,9 +1,9 @@
 package com.mezze.language.cli.spec
 
 /**
- * A command's arguments read against its [Command]: which subcommand they name, which options they give with
- * which values, and which arguments remain. The one reading of a command line that the help, [OptionCheck]
- * and completion share.
+ * A command's words read against its [Grammar]: which subcommand they name, which options they give with
+ * which values, which argument each remaining word is. The one reading of a command line that the help,
+ * [UsageCheck] and completion share.
  */
 class CommandLine private constructor(
     /** The command, then each subcommand named: `mez toolchain pin 0.1` is `[toolchain, pin]`. */
@@ -17,11 +17,15 @@ class CommandLine private constructor(
         val at: Int
 
         /** An option given. [option] is null when the command has none of that [name]. */
-        data class Opt(override val at: Int, val name: String, val option: Option?, val value: String?, val joined: Boolean) : Word
+        data class Opt(override val at: Int, val name: String, val option: Option?, val value: String?, val joined: Boolean) : Word {
+            /** As typed: `--app web`, `--count=5`. */
+            val typed: String get() = if (value == null) name else if (joined) "$name=$value" else "$name $value"
+        }
 
         data class Subcommand(override val at: Int, val command: Command) : Word
 
-        data class Arg(override val at: Int, val text: String) : Word
+        /** An argument. [argument] is null when the command takes no more of them. */
+        data class Arg(override val at: Int, val text: String, val argument: Argument?) : Word
 
         /** `--`: what follows is the program's. */
         data class ProgramArgs(override val at: Int) : Word
@@ -35,6 +39,10 @@ class CommandLine private constructor(
     val options: List<Word.Opt> get() = words.filterIsInstance<Word.Opt>()
     val arguments: List<Word.Arg> get() = words.filterIsInstance<Word.Arg>()
 
+    /** The leaves of [command]'s grammar these words give: what excludes the rest ([excludedBy]). */
+    val given: List<Grammar.Leaf>
+        get() = options.mapNotNull { it.option } + arguments.mapNotNull { it.argument }
+
     companion object {
 
         fun read(command: Command, args: List<String>): CommandLine {
@@ -44,9 +52,10 @@ class CommandLine private constructor(
             var i = 0
             while (i < args.size) {
                 val a = args[i]
+                val here = path.last()
                 when {
                     a == "--" -> { words += Word.ProgramArgs(i); break }
-                    isOption(a, path.last()) -> {
+                    isOption(a, path) -> {
                         val name = if (a.startsWith("--")) a.substringBefore('=') else a
                         val option = path.flatMap { it.accepted }.firstOrNull { name in it.names }
                         val joined = a.startsWith("--") && '=' in a
@@ -61,12 +70,16 @@ class CommandLine private constructor(
                         words += Word.Opt(i, name, option, value, joined)
                     }
                     // A subcommand is named before any argument: after one, a word is an argument.
-                    words.none { it is Word.Arg } && path.last().subcommand(a) != null -> {
-                        val sub = path.last().subcommand(a)!!
+                    words.none { it is Word.Arg } && here.subcommand(a) != null -> {
+                        val sub = here.subcommand(a)!!
                         path += sub
                         words += Word.Subcommand(i, sub)
                     }
-                    else -> words += Word.Arg(i, a)
+                    else -> {
+                        val taken = words.count { it is Word.Arg }
+                        val argument = here.arguments.getOrNull(taken) ?: here.arguments.lastOrNull()?.takeIf { it.many }
+                        words += Word.Arg(i, a, argument)
+                    }
                 }
                 i++
             }
@@ -74,11 +87,15 @@ class CommandLine private constructor(
         }
 
         /**
-         * `--name` or `--name=v`, or a lone `-x`. Not `-1` or `->` (code, a type), nor any `-x` in a command
-         * whose argument is code ([Command.freeText]).
+         * `--name` or `--name=v`, a lone `-x`, or any spelling the command declares (`-O2`). Not `-1` or `->`
+         * (code, a type), nor any `-x` in a command whose argument is code ([Command.freeText]).
          */
-        private fun isOption(word: String, command: Command): Boolean =
-            (word.startsWith("--") && word.length > 2) ||
-                (!command.freeText && word.length == 2 && word[0] == '-' && word[1].isLetter())
+        private fun isOption(word: String, path: List<Command>): Boolean {
+            val command = path.last()
+            if (command.freeText && !word.startsWith("--")) return false
+            return (word.startsWith("--") && word.length > 2) ||
+                (word.length == 2 && word[0] == '-' && word[1].isLetter()) ||
+                path.any { c -> c.accepted.any { word in it.names } }
+        }
     }
 }
